@@ -6,6 +6,8 @@ dates them at release time. Spec: knowledge/policies/engineering.md
 
 ## [Unreleased]
 
+## [4.2.0] - 2026-11-30
+
 - The UI policy says what a good interface is here, so the owner need not ask: one centred column
   with its width tokens, one grid, navigation that works on a phone (a way in and back, nothing on
   hover only, a URL per screen, no horizontal scroll at 375 px), designed empty, loading and error
