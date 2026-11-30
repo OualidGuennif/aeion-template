@@ -86,7 +86,9 @@ extensionless files that start with a shebang (`#!`), excluding `test_*` files. 
 untracked files alike, ignored ones aside, because local mode keeps the work uncommitted. Its JSON scorecard reports that set and how many files were checked. This is a
 structural scorecard; each project's build, linter and tests provide language-specific validation.
 It also counts the unfilled handover skeletons in the ignored `work/handovers/` and warns past 20,
-without failing, since the checkpoint runs it.
+without failing, since the checkpoint runs it. Three more warnings never fail either, one line
+each: a source file over 600 lines, a folder with more than 25 source files of its own, and an
+`apps/<name>` or `packages/<name>` without a `README.md` ([repository organization](repo-organization.md)).
 
 ## Branch, review, release
 

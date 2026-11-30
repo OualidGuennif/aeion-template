@@ -16,6 +16,11 @@ dates them at release time. Spec: knowledge/policies/engineering.md
   states. `knowledge-check` warns, and never fails, when a component lists interface files in its
   `sources` without it. A plan for a first feature, a new app or a new package carries its layout,
   and adoption lists the interface folder in the UI policy so the doc gate asks for it.
+- The repository policy decides the layout before the first feature (applications in `apps/`,
+  shared code in `packages/`, folders by role, server and client code apart), names one dependency
+  direction and says what keeps a growing repository readable. `repo-health` adds three warnings
+  that never fail, shown at session start: a source file over 600 lines, a folder with more than 25
+  source files, and an `apps/<name>` or `packages/<name>` without a `README.md`.
 
 ## [4.1.1] - 2026-11-27
 
