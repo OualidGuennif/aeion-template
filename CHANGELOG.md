@@ -11,6 +11,11 @@ dates them at release time. Spec: knowledge/policies/engineering.md
   hover only, a URL per screen, no horizontal scroll at 375 px), designed empty, loading and error
   states, motion and wording rules, and the Apple HIG page and Chrome Modern Web Guidance guides a
   change reads first. A report says code verified, browser verified or not observed.
+- A component with screens gets a ninth spec section, `## Interface`, before any screen is built:
+  the screens, how each is reached and left on a phone and a desktop, its empty, loading and error
+  states. `knowledge-check` warns, and never fails, when a component lists interface files in its
+  `sources` without it. A plan for a first feature, a new app or a new package carries its layout,
+  and adoption lists the interface folder in the UI policy so the doc gate asks for it.
 
 ## [4.1.1] - 2026-11-27
 
