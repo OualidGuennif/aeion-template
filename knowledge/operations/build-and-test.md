@@ -84,7 +84,9 @@ never reported as clean.
 Header traceability is extension-independent and bounded; see the discovery scope in
 [specs-first](../policies/specs-first.md). The Stop reminder preserves spaces/Unicode in edited
 paths and reports an unavailable link check once; unreadable input or a session id shaped like a
-path has nothing recorded and passes. The path guard and after-edit also cover MultiEdit and
+path has nothing recorded and passes. It also says once when the session changed interface files
+(the suffixes in `project_files.py`, which `knowledge-check` shares): the rendered-page evidence of
+the [UI policy](../policies/ui-ux.md) is the agent's to produce, and no hook can judge it. The path guard and after-edit also cover MultiEdit and
 NotebookEdit (`notebook_path`). `repo-health --json` exposes its source suffix
 set and selected file count; its caps are not language-aware lint or security coverage.
 

@@ -21,6 +21,10 @@ dates them at release time. Spec: knowledge/policies/engineering.md
   direction and says what keeps a growing repository readable. `repo-health` adds three warnings
   that never fail, shown at session start: a source file over 600 lines, a folder with more than 25
   source files, and an `apps/<name>` or `packages/<name>` without a `README.md`.
+- A screen is signed off on the rendered page: the sign-off opens each changed screen in a real
+  browser at 375 px and 1440 px and walks its navigation, or reports it NOT OBSERVED; the review
+  checklist reads the screenshots against the UI policy; and in the team flow the Stop reminder
+  says once when the session changed interface files.
 
 ## [4.1.1] - 2026-11-27
 
