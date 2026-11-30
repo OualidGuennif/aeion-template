@@ -6,6 +6,12 @@ dates them at release time. Spec: knowledge/policies/engineering.md
 
 ## [Unreleased]
 
+- The UI policy says what a good interface is here, so the owner need not ask: one centred column
+  with its width tokens, one grid, navigation that works on a phone (a way in and back, nothing on
+  hover only, a URL per screen, no horizontal scroll at 375 px), designed empty, loading and error
+  states, motion and wording rules, and the Apple HIG page and Chrome Modern Web Guidance guides a
+  change reads first. A report says code verified, browser verified or not observed.
+
 ## [4.1.1] - 2026-11-27
 
 - The README opens with badges, what the template does and why, a table of the nine agents and their
