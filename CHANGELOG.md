@@ -25,6 +25,10 @@ dates them at release time. Spec: knowledge/policies/engineering.md
   browser at 375 px and 1440 px and walks its navigation, or reports it NOT OBSERVED; the review
   checklist reads the screenshots against the UI policy; and in the team flow the Stop reminder
   says once when the session changed interface files.
+- The `security-scan` skill carries OWASP checklists for its manual review, one question per
+  category: the Top 10 2025 for a web application, the API Security Top 10 2023 for an HTTP API and
+  the Top 10 for LLM Applications for code that calls a model. The reviewer uses the lens the diff
+  touches and names the ones skipped; a category name alone is never a finding.
 
 ## [4.1.1] - 2026-11-27
 
