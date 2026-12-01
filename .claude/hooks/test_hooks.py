@@ -660,6 +660,13 @@ expect("sign-off: names the doc", first, 0, "knowledge/components/x.md")
 expect("sign-off: asks for the changelog line", first, 0, "CHANGELOG.md did not change")
 if '"block"' in stop("busy").stdout:
     failures.append("sign-off blocked twice on the same findings")
+# A changed screen is reminded of its browser evidence once: the hook cannot judge a rendered page.
+(tmp / "src/Screen.tsx").write_text("export const Screen = () => null;\n")
+with (Path(tempfile.gettempdir()) / f"claude-edited-screen-{RUN}").open("a") as f:
+    f.write("src/Screen.tsx\n")
+expect("sign-off: a changed screen asks for browser evidence", stop("screen"), 0, "1 interface file(s) changed")
+if '"block"' in stop("screen").stdout:
+    failures.append("sign-off blocked twice on the same screen")
 # A written handover saved before the last commit is behind: the session is told once, even with no code edited.
 (tmp / "work/handovers").mkdir()
 behind = tmp / f"work/handovers/recovering-{RUN}.md"

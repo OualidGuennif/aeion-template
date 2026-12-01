@@ -187,6 +187,10 @@ credentials. Loops never deploy, restart, migrate data or change a setting.
 - A pull request touching authentication, infrastructure, CI or secret handling gets
   `/claude-security` on its changes (skill `security-scan`); the outer loop scans the codebase
   weekly.
+- A manual review of a web application, an HTTP API or code that calls a model walks the matching
+  [OWASP checklist](../../.claude/skills/security-scan/references/owasp-checklists.md): one
+  question per category of the Top 10 2025, the API Security Top 10 2023 and the Top 10 for LLM
+  Applications. A category is a prompt to look, never a finding by its name.
 
 ## Read-only loop commands
 

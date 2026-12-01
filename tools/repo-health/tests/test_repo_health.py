@@ -44,6 +44,26 @@ class RepoHealthTests(unittest.TestCase):
         (folder / "pi-0.md").unlink()
         self.assertNotIn("WARN", self.check_health().stdout)
 
+    def test_growth_warnings_name_the_place_and_never_fail(self):
+        # A long file, a crowded folder and an app without a README are advice: the exit code stays 0.
+        (self.root / "apps/web/src").mkdir(parents=True)
+        (self.root / "apps/web/src/long.py").write_text("value = 1\n" * 601)
+        (self.root / "crowded").mkdir()
+        for n in range(26):
+            (self.root / f"crowded/part{n}.py").write_text("value = 1\n")
+        result = self.check_health()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("WARN 1 source file(s) over 600 lines (apps/web/src/long.py)", result.stdout)
+        self.assertIn("WARN 1 folder(s) with more than 25 source files (crowded)", result.stdout)
+        self.assertIn("WARN no README.md in apps/web", result.stdout)
+        card = json.loads(self.check_health("--json").stdout)
+        self.assertEqual(card["apps_or_packages_without_readme"], ["apps/web"])
+        self.assertEqual(card["folders_over_25_source_files"], ["crowded"])
+        (self.root / "apps/web/README.md").write_text("# Web\n")
+        (self.root / "apps/web/src/long.py").write_text("value = 1\n" * 600)
+        (self.root / "crowded/part0.py").unlink()
+        self.assertNotIn("WARN", self.check_health().stdout)
+
     def check_health(self, *args):
         return subprocess.run([sys.executable, str(self.tool), *args], cwd=self.root,
                               capture_output=True, text=True, timeout=10)

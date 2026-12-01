@@ -5,8 +5,9 @@
 Input: the Stop event on stdin. Only the files this session edited count (after-edit.py records
 them). When one of them is code whose covering doc did not change (tools/knowledge/doc-links L3),
 work/current.md did not change, or it opened a new top-level folder without AGENTS.md changing, it
-blocks with the findings not shown yet in this session; a second stop always passes. It runs only
-in the team flow (git config aeion.mode team); the default local mode always passes.
+blocks with the findings not shown yet in this session; a second stop always passes. A changed
+interface file adds one reminder of the rendered-page evidence. It runs only in the team flow
+(git config aeion.mode team); the default local mode always passes.
 """
 import hashlib
 import json
@@ -17,7 +18,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / ".claude/hooks"))
-from project_files import git_active  # noqa: E402 - the shared repository test, beside this hook.
+from project_files import INTERFACE_SUFFIXES, git_active  # noqa: E402 - shared with the checks, beside this hook.
 import handovers  # noqa: E402
 
 DOC_PREFIXES = ("knowledge/", "work/", ".claude/", "tech-watch/")
@@ -86,6 +87,11 @@ if code:
     new_top = sorted({p.split("/")[0] for p in code if "/" in p} - base_top)
     if new_top and "AGENTS.md" not in changed:
         findings.append(f"new top-level {', '.join(new_top)} but AGENTS.md (repository map) did not change.")
+    # A screen is judged on the rendered page, which no hook can see: name the evidence that is owed.
+    screens = [p for p in code if p.endswith(INTERFACE_SUFFIXES)]
+    if screens:
+        findings.append(f"{len(screens)} interface file(s) changed: open each changed screen in a real browser at 375 px "
+                        "and 1440 px and walk its navigation (skill sign-off), or report it NOT OBSERVED.")
 if not findings:
     sys.exit(0)
 

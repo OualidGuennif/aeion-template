@@ -28,7 +28,9 @@ The four promises come first:
 2. Inventory the repository's own instructions, docs, hooks, CI and conventions: they win.
 3. Pick the next phase; plan the smallest change that fits; list what you keep as is and why.
 4. Wait for a yes; implement on a branch; run the phase's check. Before the first managed task,
-   adapt `knowledge/components/template-architecture.md` to the actual project.
+   adapt `knowledge/components/template-architecture.md` to the actual project. In phase 1, list
+   the project's interface folder in the `sources` of `knowledge/policies/ui-ux.md` and its code
+   roots in those of `knowledge/policies/repo-organization.md`, so the doc gate asks for them.
 5. Open a PR (skill `sign-off`, then `pr-review`). One phase per PR.
 6. When the connectors land, record the template release they came from in `.aeion-template`
    (`v<template VERSION> <template commit>`), so skill `template-update` knows the baseline later.

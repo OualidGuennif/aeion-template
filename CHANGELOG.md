@@ -6,6 +6,32 @@ dates them at release time. Spec: knowledge/policies/engineering.md
 
 ## [Unreleased]
 
+## [4.2.0] - 2026-11-30
+
+- The UI policy says what a good interface is here, so the owner need not ask: one centred column
+  with its width tokens, one grid, navigation that works on a phone (a way in and back, nothing on
+  hover only, a URL per screen, no horizontal scroll at 375 px), designed empty, loading and error
+  states, motion and wording rules, and the Apple HIG page and Chrome Modern Web Guidance guides a
+  change reads first. A report says code verified, browser verified or not observed.
+- A component with screens gets a ninth spec section, `## Interface`, before any screen is built:
+  the screens, how each is reached and left on a phone and a desktop, its empty, loading and error
+  states. `knowledge-check` warns, and never fails, when a component lists interface files in its
+  `sources` without it. A plan for a first feature, a new app or a new package carries its layout,
+  and adoption lists the interface folder in the UI policy so the doc gate asks for it.
+- The repository policy decides the layout before the first feature (applications in `apps/`,
+  shared code in `packages/`, folders by role, server and client code apart), names one dependency
+  direction and says what keeps a growing repository readable. `repo-health` adds three warnings
+  that never fail, shown at session start: a source file over 600 lines, a folder with more than 25
+  source files, and an `apps/<name>` or `packages/<name>` without a `README.md`.
+- A screen is signed off on the rendered page: the sign-off opens each changed screen in a real
+  browser at 375 px and 1440 px and walks its navigation, or reports it NOT OBSERVED; the review
+  checklist reads the screenshots against the UI policy; and in the team flow the Stop reminder
+  says once when the session changed interface files.
+- The `security-scan` skill carries OWASP checklists for its manual review, one question per
+  category: the Top 10 2025 for a web application, the API Security Top 10 2023 for an HTTP API and
+  the Top 10 for LLM Applications for code that calls a model. The reviewer uses the lens the diff
+  touches and names the ones skipped; a category name alone is never a finding.
+
 ## [4.1.1] - 2026-11-27
 
 - The README opens with badges, what the template does and why, a table of the nine agents and their

@@ -36,6 +36,13 @@ before its code is written, has these sections in this order:
 | bounded | a model, under a fixed output contract | a strict parser; unreadable output is a refusal |
 | adaptive | a model, free text | never an authority: advice or a report |
 
+A component with screens adds a ninth section, `## Interface`, written before the code like the
+others: the screens, how each is reached and left on a phone and on a desktop, its empty, loading
+and error states, the shared blocks it reuses, and the pages and guides read for it
+([UI and UX](ui-ux.md)). The owner sees it before the first screen is built. `knowledge-check`
+warns, and never fails, when a component lists interface files (`.tsx`, `.jsx`, `.vue`, `.svelte`,
+`.css`, `.scss`, `.html`) in its `sources` without that section.
+
 # Where the spec lives
 
 The component doc is the spec: its eight sections are the contract the code implements, and
