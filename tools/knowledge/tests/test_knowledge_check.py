@@ -79,6 +79,8 @@ check_component("an interface source without ## Interface warns and still passes
 check_component("an interface source with ## Interface is quiet",
                 "../../apps/web/src/Checkout.tsx", "## Interface\n", False)
 check_component("a component without interface files is quiet", "../../tools/price.py", "", False)
+check_component("a web page cited as a source is not an interface file",
+                "https://www.w3.org/WAI/WCAG22/Understanding/visual-presentation.html", "", False)
 
 
 

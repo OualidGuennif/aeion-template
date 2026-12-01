@@ -68,7 +68,9 @@ def check_concept(path, root, problems, warnings):
         problems += [f"{rel}: Component lacks '{s}'" for s in SPEC_SECTIONS if s not in body]
         # A component that draws screens says how they are reached and left; advice, so no project is blocked.
         resources = re.findall(r'^\s+(?:- )?resource:\s*"?([^\n"]+?)"?\s*$', block, re.MULTILINE)
-        if "## Interface" not in body and any(r.endswith(INTERFACE_SUFFIXES) for r in resources):
+        # A web page cited as a source ends in .html too and draws no screen of this project.
+        screens = [r for r in resources if "://" not in r and r.endswith(INTERFACE_SUFFIXES)]
+        if "## Interface" not in body and screens:
             warnings.append(f"{rel}: lists interface files in sources without '## Interface' "
                             "(screens, navigation, states; knowledge/policies/specs-first.md)")
     return field(block, "status")

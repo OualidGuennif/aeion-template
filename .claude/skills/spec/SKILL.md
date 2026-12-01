@@ -1,6 +1,6 @@
 ---
 name: spec
-description: Writes or updates the eight sections of a component doc, the spec, before its code changes - intent, data sources, inputs, outputs and refusals, invariants with their tests, determinism, acceptance checks, out of scope. Use when a feature is added or a component's behaviour changes.
+description: Writes or updates the eight sections of a component doc, the spec, before its code changes - intent, data sources, inputs, outputs and refusals, invariants with their tests, determinism, acceptance checks, out of scope - plus a ninth, Interface, for a component with screens. Use when a feature is added or a component's behaviour changes.
 ---
 
 # Spec
