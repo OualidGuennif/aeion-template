@@ -6,6 +6,14 @@ dates them at release time. Spec: knowledge/policies/engineering.md
 
 ## [Unreleased]
 
+- Security: the optional pull-request review workflow is no longer installed. It moves from
+  `.github/workflows/` to `.github/workflow-examples/pr-review.yml`, where GitHub does not run it,
+  and the example is hardened: it checks out the base branch, so a pull request cannot rewrite its
+  reviewer's rules; the change arrives as a diff file; the agent has no shell and its only write is
+  the verdict a workflow step posts; a fork's pull request is skipped and the `id-token` permission
+  is gone. `template-update` removes an untouched copy from an adopted project; a project that
+  enabled the review copies the new example over its own.
+
 ## [4.2.0] - 2026-11-30
 
 - The UI policy says what a good interface is here, so the owner need not ask: one centred column
