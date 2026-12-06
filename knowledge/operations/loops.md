@@ -103,3 +103,5 @@ when its first line is `Review: OK` or `Review: NOT OK`. It skips a fork's pull 
 authenticates with the workflow's own token, so it asks for no `id-token` permission. Two limits
 remain: a person with write access can change the workflow in their own pull request, and nothing
 cuts the runner's network. Its verdict is advice: CI and a human approval stay the merge gate.
+The example is read and parsed, never run from this repository: its first live run in a project,
+with the pinned action's token input and tool surface, is that project's qualification.
