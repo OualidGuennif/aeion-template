@@ -6,6 +6,8 @@ dates them at release time. Spec: knowledge/policies/engineering.md
 
 ## [Unreleased]
 
+## [4.2.1] - 2026-12-06
+
 - Security: the optional pull-request review workflow is no longer installed. It moves from
   `.github/workflows/` to `.github/workflow-examples/pr-review.yml`, where GitHub does not run it,
   and the example is hardened: it checks out the base branch, so a pull request cannot rewrite its
