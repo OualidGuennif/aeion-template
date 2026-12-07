@@ -6,6 +6,8 @@ dates them at release time. Spec: knowledge/policies/engineering.md
 
 ## [Unreleased]
 
+## [4.3.0] - 2026-12-07
+
 - Fixed: closure could not be left when the checkpoint's doc-links L3 asked for `Docs-Checked:`
   trailers. Those name docs that did not change, so nothing was staged, and closure refused every
   commit with an empty index. Closure now admits `git commit --allow-empty` when every `-m` is exactly
