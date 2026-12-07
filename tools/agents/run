@@ -4,6 +4,7 @@
 import os
 import re
 from pathlib import Path
+import signal
 import subprocess
 import sys
 
@@ -13,13 +14,60 @@ if len(sys.argv) < 2 or sys.argv[1] not in {'claude', 'codex', 'opencode', 'pi',
 provider, arguments = sys.argv[1], sys.argv[2:]
 
 
-def launch(command):
-    """Runs the agent and exits with its code; a missing binary is one line, not a traceback."""
+# A headless run nobody watches gets the same whole-run deadline as `pi rpc` (tools/agents/pi-rpc).
+DEADLINE = 1800.0
+
+
+def launch(command, deadline=None):
+    """Runs the agent and exits with its code; a missing binary is one line, not a traceback. With a deadline the
+    agent runs in its own process group, so the agent and every tool it started end together, and an overrun
+    exits 124 (timeout's code): a review that hangs fails closed instead of holding its caller for hours."""
     try:
-        sys.exit(subprocess.run(command, cwd=root, shell=False).returncode)
+        if deadline is None:
+            sys.exit(subprocess.run(command, cwd=root, shell=False).returncode)
+        process = subprocess.Popen(command, cwd=root, shell=False, start_new_session=True)
     except (FileNotFoundError, PermissionError):
         sys.exit(f'{command[0]} is not installed, not on PATH or not executable; '
                  'see knowledge/operations/getting-started.md#prepare-your-agent')
+    try:
+        sys.exit(process.wait(timeout=deadline))
+    except subprocess.TimeoutExpired:
+        end(process)
+        print(f'run: {command[0]} exceeded its {deadline:g}s deadline and was stopped; pass --timeout SECONDS '
+              'for a longer run.', file=sys.stderr)
+        sys.exit(124)
+    except KeyboardInterrupt:
+        # Its own process group no longer hears the terminal's Ctrl-C, so pass the interrupt on.
+        end(process)
+        sys.exit(130)
+
+
+def end(process):
+    """Terminate the agent's process group, then kill what is still running after a grace period."""
+    for sig, grace in ((signal.SIGTERM, 10), (signal.SIGKILL, None)):
+        try:
+            os.killpg(process.pid, sig)
+        except ProcessLookupError:
+            return
+        try:
+            process.wait(timeout=grace)
+            return
+        except subprocess.TimeoutExpired:
+            continue
+
+
+def deadline_option(arguments):
+    """The arguments without `--timeout SECONDS`, and that deadline: Pi has no --timeout of its own."""
+    if '--timeout' not in arguments:
+        return arguments, None
+    index = arguments.index('--timeout')
+    try:
+        seconds = float(arguments[index + 1])
+    except (IndexError, ValueError):
+        sys.exit('run: --timeout needs seconds')
+    if not seconds > 0:
+        sys.exit('run: --timeout needs a positive number of seconds')
+    return arguments[:index] + arguments[index + 2:], seconds
 
 
 if '--strict' in arguments:
@@ -60,7 +108,11 @@ if provider == 'pi':
     # compaction can finish and the resumed run settles in the same process.
     if arguments[:1] == ['rpc']:
         launch([str(root / 'tools/agents/pi-rpc'), *arguments[1:]])
-    launch(['pi', *arguments])
+    arguments, deadline = deadline_option(arguments)
+    # Print and json modes answer one task and exit, so they get a deadline; the interactive TUI keeps none.
+    headless = any(word in {'-p', '--print', '--mode=json'} for word in arguments) or any(
+        word == '--mode' and value == 'json' for word, value in zip(arguments, arguments[1:]))
+    launch(['pi', *arguments], deadline if deadline is not None else DEADLINE if headless else None)
 if provider == 'dsh':
     # dsh loads project plugins only from a patch overlay; the profile comes first. dsh ships no tui profile:
     # web (a browser UI) is the interactive one, headless answers one task.

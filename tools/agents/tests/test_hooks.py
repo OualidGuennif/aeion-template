@@ -9,6 +9,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from unittest.mock import patch
 
@@ -589,6 +590,47 @@ class HookTests(unittest.TestCase):
                               env={'PATH':str(native.parent)+os.pathsep+os.defpath,'PWD':str(caller)},capture_output=True,text=True)
         self.assertIn('requires Pi 1.4.0+',result.stderr)
 
+    def test_headless_pi_fails_closed_at_its_deadline(self):
+        # A review run as `tools/agents/run pi -p` wrote nothing for hours, and the session in closure could
+        # neither see it nor stop it. A headless run now ends at its deadline, its children with it, and exits 124.
+        launcher=self.root/'tools/agents/run';launcher.parent.mkdir(parents=True)
+        shutil.copy2(ROOT/'tools/agents/run',launcher)
+        native=self.root/'bin';native.mkdir()
+        pi=native/'pi'
+        pi.write_text('#!'+hook.sys.executable+'\nimport json,os,subprocess,sys,time\n'
+                      "if sys.argv[1:]==['--version']:\n    print('pi 1.4.0');sys.exit(0)\n"
+                      "open(os.environ['ARGS_OUT'],'w').write(json.dumps(sys.argv[1:]))\n"
+                      "if 'quick' in sys.argv:\n    sys.exit(3)\n"
+                      "child=subprocess.Popen(['sleep','60'])\n"
+                      "open(os.environ['CHILD_OUT'],'w').write(str(child.pid))\n"
+                      'time.sleep(60)\n')
+        pi.chmod(0o755)
+        args_out,child_out=self.root/'args.json',self.root/'child.pid'
+        env={'PATH':str(native)+os.pathsep+os.defpath,'ARGS_OUT':str(args_out),'CHILD_OUT':str(child_out)}
+        run=lambda *words:subprocess.run([hook.sys.executable,str(launcher),'pi',*words],cwd=self.root,env=env,
+                                          capture_output=True,text=True,timeout=30)
+        result=run('-p','--timeout','1','review this')
+        self.assertEqual(result.returncode,124,result.stderr)
+        self.assertIn('deadline',result.stderr)
+        self.assertEqual(json.loads(args_out.read_text()),['-p','review this'])
+        child=int(child_out.read_text())
+        for _ in range(50):
+            try:
+                os.kill(child,0)
+            except ProcessLookupError:
+                break
+            time.sleep(0.1)
+        else:
+            self.fail('the agent\'s child outlived its deadline')
+        # A run inside its deadline keeps its own exit code, and --timeout never reaches Pi.
+        result=run('--mode','json','--timeout','20','quick')
+        self.assertEqual(result.returncode,3,result.stderr)
+        self.assertEqual(json.loads(args_out.read_text()),['--mode','json','quick'])
+        for bad in (['-p','--timeout'],['-p','--timeout','soon'],['-p','--timeout','0']):
+            result=run(*bad)
+            self.assertEqual(result.returncode,1,bad)
+            self.assertIn('--timeout',result.stderr)
+
     def test_missing_agent_binary_is_one_line_not_a_traceback(self):
         launcher=self.root/'tools/agents/run';launcher.parent.mkdir(parents=True)
         shutil.copy2(ROOT/'tools/agents/run',launcher)
@@ -762,8 +804,11 @@ class HookTests(unittest.TestCase):
         hook.budget.atomic(state_file, json.dumps(state))
         self.assertFalse(denied(droid(**edit)))
         self.assertEqual(json.loads(state_file.read_text())['state'], 'RUNNING')
-        # That settlement used the receipt, so a later manual /compact needs a fresh verified handover, as Claude's does.
-        self.assertIs(droid(hook_event_name='PreCompact', trigger='manual')['continue'], False)
+        # That settlement used the receipt, so a later manual /compact runs with the closure owed, as Claude's does.
+        compacted = droid(hook_event_name='PreCompact', trigger='manual')
+        self.assertNotIn('continue', compacted)
+        self.assertIn('before a verified handover', compacted['systemMessage'])
+        self.assertEqual(json.loads(state_file.read_text())['closure_owed'], 'pending')
 
     def droid_session(self, session_id, usage):
         """A Droid session folder: the transcript and the settings file Droid writes beside it."""
@@ -786,13 +831,12 @@ class HookTests(unittest.TestCase):
         denied = lambda result: result.get('hookSpecificOutput', {}).get('permissionDecision') == 'deny'
         # Below 340k (cached input counted once) the work runs freely.
         self.assertFalse(denied(droid(**edit)))
-        # At 340k code is frozen, docs stay open, and a manual /compact is refused until the handover verifies.
+        # At 340k code is frozen and docs stay open.
         self.droid_session(sid, {'inputTokens': 1000, 'cacheReadTokens': 300000, 'cacheCreationTokens': 39000})
         result = droid(**edit)
         self.assertTrue(denied(result))
         self.assertIn('340k', result['hookSpecificOutput']['permissionDecisionReason'])
         self.assertFalse(denied(droid(tool_name='Edit', tool_input={'file_path': str(self.root / 'work/current.md')})))
-        self.assertIs(droid(hook_event_name='PreCompact', trigger='manual')['continue'], False)
         # Stop asks Droid once to do the closure itself, then hands the turn back with the reason.
         stopped = droid(hook_event_name='Stop')
         self.assertEqual(stopped['decision'], 'block')

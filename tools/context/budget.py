@@ -5,6 +5,8 @@ import argparse
 from contextlib import contextmanager
 import fcntl
 import hashlib
+from importlib.machinery import SourceFileLoader
+from importlib.util import module_from_spec, spec_from_loader
 import json
 import os
 from pathlib import Path
@@ -258,6 +260,10 @@ def closure_tool(root, event):
     # The handover must describe live state (a background run, an open page), so reading it stays open.
     if tool in {"Read", "Grep", "Glob", "TaskOutput", "BashOutput"}:
         return True
+    # The harness lets these stop only this session's own background tasks. A review that hangs in closure must be
+    # stoppable, or the handover describes a run nobody can end; a plain `kill` stays closed.
+    if tool in {"TaskStop", "KillShell"}:
+        return True
     if isinstance(tool, str) and tool.startswith(BROWSERS):
         action = tool.rsplit("__", 1)[-1]
         return action in BROWSER_READS or (action == "computer" and data.get("action") in SCREEN_READS)
@@ -292,7 +298,8 @@ def doc_path(root, path):
 
 def git_doc_write(root, event, command, words):
     """`git add <doc files>` and `git commit -m <message>` while only doc paths are staged: the team flow commits
-    the handover's docs and work/current.md. No flag beyond -m/-q, so no --amend, -a, hook skipping or pathspec."""
+    the handover's docs and work/current.md. `--allow-empty` only when every message is one Docs-Checked trailer.
+    No other flag beyond -m/-q, so no --amend, -a, -F, hook skipping or pathspec."""
     if len(words) < 3 or words[0] != "git" or words[1] not in {"add", "commit"} or SHELL_OPERATORS.search(command):
         return False
     here = Path(event.get("cwd") or root)
@@ -300,17 +307,33 @@ def git_doc_write(root, event, command, words):
         paths = [word for word in words[2:] if word != "--"]
         # A leading colon is pathspec magic (`:!README.md` stages everything else), never a file name here.
         return bool(paths) and all(not word.startswith(("-", ":")) and doc_path(root, here / word) for word in paths)
-    rest = words[2:]
-    while rest[:1] == ["-q"]:
+    rest, empty = words[2:], False
+    while rest[:1] in (["-q"], ["--allow-empty"]):
+        empty = empty or rest[0] == "--allow-empty"
         rest = rest[1:]
     if len(rest) < 2 or len(rest) % 2 or any(flag not in {"-m", "--message"} for flag in rest[::2]):
+        return False
+    # A Docs-Checked trailer declares a doc whose facts did not change, so there is nothing to stage. Refusing
+    # every commit with an empty index left L3 unsatisfiable inside closure, and closure itself impossible to leave.
+    # Each -m is its own paragraph, so each trailer lands at the start of a line, where doc-links reads it.
+    if empty and not all(checked_trailer(message) for message in rest[1::2]):
         return False
     # The index decides what a commit records, so every staged path must be one closure could have edited. A
     # rename lists only its destination, which would hide a code file's deletion behind a Markdown name.
     staged = subprocess.run(["git", "diff", "--cached", "--no-renames", "--name-only", "-z"], cwd=root,
                             capture_output=True, check=False)
     paths = [os.fsdecode(path) for path in staged.stdout.split(b"\0") if path]
-    return staged.returncode == 0 and bool(paths) and all(doc_path(root, root / path) for path in paths)
+    return staged.returncode == 0 and (bool(paths) or empty) and all(doc_path(root, root / path) for path in paths)
+
+
+def checked_trailer(message):
+    """One `Docs-Checked: knowledge/<doc>.md -- <why>` line, judged by doc-links' own pattern so the gate admits
+    exactly the trailer the check accepts."""
+    path = ROOT / "tools/knowledge/doc-links"
+    loader = SourceFileLoader("doc_links", str(path))
+    module = module_from_spec(spec_from_loader("doc_links", loader))
+    loader.exec_module(module)
+    return "\n" not in message and module.CHECKED_RE.fullmatch(message) is not None
 
 
 # Shell-only harnesses (Codex) read through these, so closure must let them read the handover and docs.
@@ -323,7 +346,9 @@ SCREEN_READS = {"screenshot", "zoom"}
 GIT_READS = {"status", "log", "show", "diff"}
 CLOSURE_ADMITS = ("Closure admits: Read, Grep, Glob, task and browser-page reads; edits to Markdown, work/ and the "
                   "handover; one plain cat/head/tail/wc/ls/grep/rg or sed -n; git status/log/show/diff; git add of "
-                  "doc files and git commit -m while only docs are staged; the fixed checks; the checkpoint command. "
+                  "doc files and git commit -m while only docs are staged; git commit --allow-empty with one "
+                  "'Docs-Checked: knowledge/<doc>.md -- <why>' per -m; TaskStop/KillShell of this session's own "
+                  "background tasks; the fixed checks; the checkpoint command. "
                   "Web fetches, code and subagents wait for the receipt.")
 SHELL_OPERATORS = re.compile(r"[;&|<>`$\n*?\[{~]")
 
@@ -424,6 +449,14 @@ def apply_usage(root, session, state, name, event, usage):
                     state["closure_owed"] = "due"
                     result = {"systemMessage": f"Æion Template {LIMIT_K}: compacting before a verified checkpoint; the "
                                                f"closure stays owed until the failing check is fixed and "
+                                               f"{handover.relative_to(root)} is verified: {checkpoint_command(root, session)}."}
+                elif event.get("trigger") == "manual":
+                    # Only a person types /compact. Refusing it left a session whose checkpoint could not pass with no
+                    # way out but a git command run by hand: the owner's call wins. Compact, record that no receipt
+                    # exists, and keep the debt for Stop, as the 390k stopgap does.
+                    state["closure_owed"] = "due"
+                    result = {"systemMessage": f"Æion Template {WARN_K}: manual compaction without a verified checkpoint; "
+                                               f"no receipt exists, and the closure stays owed until "
                                                f"{handover.relative_to(root)} is verified: {checkpoint_command(root, session)}."}
                 elif state.get("checkpoint") and not handover_faults(handover):
                     # The handover was verified, then an edit moved the tree: refusing here is what left a latched

@@ -6,6 +6,18 @@ dates them at release time. Spec: knowledge/policies/engineering.md
 
 ## [Unreleased]
 
+- Fixed: closure could not be left when the checkpoint's doc-links L3 asked for `Docs-Checked:`
+  trailers. Those name docs that did not change, so nothing was staged, and closure refused every
+  commit with an empty index. Closure now admits `git commit --allow-empty` when every `-m` is exactly
+  one trailer that doc-links accepts; each `-m` is its own paragraph, so one commit carries them all.
+- Fixed: a manual `/compact` (Claude and Droid) is never refused. Without a verified checkpoint it
+  compacts, says no receipt exists and owes the closure, as the 390k stopgap does; Stop still
+  refuses until a receipt settles it. An automatic compaction keeps its rule.
+- Added: closure admits `TaskStop` and `KillShell`, so a session can stop its own hung background run.
+- Added: `tools/agents/run pi` gives a headless run (`-p`, `--print`, `--mode json`) an 1800 s
+  deadline, changed with `--timeout SECONDS`. On overrun it stops Pi's process group and exits 124,
+  so a hung review fails closed.
+
 ## [4.2.1] - 2026-12-06
 
 - Security: the optional pull-request review workflow is no longer installed. It moves from
