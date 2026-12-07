@@ -566,13 +566,13 @@ def handle(root, provider, event):
                 return {'systemMessage': f'Æion Template {budget.WARN_K}: {handover.relative_to(root)} was verified; compacting, '
                                          f'and the session resumes editable'
                                          + (f'; changed since its checkpoint: {changed}.' if changed else '.')}
-            if not budget.ready(root, session, state) and (provider in {'codex', 'grok'}
-                    or provider == 'droid' and event.get('trigger') != 'manual'
+            if not budget.ready(root, session, state) and (provider in {'codex', 'grok', 'droid'}
                     or provider == 'pi' and event.get('native') is True):
                 # Codex ends its turn on a refused compaction and retries it before every turn, Droid cannot block
-                # its automatic compaction (only a manual /compact), Pi cancels a native compaction at the model
-                # window, and Grok only reads a systemMessage from PreCompact: a refusal would stall them or be
-                # ignored. The compaction runs, and the handover and checkpoint come right after it.
+                # its automatic compaction and its manual /compact is the owner's call (as Claude's is), Pi cancels
+                # a native compaction at the model window, and Grok only reads a systemMessage from PreCompact: a
+                # refusal would stall them or be ignored. The compaction runs, and the handover and checkpoint come
+                # right after it.
                 budget.ensure_handover(root, session)
                 state['closure_owed'] = 'pending'
                 budget.atomic(file, json.dumps(state, sort_keys=True) + '\n')

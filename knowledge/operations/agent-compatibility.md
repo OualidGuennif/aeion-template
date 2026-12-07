@@ -57,8 +57,10 @@ sources:
     title: "OpenCode integration and its live note"
 generated:
   by: aeion-template/1.6
-  at: 2026-11-06
+  at: 2026-12-07
 verified:
+  - at: 2026-12-07
+    what: "tools/agents/tests/test_hooks.py: 75 passed; headless Pi stops at its deadline with exit 124 and its child gone, and the test hangs on the previous run; a Droid manual /compact runs with the closure owed"
   - at: 2026-11-06
     what: "tools/agents/tests/test_hooks.py: 65 passed; the gate reads signals.json contextTokensUsed, and a large usage.json ledger does not latch"
 ---
@@ -91,7 +93,10 @@ with one line naming a missing agent binary and the setup link, exit 1.
   elsewhere (`demo/`), pass it explicitly: `pi -e ../.pi/extensions/template/index.js`. A headless run
   (`pi -p`) is never a trusted project, so discovery loads nothing there: pass the extension explicitly,
   `tools/agents/run pi -p -e .pi/extensions/template/index.js "task"`, and add `--mode json` when a caller
-  needs the event stream. Without `-e`, a headless Pi session runs with no Æion Template hook at all and
+  needs the event stream. A headless launch (`-p`, `--print`, `--mode json`) has a whole-run deadline,
+  1800 s like `pi rpc`, changed with `--timeout SECONDS` (which `run` keeps from Pi). On overrun, `run`
+  stops Pi's process group and exits 124, so a review that hangs fails closed. A review started that
+  way had written nothing hours later (2026-12-07). The interactive TUI has no deadline. Without `-e`, a headless Pi session runs with no Æion Template hook at all and
   nothing in the transcript says so. The extension sends
   `before_agent_start` (once per session, and again after a compaction) as SessionStart, `tool_call` as
   PreToolUse (`{block: true, reason}`, also on any hook failure), `tool_result` as PostToolUse (feedback
@@ -205,9 +210,9 @@ with one line naming a missing agent binary and the setup link, exit 1.
   `SessionStart` so Droid reads the handover and continues without manual `/compact`. Edits after that
   verification keep code open until the compaction, whoever made them: the receipt records the 340k
   closure it was taken in, and the handover must stay complete. That compaction owes no closure, and
-  its compact `SessionStart` names the files changed since the receipt; 390k keeps the strict receipt. A manual
-  `/compact` before a verified handover is refused; automatic compaction cannot be refused, so one
-  before a verified handover runs, and its compact SessionStart then allows only closure (handover,
+  its compact `SessionStart` names the files changed since the receipt; 390k keeps the strict receipt. A compaction
+  before a verified handover runs, whether automatic (Droid cannot refuse it) or a manual `/compact`
+  (the owner's call, as in Claude), and its compact SessionStart then allows only closure (handover,
   `work/current.md`, docs, checkpoint) until the checkpoint passes. Closure judges the calls made
   inside Droid's `Script`, each of which reaches the adapter on its own PreToolUse: the `Script`
   wrapper, `WaitForScript` and `TodoWrite` pass, and a subagent (`Task`) stays closed.

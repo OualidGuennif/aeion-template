@@ -477,7 +477,9 @@ class BudgetTests(unittest.TestCase):
         self.observe(340000)
         self.call()
         browser = "mcp__Claude_Browser__"
+        # A review hung in closure must be stoppable: the harness lets these end only this session's own tasks.
         for tool, data in [("TaskOutput", {"task_id": "b1"}), ("BashOutput", {"bash_id": "b1"}),
+                           ("TaskStop", {"task_id": "b1"}), ("KillShell", {"shell_id": "b1"}),
                            (browser + "find", {"query": "Deploy"}), ("mcp__claude-in-chrome__get_page_text", {}),
                            (browser + "computer", {"action": "screenshot"}), (browser + "read_console_messages", {}),
                            ("Bash", {"command": "git log --oneline -5"}), ("Bash", {"command": "git show HEAD --stat"}),
@@ -491,9 +493,60 @@ class BudgetTests(unittest.TestCase):
                            ("Bash", {"command": f"git diff --no-index /dev/null {secret}"}),
                            ("Bash", {"command": "git log --ext-diff -p"}), ("Bash", {"command": f"git show HEAD:{secret}"}),
                            ("Bash", {"command": "git commit -m x"}), ("Bash", {"command": "git push"}),
-                           ("Bash", {"command": "git log; rm -rf x"})]:
+                           ("Bash", {"command": "git log; rm -rf x"}), ("Bash", {"command": "kill 123"}),
+                           ("Bash", {"command": "pkill -f pi"})]:
             result = self.call(tool_name=tool, tool_input=data)
             self.assertEqual(result["hookSpecificOutput"]["permissionDecision"], "deny", (tool, data))
+
+    def test_closure_commits_docs_checked_trailers_with_nothing_staged(self):
+        # An adopter's checkpoint wanted six Docs-Checked trailers for docs whose facts had not moved. Nothing was
+        # staged, so closure refused every commit and the session could leave closure only by a hand-typed command.
+        self.observe(340000)
+        self.call()
+        bash = lambda command: self.call(tool_name='Bash', tool_input={'command': command}, cwd=str(self.root))
+        denied = lambda result: result.get('hookSpecificOutput', {}).get('permissionDecision') == 'deny'
+        one = "'Docs-Checked: knowledge/a.md -- the route keeps the same contract'"
+        two = "'Docs-Checked: knowledge/decisions/ADR-1-b.md -- storage keeps one instance'"
+        admitted = (f'git commit --allow-empty -m {one}', f'git commit -q --allow-empty -m {one} -m {two}',
+                    f'git commit --allow-empty -q --message {one}')
+        for command in admitted:
+            self.assertFalse(denied(bash(command)), command)
+        for command in (f'git commit -m {one}', 'git commit --allow-empty -m x',
+                        f'git commit --allow-empty -m {one} -m "and a code change"',
+                        "git commit --allow-empty -m 'Docs-Checked: knowledge/a.md'",
+                        "git commit --allow-empty -m 'Docs-Checked: src/a.py -- why'",
+                        "git commit --allow-empty -m 'x Docs-Checked: knowledge/a.md -- why'",
+                        f'git commit --allow-empty --amend -m {one}', f'git commit --allow-empty -n -m {one}',
+                        'git commit --allow-empty -F .aeion/tmp/message.md', f'git commit --allow-empty -m {one} src.py',
+                        f'git commit --allow-empty -m {one}; touch src.py'):
+            self.assertTrue(denied(bash(command)), command)
+        # Staged code still closes the trailer commit.
+        (self.root / 'src.py').write_text('x = 1\n')
+        budget.git(self.root, 'add', 'src.py')
+        self.assertTrue(denied(bash(admitted[1])))
+        budget.git(self.root, 'reset', '-q', 'src.py')
+        # Each -m is its own paragraph, so every trailer starts a line, where doc-links reads it.
+        subprocess.run(['git', '-c', 'user.name=Test', '-c', 'user.email=test@example.invalid', 'commit', '-q',
+                        '--allow-empty', '-m', one.strip("'"), '-m', two.strip("'")], cwd=self.root, check=True)
+        lines = [line for line in budget.git(self.root, 'log', '-1', '--format=%B').decode().splitlines() if line]
+        self.assertEqual(len(lines), 2)
+        self.assertTrue(all(budget.checked_trailer(line) for line in lines), lines)
+
+    def test_manual_compaction_runs_without_a_receipt_and_keeps_the_closure_owed(self):
+        # A checkpoint that could not pass left the owner's /compact refused too, by the same missing receipt.
+        self.observe(350000)
+        self.call()
+        self.assertEqual(self.call(hook_event_name="PreCompact", trigger="auto")["decision"], "block")
+        result = self.call(hook_event_name="PreCompact", trigger="manual")
+        self.assertNotIn("decision", result)
+        self.assertIn("no receipt exists", result["systemMessage"])
+        state_file = self.root / ".aeion/context/test-session.json"
+        self.assertEqual(json.loads(state_file.read_text())["closure_owed"], "due")
+        # The compacted session works again, and the run still ends only with a verified receipt.
+        self.call(hook_event_name="SessionStart", source="compact")
+        self.observe(20000)
+        self.assertNotIn("permissionDecision", self.call().get("hookSpecificOutput", {}))
+        self.assertIs(self.call(hook_event_name="Stop")["continue"], False)
 
     def test_closure_commits_staged_docs_and_the_commit_keeps_the_receipt(self):
         # Adopters reported a loop: verify, commit the handover's docs, the receipt goes stale, closure again.
