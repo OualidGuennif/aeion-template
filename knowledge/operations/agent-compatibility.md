@@ -210,9 +210,9 @@ with one line naming a missing agent binary and the setup link, exit 1.
   `SessionStart` so Droid reads the handover and continues without manual `/compact`. Edits after that
   verification keep code open until the compaction, whoever made them: the receipt records the 340k
   closure it was taken in, and the handover must stay complete. That compaction owes no closure, and
-  its compact `SessionStart` names the files changed since the receipt; 390k keeps the strict receipt. A manual
-  `/compact` before a verified handover is refused; automatic compaction cannot be refused, so one
-  before a verified handover runs, and its compact SessionStart then allows only closure (handover,
+  its compact `SessionStart` names the files changed since the receipt; 390k keeps the strict receipt. A compaction
+  before a verified handover runs, whether automatic (Droid cannot refuse it) or a manual `/compact`
+  (the owner's call, as in Claude), and its compact SessionStart then allows only closure (handover,
   `work/current.md`, docs, checkpoint) until the checkpoint passes. Closure judges the calls made
   inside Droid's `Script`, each of which reaches the adapter on its own PreToolUse: the `Script`
   wrapper, `WaitForScript` and `TodoWrite` pass, and a subagent (`Task`) stays closed.
