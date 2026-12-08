@@ -6,6 +6,8 @@ dates them at release time. Spec: knowledge/policies/engineering.md
 
 ## [Unreleased]
 
+## [4.4.0] - 2026-12-08
+
 - Added: a cryptography policy, `knowledge/policies/crypto.md`. It names one choice per job:
   argon2id for passwords, a SHA-256 or HMAC-SHA-256 digest for random tokens, and Ed25519 or ES256
   for new signatures. RSA signatures, bcrypt, scrypt and PBKDF2 are for compatibility only, each
