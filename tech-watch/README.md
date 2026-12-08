@@ -57,3 +57,16 @@ covers an issue. Never copy an older finding, test result or production state in
    adding one.
 4. When every item is terminal, delete the whole package folder in the closing commit. Git is the
    archive; there is no `done/` folder.
+
+## Standing topics
+
+Every watch covers these, whatever else it looks at.
+
+- **Cryptography.** Follow SHA-2, RSA, the elliptic curves (Ed25519, P-256) and post-quantum
+  (ML-KEM, FIPS 203; ML-DSA, FIPS 204) against the choices in
+  [the crypto policy](../knowledge/policies/crypto.md). Read primary sources only: IACR ePrint
+  (`eprint.iacr.org`), NIST CSRC (FIPS, SP 800-131A transitions) and ANSSI (`cyber.gouv.fr`).
+  Adopt a change only on an attack against the full algorithm or an official recommendation
+  (NIST, ANSSI, IETF/CFRG); a reduced-step result, a blog post or a vendor note without its primary
+  source is recorded as *retain*. An adopted change is one package that names the algorithm, the
+  stored values that carry its label and the migration steps of that policy.

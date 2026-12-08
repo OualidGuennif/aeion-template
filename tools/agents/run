@@ -7,6 +7,7 @@ from pathlib import Path
 import signal
 import subprocess
 import sys
+import uuid
 
 root = Path(__file__).resolve().parents[2]
 if len(sys.argv) < 2 or sys.argv[1] not in {'claude', 'codex', 'opencode', 'pi', 'dsh', 'devin', 'droid', 'antigravity', 'grok'}:
@@ -18,7 +19,7 @@ provider, arguments = sys.argv[1], sys.argv[2:]
 DEADLINE = 1800.0
 
 
-def launch(command, deadline=None):
+def launch(command, deadline=None, overrun=''):
     """Runs the agent and exits with its code; a missing binary is one line, not a traceback. With a deadline the
     agent runs in its own process group, so the agent and every tool it started end together, and an overrun
     exits 124 (timeout's code): a review that hangs fails closed instead of holding its caller for hours."""
@@ -34,7 +35,7 @@ def launch(command, deadline=None):
     except subprocess.TimeoutExpired:
         end(process)
         print(f'run: {command[0]} exceeded its {deadline:g}s deadline and was stopped; pass --timeout SECONDS '
-              'for a longer run.', file=sys.stderr)
+              f'for a longer run.{overrun}', file=sys.stderr)
         sys.exit(124)
     except KeyboardInterrupt:
         # Its own process group no longer hears the terminal's Ctrl-C, so pass the interrupt on.
@@ -109,10 +110,29 @@ if provider == 'pi':
     if arguments[:1] == ['rpc']:
         launch([str(root / 'tools/agents/pi-rpc'), *arguments[1:]])
     arguments, deadline = deadline_option(arguments)
+    # Words after `--` are the prompt, never options.
+    options = arguments[:arguments.index('--')] if '--' in arguments else arguments
+    pairs = dict(zip(options, options[1:]))
     # Print and json modes answer one task and exit, so they get a deadline; the interactive TUI keeps none.
-    headless = any(word in {'-p', '--print', '--mode=json'} for word in arguments) or any(
-        word == '--mode' and value == 'json' for word, value in zip(arguments, arguments[1:]))
-    launch(['pi', *arguments], deadline if deadline is not None else DEADLINE if headless else None)
+    json = '--mode=json' in options or pairs.get('--mode') == 'json'
+    headless = json or '-p' in options or '--print' in options
+    # Print mode writes its answer only at the end, so a stopped run printed nothing: three 30-minute reviews were
+    # lost that way. Pi appends each finished message to its session file as it goes, so a headless run gets a
+    # session id to be found by, unless the caller chose the session; Pi warns once that the id is new.
+    ephemeral = '--no-session' in options
+    session = None if ephemeral else pairs.get('--session-id') or pairs.get('--session')
+    if headless and not ephemeral and not session and not {'--continue', '-c', '--resume', '-r'} & set(options):
+        session = str(uuid.uuid4())
+        arguments = ['--session-id', session, *arguments]
+    if session:
+        overrun = (f' Pi saved any turn it finished in session {session}: `pi --session {session}` opens it, and '
+                   f'`tools/agents/run pi --session {session} -p "<ask>"` asks it to finish.')
+    elif ephemeral:
+        overrun = '' if json else (' Print mode (-p) writes its answer only at the end and --no-session keeps no '
+                                   'session, so this run kept nothing; add --mode json to keep its events.')
+    else:
+        overrun = ' Pi saved any turn it finished in the session it continued: `pi --resume` lists it.'
+    launch(['pi', *arguments], deadline if deadline is not None else DEADLINE if headless else None, overrun)
 if provider == 'dsh':
     # dsh loads project plugins only from a patch overlay; the profile comes first. dsh ships no tui profile:
     # web (a browser UI) is the interactive one, headless answers one task.

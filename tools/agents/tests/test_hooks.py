@@ -612,7 +612,10 @@ class HookTests(unittest.TestCase):
         result=run('-p','--timeout','1','review this')
         self.assertEqual(result.returncode,124,result.stderr)
         self.assertIn('deadline',result.stderr)
-        self.assertEqual(json.loads(args_out.read_text()),['-p','review this'])
+        # Print mode had printed nothing yet; the session Pi wrote as it went is named, so the run is not lost.
+        flag,session,*rest=json.loads(args_out.read_text())
+        self.assertEqual((flag,rest),('--session-id',['-p','review this']))
+        self.assertIn(f'pi --session {session}',result.stderr)
         child=int(child_out.read_text())
         for _ in range(50):
             try:
@@ -625,7 +628,22 @@ class HookTests(unittest.TestCase):
         # A run inside its deadline keeps its own exit code, and --timeout never reaches Pi.
         result=run('--mode','json','--timeout','20','quick')
         self.assertEqual(result.returncode,3,result.stderr)
-        self.assertEqual(json.loads(args_out.read_text()),['--mode','json','quick'])
+        self.assertEqual(json.loads(args_out.read_text())[2:],['--mode','json','quick'])
+        # A session the caller chose is kept as given, and the interactive TUI gets no id.
+        for words in (['--session-id','mine','-p','quick'],['--session','old.jsonl','-p','quick'],
+                      ['--continue','-p','quick'],['--no-session','-p','quick'],['quick']):
+            run(*words)
+            self.assertEqual(json.loads(args_out.read_text()),words)
+        # Words after `--` are the prompt, so they choose no session.
+        run('-p','--','--session-id','x','quick')
+        self.assertEqual(json.loads(args_out.read_text())[0],'--session-id')
+        self.assertNotEqual(json.loads(args_out.read_text())[1],'x')
+        overrun=lambda *words:run('--timeout','1',*words).stderr
+        self.assertIn('pi --session mine',overrun('--session-id','mine','-p','review'))
+        self.assertIn('pi --resume',overrun('--continue','-p','review'))
+        self.assertIn('kept nothing',overrun('--no-session','-p','review'))
+        # A --no-session run keeps no session even with an id; json mode already wrote its events.
+        self.assertNotIn('Pi saved',overrun('--no-session','--session-id','mine','--mode','json','review'))
         for bad in (['-p','--timeout'],['-p','--timeout','soon'],['-p','--timeout','0']):
             result=run(*bad)
             self.assertEqual(result.returncode,1,bad)

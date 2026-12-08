@@ -32,7 +32,7 @@ tech-watch/   the technical watch: method, and pending dated packages
 loops/        orchestrator.sh and its prompts, schedules, issue protocol, Decisions API client (off)
 skills/       versioned passive skills and agent profiles; no automatic agent launching
 tools/        knowledge/link/health checks, context budget, release, agent adapters, language servers,
-              aeion-settings (the owner's switch) and framework/ (the aeion-framework client)
+              security/ (the crypto check), aeion-settings (the owner's switch) and framework/ (the aeion-framework client)
 .claude/      original hooks, maintained skills, path-scoped rules, hookify examples
 .codex/       Codex native config/hooks; .agents/ holds skill links and Antigravity's hooks.json
 .opencode/    OpenCode native plugin; root opencode.json selects shared skills/compaction
@@ -65,7 +65,7 @@ A skill is `.agents/skills/<name>/SKILL.md`; open it when your agent does not of
 | Framework mode (optional; session start says on) | `.agents/skills/framework/SKILL.md`; [Framework mode](knowledge/components/framework-mode.md); `tools/framework/axiom-api` |
 | A bug or a failing check | `.agents/skills/debug/SKILL.md`, then `.agents/skills/test/SKILL.md` |
 | Finishing a task | `.agents/skills/sign-off/SKILL.md` (team flow) |
-| Security-sensitive code | `knowledge/policies/security.md`; `.agents/skills/security-scan/SKILL.md` |
+| Security-sensitive code | `knowledge/policies/security.md`; `knowledge/policies/crypto.md` for hashes, signatures and keys; `.agents/skills/security-scan/SKILL.md` |
 | A user interface | `knowledge/policies/ui-ux.md` |
 | The loops and schedules | `knowledge/operations/loops.md`, `command.md` |
 | Adopting Æion Template in another repo | `.agents/skills/adopt/SKILL.md`; [Getting started](knowledge/operations/getting-started.md#existing-project) |
