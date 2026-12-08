@@ -24,8 +24,8 @@ TOOLS = ROOT
 # A name glued after `hmac` or `with` is still the algorithm, as Java spells them.
 EDGE = r"(?:(?<![a-z0-9])|(?<=hmac)|(?<=with))"
 DIGEST = "SHA-256 for a token digest, HMAC-SHA-256 for a MAC"
-# The unset algorithm is a quoted value in JSON and code, and a bare one in YAML.
-QUOTED_NONE = r"\balg(?:orithms?)?[\"']?\s*[:=]\s*\[?\s*[\"'](?i:none)[\"']"  # crypto-check: the pattern itself
+# The unset algorithm is a quoted value in JSON and code, anywhere in an allowlist, and a bare one in YAML.
+QUOTED_NONE = r"\balg(?:orithms?)?[\"']?\s*[:=]\s*(?:\[[^\]\n]*?)?[\"'](?i:none)[\"']"  # crypto-check: the pattern itself
 BARE_NONE = r"\balg[\"']?\s*:\s*none\b|\bAlgorithm\.none\("  # crypto-check: the pattern itself
 FORBIDDEN = (
     ("MD5", re.compile(EDGE + r"md[-_]?5(?![0-9])", re.I), f"{DIGEST}, argon2id for a password"),  # crypto-check: the pattern itself

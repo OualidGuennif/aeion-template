@@ -64,13 +64,17 @@ class CryptoCheck(unittest.TestCase):
         for line in ('Mac.getInstance("HmacSHA1")', 'Signature.getInstance("SHA1withRSA")',  # crypto-check: test sample
                      'hash = "sha-1"', "SecretKeyFactory.getInstance(\"PBKDF2WithHmacSHA1\")",  # crypto-check: test sample
                      'jwt.decode(token, key, algorithms=["none"])', '{"alg": "none"}', "alg: none",  # crypto-check: test sample
-                     "JWT.require(Algorithm.none())"):  # crypto-check: test sample
+                     "JWT.require(Algorithm.none())",  # crypto-check: test sample
+                     # One allowed `none` anywhere in an allowlist admits an unsigned token.
+                     'jwt.decode(token, key, algorithms=["ES256", "none"])',  # crypto-check: test sample
+                     "jwt.verify(token, key, { algorithms: ['EdDSA', 'None'] })"):  # crypto-check: test sample
             with self.subTest(line=line):
                 self.assertIn("RULE C1", self.added("src/app.py", line).stdout)
 
     def test_strong_algorithms_and_python_none_pass(self):
         for line in ("hashlib.sha256(token).hexdigest()", "hashlib.sha512(data)", 'jwt.encode(c, k, algorithm="ES256")',
-                     'jwt.encode(c, k, algorithm="EdDSA")', "def sign(data, algorithm=None):", "argon2.hash(password)"):
+                     'jwt.encode(c, k, algorithm="EdDSA")', "def sign(data, algorithm=None):", "argon2.hash(password)",
+                     'jwt.decode(token, key, algorithms=["ES256", "EdDSA"])', 'status = "none"'):
             with self.subTest(line=line):
                 result = self.added("src/app.py", line)
                 self.assertEqual(result.returncode, 0, result.stdout)
