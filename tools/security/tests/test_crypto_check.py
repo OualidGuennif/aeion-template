@@ -139,6 +139,9 @@ class CryptoCheck(unittest.TestCase):
         self.assertEqual(result.returncode, 1)
         self.assertIn("RULE C2 src/auth.py:1: RS256 is for compatibility only", result.stdout)  # crypto-check: test sample
         for line in ("bcrypt.hashpw(pw, salt)", "crypto.scryptSync(pw, salt, 64)", "padding.PKCS1v15()",  # crypto-check: test sample
+                     "jwt.NewWithClaims(jwt.SigningMethodRS256, claims)", "jwt.SigningMethodPS512",  # crypto-check: test sample
+                     "Algorithm.RSA256(publicKey, privateKey)",  # crypto-check: test sample
+                     'subtle.sign({ name: "RSA-PSS", saltLength: 32 }, key, data)',  # crypto-check: test sample
                      "hashlib.pbkdf2_hmac('sha256', pw, salt, 600000)"):  # crypto-check: test sample
             with self.subTest(line=line):
                 self.assertIn("RULE C2", self.added("src/auth.py", line).stdout)
@@ -159,6 +162,14 @@ class CryptoCheck(unittest.TestCase):
         self.write("knowledge/decisions/ADR-003-partner.md", ADR.format(algorithm="RS256", source="src/auth.py"))  # crypto-check: test sample
         result = self.added("lib/verify.py", "verify(token, alg='RS256')")  # crypto-check: test sample
         self.assertIn("RULE C2 lib/verify.py:1", result.stdout)
+
+    def test_worktree_never_follows_an_untracked_link(self):
+        outside = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, outside, True)
+        (outside / "secret.py").write_text("h = hashlib.md5(x)\n")  # crypto-check: test sample
+        (self.repo / "src/link.py").symlink_to(outside / "secret.py")
+        result = self.check("--worktree")
+        self.assertEqual(result.returncode, 0, result.stdout)
 
     def test_worktree_adds_uncommitted_and_untracked_lines(self):
         (self.repo / "src/app.py").write_text("import hashlib\nh = hashlib.md5(x)\n")  # crypto-check: test sample

@@ -9,7 +9,7 @@ generated:
   at: 2026-12-08
 verified:
   - at: 2026-12-08
-    what: "test_crypto_check.py: 9 passed; its cases for none in any allowlist shape, subscripts and :=, a CR in a line, a second RSA name and paths with spaces fail on earlier versions; a scratch MD5 and RS256 commit failed C1 and C2, then passed with a waiver and an ADR"
+    what: "test_crypto_check.py: 10 passed; its cases for none in any allowlist shape, Go and java-jwt RSA names, a CR in a line, paths with spaces and an untracked link fail on earlier versions; a scratch MD5 and RS256 commit failed C1 and C2, then passed with a waiver and an ADR"
 sources:
   - resource: ../../tools/security/crypto-check
     title: "The check on the lines a change adds"

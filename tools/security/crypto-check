@@ -38,9 +38,12 @@ FORBIDDEN = (
     ("SHA-1", re.compile(EDGE + r"sha[-_]?1(?![0-9])", re.I), f"{DIGEST}, Ed25519 or ES256 to sign"),  # crypto-check: the pattern itself
     ("alg: none", re.compile(f"{QUOTED_NONE}|{BARE_NONE}"), "a pinned algorithm per key (RFC 8725)"),  # crypto-check: the pattern itself
 )
-RSA = r"(?<![A-Za-z0-9])[RP]S(?:256|384|512)(?![0-9])|SHA(?:256|384|512)withRSA|RSA-SHA(?:256|384|512)"  # crypto-check: the pattern itself
+# The JOSE names, also as Go's golang-jwt spells them (a SigningMethod prefix), Auth0 java-jwt's (an RSA prefix),
+# Java's and Node's signature names, and the padding names of WebCrypto, Python and PyCryptodome.
+RSA = r"(?:(?<![A-Za-z0-9])|(?<=SigningMethod))[RP]S(?:256|384|512)(?![0-9])|(?<![A-Za-z0-9])RSA(?:256|384|512)(?![0-9])"  # crypto-check: the pattern itself
+PADDING = r"|SHA(?:256|384|512)withRSA|RSA-SHA(?:256|384|512)|RSA-PSS|RSASSA-PKCS1|PKCS1v15|pkcs1_15"  # crypto-check: the pattern itself
 COMPATIBLE = (
-    re.compile(RSA + r"|RSASSA-PKCS1|PKCS1v15|pkcs1_15"),  # crypto-check: the pattern itself
+    re.compile(RSA + PADDING),
     re.compile(r"(?<![a-z0-9])(?:bcrypt|scrypt)|pbkdf2", re.I),  # crypto-check: the pattern itself
 )
 WAIVER = re.compile(r"crypto-check:\s*\S")
@@ -112,7 +115,9 @@ def added_lines(base, worktree, doc_links):
         # An untracked file is all added lines; a large one is not read whole (bounded intake).
         for path in git("ls-files", "--others", "--exclude-standard", "-z").split("\0"):
             file = ROOT / path
-            if path and read(path, doc_links) and file.is_file() and file.stat().st_size <= UNTRACKED_LIMIT:
+            # A link is not followed: it could lead to a secret or out of the repository under an ordinary name.
+            if path and read(path, doc_links) and not file.is_symlink() and file.is_file() \
+                    and file.stat().st_size <= UNTRACKED_LIMIT:
                 text = file.read_bytes().decode("utf-8", errors="replace")
                 yield from ((path, number, line) for number, line in enumerate(text.split("\n"), 1))
 
