@@ -26,12 +26,12 @@ TOOLS = ROOT
 EDGE = r"(?:(?<![a-z0-9])|(?<=hmac)|(?<=with))"
 DIGEST = "SHA-256 for a token digest, HMAC-SHA-256 for a MAC"
 # The unset algorithm, given to a key or an allowlist named like one (alg, ALLOWED_ALGS, allowedAlgorithms, Go's
-# ValidMethods), or a subscript (`header["alg"]`), by `:`, `=`, Go's `:=` or a call: quoted in JSON and code,
+# ValidMethods), or a subscript (`header["alg"]`), by `:`, `=`, Go's `:=`, PHP's and Ruby's `=>` or a call: quoted in JSON and code,
 # anywhere in a list, tuple, set or Go slice; bare in YAML; or a library's constant. A comparison (`==`, `!=`)
 # rejects it and passes. An allowlist spread over several lines is beyond one line's pattern: security-scan
 # reviews it.
 KEY = r"(?i:\w*(?:algs?|algorithms?|validmethods))\b[\"']?\]?\s*"
-QUOTED_NONE = KEY + r"(?::=|[:=(])\s*(?:(?:\[\])?\w*[\[({][^\])}\n]*?)?[\"'](?i:none)[\"']"  # crypto-check: the pattern itself
+QUOTED_NONE = KEY + r"(?::=|=>|[:=(])\s*(?:(?:\[\])?\w*[\[({][^\])}\n]*?)?[\"'](?i:none)[\"']"  # crypto-check: the pattern itself
 BARE_NONE = KEY + r":\s*(?:\[[^\]\n]*?)?\bnone\b|JWSAlgorithm\.NONE\b|SigningMethodNone\b|\bAlgorithm\.none\("  # crypto-check: the pattern itself
 FORBIDDEN = (
     ("MD5", re.compile(EDGE + r"md[-_]?5(?![0-9])", re.I), f"{DIGEST}, argon2id for a password"),  # crypto-check: the pattern itself
@@ -39,9 +39,11 @@ FORBIDDEN = (
     ("alg: none", re.compile(f"{QUOTED_NONE}|{BARE_NONE}"), "a pinned algorithm per key (RFC 8725)"),  # crypto-check: the pattern itself
 )
 # The JOSE names, also as Go's golang-jwt spells them (a SigningMethod prefix), Auth0 java-jwt's (an RSA prefix),
-# Java's and Node's signature names, and the padding names of WebCrypto, Python and PyCryptodome.
+# Java's and Node's signature names, and the signature paddings as WebCrypto, Python's cryptography, PyCryptodome,
+# Go's crypto/rsa, Java's JCA and Node's crypto name them. OAEP is encryption, which this policy does not cover.
 RSA = r"(?:(?<![A-Za-z0-9])|(?<=SigningMethod))[RP]S(?:256|384|512)(?![0-9])|(?<![A-Za-z0-9])RSA(?:256|384|512)(?![0-9])"  # crypto-check: the pattern itself
-PADDING = r"|SHA(?:256|384|512)withRSA|RSA-SHA(?:256|384|512)|RSA-PSS|RSASSA-PKCS1|PKCS1v15|pkcs1_15"  # crypto-check: the pattern itself
+PADDING = (r"|SHA(?:256|384|512)withRSA|RSA-SHA(?:256|384|512)|RSA-PSS|RSASSA-P(?:KCS1|SS)|PKCS1v15|pkcs1_15"  # crypto-check: the pattern itself
+           r"|padding\.PSS(?=\()|\b(?:Sign|Verify)PSS\b|RSA_PKCS1(?:_PSS)?_PADDING")  # crypto-check: the pattern itself
 COMPATIBLE = (
     re.compile(RSA + PADDING),
     re.compile(r"(?<![a-z0-9])(?:bcrypt|scrypt)|pbkdf2", re.I),  # crypto-check: the pattern itself

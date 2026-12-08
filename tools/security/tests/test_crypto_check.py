@@ -73,7 +73,8 @@ class CryptoCheck(unittest.TestCase):
                      "allowedAlgorithms: ['none']", "algorithm: none", "algorithms: [ES256, none]",  # crypto-check: test sample
                      "JWSAlgorithm.NONE", "token.Method == jwt.SigningMethodNone",  # crypto-check: test sample
                      'header["alg"] = "none"', "$header['alg'] = 'none';",  # crypto-check: test sample
-                     'validMethods := []string{"ES256", "none"}'):  # crypto-check: test sample
+                     'validMethods := []string{"ES256", "none"}',  # crypto-check: test sample
+                     "$header = ['alg' => 'none'];", "array('alg' => 'none')", '{ "alg" => "none" }'):  # crypto-check: test sample
             with self.subTest(line=line):
                 self.assertIn("RULE C1", self.added("src/app.py", line).stdout)
 
@@ -83,7 +84,9 @@ class CryptoCheck(unittest.TestCase):
                      'jwt.decode(token, key, algorithms=["ES256", "EdDSA"])', 'status = "none"',
                      'payload = {"algorithm": None}', "def verify(token, algorithm: Optional[str] = None):",
                      'legal = "none"', "display: none",
-                     'if header["alg"] == "none": raise InvalidToken()', "if (alg !== 'none') { accept(); }"):
+                     'if header["alg"] == "none": raise InvalidToken()', "if (alg !== 'none') { accept(); }",
+                     # RSA encryption is outside the policy's table; only its signatures are compatibility-only.
+                     "crypto.publicEncrypt({ key, padding: crypto.constants.RSA_PKCS1_OAEP_PADDING }, data)"):
             with self.subTest(line=line):
                 result = self.added("src/app.py", line)
                 self.assertEqual(result.returncode, 0, result.stdout)
@@ -142,6 +145,12 @@ class CryptoCheck(unittest.TestCase):
                      "jwt.NewWithClaims(jwt.SigningMethodRS256, claims)", "jwt.SigningMethodPS512",  # crypto-check: test sample
                      "Algorithm.RSA256(publicKey, privateKey)",  # crypto-check: test sample
                      'subtle.sign({ name: "RSA-PSS", saltLength: 32 }, key, data)',  # crypto-check: test sample
+                     "private_key.sign(msg, padding.PSS(mgf=padding.MGF1(hashes.SHA256())), hashes.SHA256())",  # crypto-check: test sample
+                     "sig, err := rsa.SignPSS(rand.Reader, key, crypto.SHA256, digest, nil)",  # crypto-check: test sample
+                     "err := rsa.VerifyPSS(pub, crypto.SHA256, digest, sig, nil)",  # crypto-check: test sample
+                     'Signature.getInstance("RSASSA-PSS")',  # crypto-check: test sample
+                     "crypto.sign('sha256', data, { key, padding: crypto.constants.RSA_PKCS1_PSS_PADDING })",  # crypto-check: test sample
+                     "{ key, padding: crypto.constants.RSA_PKCS1_PADDING }",  # crypto-check: test sample
                      "hashlib.pbkdf2_hmac('sha256', pw, salt, 600000)"):  # crypto-check: test sample
             with self.subTest(line=line):
                 self.assertIn("RULE C2", self.added("src/auth.py", line).stdout)
