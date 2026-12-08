@@ -71,7 +71,9 @@ class CryptoCheck(unittest.TestCase):
                      'jwt.decode(t, k, algorithms=("ES256", "none"))', 'algorithms={"ES256", "none"}',  # crypto-check: test sample
                      'jwt.WithValidMethods([]string{"ES256", "none"})', 'ALLOWED_ALGS = ["EdDSA", "none"]',  # crypto-check: test sample
                      "allowedAlgorithms: ['none']", "algorithm: none", "algorithms: [ES256, none]",  # crypto-check: test sample
-                     "JWSAlgorithm.NONE", "token.Method == jwt.SigningMethodNone"):  # crypto-check: test sample
+                     "JWSAlgorithm.NONE", "token.Method == jwt.SigningMethodNone",  # crypto-check: test sample
+                     'header["alg"] = "none"', "$header['alg'] = 'none';",  # crypto-check: test sample
+                     'validMethods := []string{"ES256", "none"}'):  # crypto-check: test sample
             with self.subTest(line=line):
                 self.assertIn("RULE C1", self.added("src/app.py", line).stdout)
 
@@ -80,7 +82,8 @@ class CryptoCheck(unittest.TestCase):
                      'jwt.encode(c, k, algorithm="EdDSA")', "def sign(data, algorithm=None):", "argon2.hash(password)",
                      'jwt.decode(token, key, algorithms=["ES256", "EdDSA"])', 'status = "none"',
                      'payload = {"algorithm": None}', "def verify(token, algorithm: Optional[str] = None):",
-                     'legal = "none"', "display: none"):
+                     'legal = "none"', "display: none",
+                     'if header["alg"] == "none": raise InvalidToken()', "if (alg !== 'none') { accept(); }"):
             with self.subTest(line=line):
                 result = self.added("src/app.py", line)
                 self.assertEqual(result.returncode, 0, result.stdout)
@@ -110,6 +113,20 @@ class CryptoCheck(unittest.TestCase):
     def test_an_added_line_that_looks_like_a_header_is_still_read(self):
         result = self.added("src/app.py", "import hashlib", "++ x = hashlib.md5(y)")  # crypto-check: test sample
         self.assertIn("RULE C1 src/app.py:2", result.stdout)
+
+    def test_paths_with_spaces_or_quotes_keep_their_name(self):
+        # Git ends a `+++` path holding a space with a tab, and quotes one holding a quote or a backslash.
+        self.write("docs/my notes.md", "Never MD5.\n")  # crypto-check: test sample
+        self.write("my dir/package-lock.json", '"integrity": "sha1-abc"\n')  # crypto-check: test sample
+        self.commit()
+        self.assertEqual(self.check().returncode, 0, self.check().stdout)
+        self.write("knowledge/decisions/ADR-003-partner.md", ADR.format(algorithm="RS256", source="src/my auth.py"))  # crypto-check: test sample
+        result = self.added("src/my auth.py", 'jwt.encode(claims, key, algorithm="RS256")')  # crypto-check: test sample
+        self.assertEqual(result.returncode, 0, result.stdout)
+        for path in ("src/my app.py", 'src/we"ird.py', "src/back\\slash.py"):
+            with self.subTest(path=path):
+                result = self.added(path, "d = hashlib.md5(x)")  # crypto-check: test sample
+                self.assertIn(f"RULE C1 {path}:1: MD5", result.stdout)  # crypto-check: test sample
 
     def test_a_carriage_return_or_form_feed_inside_a_line_hides_nothing(self):
         for mark in ("\r", "\f", "\v", "\u2028"):
