@@ -169,7 +169,8 @@ class BudgetTests(unittest.TestCase):
     def test_delayed_usage_after_compaction_can_recover_without_new_prompt(self):
         self.call(hook_event_name="SessionStart", source="compact")
         self.transcript.write_text(json.dumps({"type": "system", "subtype": "compact_boundary"}) + "\n")
-        self.assertEqual(self.call()["hookSpecificOutput"]["permissionDecision"], "deny")
+        # The new epoch's first calls run before its usage persists (bounded: see the unmeasured-calls test).
+        self.assertEqual(self.call(), {})
         self.observe(1000)
         self.assertEqual(self.call(), {})
 
@@ -531,6 +532,68 @@ class BudgetTests(unittest.TestCase):
         lines = [line for line in budget.git(self.root, 'log', '-1', '--format=%B').decode().splitlines() if line]
         self.assertEqual(len(lines), 2)
         self.assertTrue(all(budget.checked_trailer(line) for line in lines), lines)
+
+    def test_closure_commits_trailers_with_only_while_code_stays_staged(self):
+        # A half-finished batch of staged code left L3 unsatisfiable: no trailer commit while code was staged and no
+        # way to unstage it, so the checkpoint never verified and a manual /compact was the only way out.
+        self.observe(340000)
+        self.call()
+        (self.root / 'src.py').write_text('x = 1\n')
+        budget.git(self.root, 'add', 'src.py')
+        bash = lambda command: self.call(tool_name='Bash', tool_input={'command': command}, cwd=str(self.root))
+        denied = lambda result: result.get('hookSpecificOutput', {}).get('permissionDecision') == 'deny'
+        one = "'Docs-Checked: knowledge/a.md -- the route keeps the same contract'"
+        two = "'Docs-Checked: knowledge/b.md -- the table list is unchanged'"
+        for command in (f'git commit --only --allow-empty -m {one}', f'git commit -q --allow-empty --only -m {one} -m {two}'):
+            self.assertFalse(denied(bash(command)), command)
+        for command in (f'git commit --allow-empty -m {one}', f'git commit --only -m {one}',
+                        'git commit --only --allow-empty -m x', f'git commit --only --allow-empty -m {one} src.py',
+                        f'git commit --only --allow-empty -m {one} -- src.py', f'git commit -o --allow-empty -m {one}',
+                        f'git commit --only --allow-empty --amend -m {one}', f'git commit --only --allow-empty -n -m {one}'):
+            self.assertTrue(denied(bash(command)), command)
+        # git records the trailers alone, and the code stays staged for the session to finish.
+        subprocess.run(['git', '-c', 'user.name=Test', '-c', 'user.email=test@example.invalid', 'commit', '-q', '--only',
+                        '--allow-empty', '-m', one.strip("'"), '-m', two.strip("'")], cwd=self.root, check=True)
+        self.assertEqual(budget.git(self.root, 'show', '--name-only', '--format=', 'HEAD').decode().strip(), '')
+        self.assertEqual(budget.git(self.root, 'diff', '--cached', '--name-only').decode().split(), ['src.py'])
+
+    def test_quoted_operators_are_text_not_shell(self):
+        # `grep -E 'a|b'` was refused in closure because the raw command held a `|` the shell never sees.
+        self.observe(340000)
+        self.call()
+        bash = lambda command: self.call(tool_name='Bash', tool_input={'command': command}, cwd=str(self.root))
+        denied = lambda result: result.get('hookSpecificOutput', {}).get('permissionDecision') == 'deny'
+        for command in ("grep -E 'a|b' AGENTS.md", "grep 'foo*' AGENTS.md", 'grep "a|b" AGENTS.md',
+                        "sed -n '1,5p' AGENTS.md", "git log --format='%h %s' -5", 'grep a\\|b AGENTS.md'):
+            self.assertFalse(denied(bash(command)), command)
+        for command in ('grep "$(id)" AGENTS.md', 'grep "`id`" AGENTS.md', 'grep a AGENTS.md | sh',
+                        "grep 'a' AGENTS.md > out", "grep 'a AGENTS.md", 'cat AGENTS.md\\', "cat 'x'; rm y",
+                        'grep a AGENTS.md*', '(cat AGENTS.md)', "grep 'a\nb' AGENTS.md"):
+            self.assertTrue(denied(bash(command)), command)
+
+    def test_unmeasured_first_calls_after_a_compaction_are_not_denied(self):
+        # Right after a compaction the transcript ends with its boundary, so usage is unknown until the first answer
+        # persists: the first call, even a task-list update, was denied and had to be retried.
+        boundary = json.dumps({"type": "system", "subtype": "compact_boundary"}) + "\n"
+        self.observe(350000)
+        self.call()
+        self.call(hook_event_name="SessionStart", source="compact")
+        self.transcript.write_text(boundary)
+        denied = lambda result: result.get('hookSpecificOutput', {}).get('permissionDecision') == 'deny'
+        with patch.object(budget, "UNMEASURED_GRACE", 3):
+            for _ in range(3):
+                self.assertFalse(denied(self.call(tool_name="TodoWrite", tool_input={})))
+            # A transcript that never records usage does not run unmeasured for long.
+            self.assertTrue(denied(self.call()))
+            # A closure read stays open at any size, measured or not.
+            self.assertFalse(denied(self.call(tool_name="Read", tool_input={"file_path": str(self.root / "a.md")})))
+            # The first measurement ends the grace and the epoch runs as usual.
+            self.observe(20000)
+            self.assertFalse(denied(self.call()))
+            self.assertNotIn("unmeasured", json.loads((self.root / ".aeion/context/test-session.json").read_text()))
+        # Outside a recovering epoch, an unknown reading still denies code until it can be measured.
+        self.transcript.write_text(boundary)
+        self.assertTrue(denied(self.call()))
 
     def test_manual_compaction_runs_without_a_receipt_and_keeps_the_closure_owed(self):
         # A checkpoint that could not pass left the owner's /compact refused too, by the same missing receipt.

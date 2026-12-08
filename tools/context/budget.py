@@ -34,6 +34,8 @@ FIELDS = ("input_tokens", "cache_creation_input_tokens", "cache_read_input_token
 DOC_ROOTS = ("knowledge/", "work/")
 DOC_FILES = {"AGENTS.md", "CLAUDE.md", "README.md", "command.md", "Workflow_Agent.md", "CREDITS.md"}
 CHECKS = (("tools/knowledge/knowledge-check",), ("tools/repo-health/repo-health",))
+# Tool calls a just-compacted epoch may make before its first answer persists its usage.
+UNMEASURED_GRACE = 20
 
 
 def atomic(path, content):
@@ -298,26 +300,33 @@ def doc_path(root, path):
 
 def git_doc_write(root, event, command, words):
     """`git add <doc files>` and `git commit -m <message>` while only doc paths are staged: the team flow commits
-    the handover's docs and work/current.md. `--allow-empty` only when every message is one Docs-Checked trailer.
-    No other flag beyond -m/-q, so no --amend, -a, -F, hook skipping or pathspec."""
-    if len(words) < 3 or words[0] != "git" or words[1] not in {"add", "commit"} or SHELL_OPERATORS.search(command):
+    the handover's docs and work/current.md. `--allow-empty` only when every message is one Docs-Checked trailer,
+    and `--only` with it whatever the index holds. No other flag beyond -m/-q, so no --amend, -a, -F, hook skipping
+    or pathspec."""
+    if len(words) < 3 or words[0] != "git" or words[1] not in {"add", "commit"} or shell_operator(command):
         return False
     here = Path(event.get("cwd") or root)
     if words[1] == "add":
         paths = [word for word in words[2:] if word != "--"]
         # A leading colon is pathspec magic (`:!README.md` stages everything else), never a file name here.
         return bool(paths) and all(not word.startswith(("-", ":")) and doc_path(root, here / word) for word in paths)
-    rest, empty = words[2:], False
-    while rest[:1] in (["-q"], ["--allow-empty"]):
-        empty = empty or rest[0] == "--allow-empty"
+    rest, flags = words[2:], set()
+    while rest[:1] in (["-q"], ["--allow-empty"], ["--only"]):
+        flags.add(rest[0])
         rest = rest[1:]
-    if len(rest) < 2 or len(rest) % 2 or any(flag not in {"-m", "--message"} for flag in rest[::2]):
+    empty, only = "--allow-empty" in flags, "--only" in flags
+    if len(rest) < 2 or len(rest) % 2 or any(flag not in {"-m", "--message"} for flag in rest[::2]) or (only and not empty):
         return False
     # A Docs-Checked trailer declares a doc whose facts did not change, so there is nothing to stage. Refusing
     # every commit with an empty index left L3 unsatisfiable inside closure, and closure itself impossible to leave.
     # Each -m is its own paragraph, so each trailer lands at the start of a line, where doc-links reads it.
     if empty and not all(checked_trailer(message) for message in rest[1::2]):
         return False
+    # `--only --allow-empty` with no path is git's documented empty commit that ignores the index: the trailers
+    # alone, and whatever is staged stays staged. Without it, a half-finished batch of staged code made L3
+    # unsatisfiable, since closure can neither commit that code nor unstage it.
+    if only:
+        return True
     # The index decides what a commit records, so every staged path must be one closure could have edited. A
     # rename lists only its destination, which would hide a code file's deletion behind a Markdown name.
     staged = subprocess.run(["git", "diff", "--cached", "--no-renames", "--name-only", "-z"], cwd=root,
@@ -346,17 +355,44 @@ SCREEN_READS = {"screenshot", "zoom"}
 GIT_READS = {"status", "log", "show", "diff"}
 CLOSURE_ADMITS = ("Closure admits: Read, Grep, Glob, task and browser-page reads; edits to Markdown, work/ and the "
                   "handover; one plain cat/head/tail/wc/ls/grep/rg or sed -n; git status/log/show/diff; git add of "
-                  "doc files and git commit -m while only docs are staged; git commit --allow-empty with one "
-                  "'Docs-Checked: knowledge/<doc>.md -- <why>' per -m; TaskStop/KillShell of this session's own "
+                  "doc files and git commit -m while only docs are staged; git commit --allow-empty (--only "
+                  "too, whatever is staged) with one 'Docs-Checked: knowledge/<doc>.md -- <why>' per -m; TaskStop/KillShell of this session's own "
                   "background tasks; the fixed checks; the checkpoint command. "
                   "Web fetches, code and subagents wait for the receipt.")
-SHELL_OPERATORS = re.compile(r"[;&|<>`$\n*?\[{~]")
+# What the shell reads outside quotes: control and redirection operators, expansions, globs and subshells.
+SHELL_OPERATORS = set(";&|<>`$*?[{~()")
+
+
+def shell_operator(command):
+    """Whether the shell would act on an operator, an expansion or a glob in this command, read the way sh reads
+    quotes: `grep -E 'a|b' file` passes, since the shell never sees that `|`. Inside double quotes `$` and
+    backticks still expand, so they count; a backslash escapes the next character; a newline, an unclosed quote
+    or a trailing backslash counts too, since none of them is one plain command."""
+    quote, escaped = None, False
+    for char in command:
+        if char == "\n":
+            return True
+        if quote == "'":
+            quote = None if char == "'" else quote
+        elif escaped:
+            escaped = False
+        elif char == "\\":
+            escaped = True
+        elif quote == '"':
+            if char in "$`":
+                return True
+            quote = None if char == '"' else quote
+        elif char in "'\"":
+            quote = char
+        elif char in SHELL_OPERATORS:
+            return True
+    return quote is not None or escaped
 
 
 def git_read(command, words):
     """One plain `git status|log|show|diff`, so the handover can name commits and changes. `--output` writes a
     file, `--ext-diff` runs a program and `--no-index` reads outside the repository: those stay closed."""
-    if len(words) < 2 or words[0] != "git" or words[1] not in GIT_READS or SHELL_OPERATORS.search(command):
+    if len(words) < 2 or words[0] != "git" or words[1] not in GIT_READS or shell_operator(command):
         return False
     return not any(word.startswith(("--output", "--ext-diff", "--no-index")) or is_secret(Path(word.split(":")[-1]).name)
                    for word in words)
@@ -365,7 +401,7 @@ def git_read(command, words):
 def read_call(command, words):
     """One plain read command: no shell operators or globs, no secret file, no `rg --pre` program, and `sed`
     only as `sed -n <lines>p <files>`."""
-    if not words or SHELL_OPERATORS.search(command) or any(is_secret(Path(word).name) for word in words):
+    if not words or shell_operator(command) or any(is_secret(Path(word).name) for word in words):
         return False
     if words[0] == "sed":
         return len(words) >= 3 and words[1] == "-n" and re.fullmatch(r"\d+(,\d+)?p", words[2]) is not None
@@ -410,12 +446,22 @@ def apply_usage(root, session, state, name, event, usage):
     elif usage is None:
         reason = "Æion Template native usage temporarily unavailable; work is blocked. Retry after transcript persistence; no terminal stop was latched."
         # Transcripts persist asynchronously: deny only this call so the agent can retry it, not stop the agent.
-        if name == "PreToolUse":
+        # Two calls need no measurement. A compaction ends its transcript with its boundary, so the new epoch reads
+        # no usage until its first answer persists, and its context is small by construction: denying its first
+        # call (even a task-list update) only costs a retry. A bounded grace keeps a transcript that never
+        # records usage from running unmeasured. And a call closure admits is open at any size.
+        recovering = state.get("state") == "RECOVERING" and state.get("unmeasured", 0) < UNMEASURED_GRACE
+        if name == "PreToolUse" and recovering:
+            state["unmeasured"] = state.get("unmeasured", 0) + 1
+        elif name == "PreToolUse" and closure_tool(root, {**event, "session_id": session}):
+            pass
+        elif name == "PreToolUse":
             result = {"hookSpecificOutput": {"hookEventName": name, "permissionDecision": "deny", "permissionDecisionReason": reason}}
         elif name != "PostToolUse":
             result = stop(name, reason)
     else:
         state["bootstrapped"] = True
+        state.pop("unmeasured", None)
         # A verified receipt settles the debt the 390k stopgap deferred; the state machine then continues as before.
         if state.get("closure_owed") == "due" and ready(root, session, state):
             state.pop("closure_owed", None)

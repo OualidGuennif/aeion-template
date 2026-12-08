@@ -5,7 +5,7 @@ description: "Complete specification of Æion Template's authority, execution, K
 status: stable
 generated:
   by: aeion-template/3.0
-  at: 2026-12-07
+  at: 2026-12-08
 verified:
   - at: 2026-11-12
     what: "tools/template-tests and the knowledge, link and health checks passed with no embedded spec engine"
@@ -39,7 +39,7 @@ Claude Code retains its native hooks. Codex, OpenCode, Pi, dsh (DeepSeek Harness
 the existing secret guards, edit checks and handover checkpoints (Devin and Antigravity have no
 compaction checkpoint; Droid measures its session record and auto-compacts natively at 355k (`compactionTokenLimit`) right after the 340k verified handover, resuming automatically on compact `SessionStart`; Grok
 cannot refuse compaction). Grok's hooks live in `.grok/`. During closure, plain read commands (`cat`, `head`, `sed -n`, `rg` and
-the like, without operators, globs or secret files) are closure tools, because Codex reads only
+the like, without operators, globs or secret files; an operator inside quotes is text) are closure tools, because Codex reads only
 through its shell. Droid owns `.factory/`, so
 Æion Template's local state lives in the ignored `.aeion/`. A per-clone flow mode selects local mode, the default
 (local commits, no sign-off reminder), or the team flow (`aeion.mode team`: develop, review, release PR);
@@ -76,7 +76,8 @@ their documented accidental-read/command patterns; they are not complete sandbox
 
 Context events have a validated session ID, event kind, tool input where applicable and that
 session's transcript path. Counts are nonnegative native integers; cache categories count once.
-The bootstrap admits one first prompt; unavailable subsequent usage refuses further work.
+The bootstrap admits one first prompt; unavailable subsequent usage refuses further work, except
+closure's own calls and the first 20 calls of a just-compacted epoch, whose transcript holds no count yet.
 An asynchronous transcript delay blocks the current action without permanently stopping the
 session; a later valid observation can recover. Invalid complete records and the observed hard
 limit remain terminal. Every event, including PreCompact, latches a warning crossing.
@@ -166,7 +167,7 @@ Claude compacts at the same 340k that raises the alert. Observing 340k
 latches HANDOVER_REQUIRED and emits one alert to user and agent. Code/subtask tools are refused;
 reads (files, background output, plain git reads, browser page reads), stopping the session's own
 background tasks, closure docs, `work/current.md`, a commit of staged docs (or an empty one carrying
-only `Docs-Checked:` trailers) and fixed check commands remain, at 390k (COMPACT_REQUIRED) too, because the checkpoint verifies them. A checkpoint validates handover sections and size, Knowledge,
+only `Docs-Checked:` trailers, with `--only` when code is staged) and fixed check commands remain, at 390k (COMPACT_REQUIRED) too, because the checkpoint verifies them. A checkpoint validates handover sections and size, Knowledge,
 doc links, repository health and current task updates, then hashes the tree's bytes (not HEAD, so a commit of them keeps it) and the handover's.
 Any later source or handover change invalidates readiness, except that Droid keeps a 340k handover
 verified inside its closure until its native compaction 15k later ([context safety](../operations/context-safety.md)).

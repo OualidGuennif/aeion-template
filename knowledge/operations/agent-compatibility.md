@@ -57,8 +57,10 @@ sources:
     title: "OpenCode integration and its live note"
 generated:
   by: aeion-template/1.6
-  at: 2026-12-07
+  at: 2026-12-08
 verified:
+  - at: 2026-12-08
+    what: "Live, Pi 1.8.0: a `run pi -p` review stopped at a 30 s deadline kept 7 reads in its session, and `run pi --session <id> -p` finished its answer in 10 s; test_hooks.py: 75 passed"
   - at: 2026-12-07
     what: "tools/agents/tests/test_hooks.py: 75 passed; headless Pi stops at its deadline with exit 124 and its child gone, and the test hangs on the previous run; a Droid manual /compact runs with the closure owed"
   - at: 2026-11-06
@@ -96,7 +98,13 @@ with one line naming a missing agent binary and the setup link, exit 1.
   needs the event stream. A headless launch (`-p`, `--print`, `--mode json`) has a whole-run deadline,
   1800 s like `pi rpc`, changed with `--timeout SECONDS` (which `run` keeps from Pi). On overrun, `run`
   stops Pi's process group and exits 124, so a review that hangs fails closed. A review started that
-  way had written nothing hours later (2026-12-07). The interactive TUI has no deadline. Without `-e`, a headless Pi session runs with no Æion Template hook at all and
+  way had written nothing hours later (2026-12-07). Print mode prints its answer only at the end, but
+  Pi appends each finished message to its session file as it goes, so `run` starts a headless run with
+  `--session-id <uuid>` (Pi warns once that the id is new) unless the caller chose the session
+  (`--session`, `--session-id`, `--continue`, `--resume`, `--no-session`). The overrun message names
+  it: `pi --session <id>` opens it and `tools/agents/run pi --session <id> -p "<ask>"` asks it to
+  finish. A run stopped before its first message has no session; `--no-session` keeps nothing, and
+  `--mode json` keeps the events already printed. The interactive TUI has no deadline. Without `-e`, a headless Pi session runs with no Æion Template hook at all and
   nothing in the transcript says so. The extension sends
   `before_agent_start` (once per session, and again after a compaction) as SessionStart, `tool_call` as
   PreToolUse (`{block: true, reason}`, also on any hook failure), `tool_result` as PostToolUse (feedback

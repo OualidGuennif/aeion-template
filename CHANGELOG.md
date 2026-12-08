@@ -6,6 +6,21 @@ dates them at release time. Spec: knowledge/policies/engineering.md
 
 ## [Unreleased]
 
+- Fixed: closure could still deadlock when code was staged before the alert. Closure can neither
+  commit nor unstage code, so the `Docs-Checked:` trailer commit was refused. Closure now admits
+  `git commit --only --allow-empty` with trailers and no path, whatever is staged: git records the
+  trailers alone and the staged code stays staged.
+- Fixed: closure read commands treated quoted text as shell operators, so `grep -E 'a|b' file` was
+  refused. Quotes are now read as the shell reads them; `$` and backticks inside double quotes, a
+  newline and an unclosed quote stay refused.
+- Fixed: the first tool call after a compaction was denied ("native usage temporarily unavailable"),
+  even a task-list update, because the new transcript holds no count until the first answer persists.
+  In RECOVERING the first 20 calls pass unmeasured and the first count ends that grace; a call
+  closure admits passes at any size.
+- Fixed: a headless `tools/agents/run pi -p` stopped at its deadline printed nothing and lost the
+  review. `run` now gives the run a session id (`--session-id`), Pi saves each finished turn there, and
+  the overrun message names the session with the commands to open it or to ask it to finish.
+
 ## [4.3.0] - 2026-12-07
 
 - Fixed: closure could not be left when the checkpoint's doc-links L3 asked for `Docs-Checked:`
