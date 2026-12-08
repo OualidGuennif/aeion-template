@@ -67,14 +67,20 @@ class CryptoCheck(unittest.TestCase):
                      "JWT.require(Algorithm.none())",  # crypto-check: test sample
                      # One allowed `none` anywhere in an allowlist admits an unsigned token.
                      'jwt.decode(token, key, algorithms=["ES256", "none"])',  # crypto-check: test sample
-                     "jwt.verify(token, key, { algorithms: ['EdDSA', 'None'] })"):  # crypto-check: test sample
+                     "jwt.verify(token, key, { algorithms: ['EdDSA', 'None'] })",  # crypto-check: test sample
+                     'jwt.decode(t, k, algorithms=("ES256", "none"))', 'algorithms={"ES256", "none"}',  # crypto-check: test sample
+                     'jwt.WithValidMethods([]string{"ES256", "none"})', 'ALLOWED_ALGS = ["EdDSA", "none"]',  # crypto-check: test sample
+                     "allowedAlgorithms: ['none']", "algorithm: none", "algorithms: [ES256, none]",  # crypto-check: test sample
+                     "JWSAlgorithm.NONE", "token.Method == jwt.SigningMethodNone"):  # crypto-check: test sample
             with self.subTest(line=line):
                 self.assertIn("RULE C1", self.added("src/app.py", line).stdout)
 
     def test_strong_algorithms_and_python_none_pass(self):
         for line in ("hashlib.sha256(token).hexdigest()", "hashlib.sha512(data)", 'jwt.encode(c, k, algorithm="ES256")',
                      'jwt.encode(c, k, algorithm="EdDSA")', "def sign(data, algorithm=None):", "argon2.hash(password)",
-                     'jwt.decode(token, key, algorithms=["ES256", "EdDSA"])', 'status = "none"'):
+                     'jwt.decode(token, key, algorithms=["ES256", "EdDSA"])', 'status = "none"',
+                     'payload = {"algorithm": None}', "def verify(token, algorithm: Optional[str] = None):",
+                     'legal = "none"', "display: none"):
             with self.subTest(line=line):
                 result = self.added("src/app.py", line)
                 self.assertEqual(result.returncode, 0, result.stdout)
@@ -105,6 +111,12 @@ class CryptoCheck(unittest.TestCase):
         result = self.added("src/app.py", "import hashlib", "++ x = hashlib.md5(y)")  # crypto-check: test sample
         self.assertIn("RULE C1 src/app.py:2", result.stdout)
 
+    def test_a_carriage_return_or_form_feed_inside_a_line_hides_nothing(self):
+        for mark in ("\r", "\f", "\v", "\u2028"):
+            with self.subTest(mark=repr(mark)):
+                result = self.added("src/app.py", "import hashlib", f"x = 1{mark}d = hashlib.md5(y)")  # crypto-check: test sample
+                self.assertIn("RULE C1 src/app.py:2", result.stdout)
+
     def test_compatibility_algorithms_need_an_adr_naming_file_and_algorithm(self):
         result = self.added("src/auth.py", 'jwt.encode(claims, key, algorithm="RS256")')  # crypto-check: test sample
         self.assertEqual(result.returncode, 1)
@@ -122,6 +134,10 @@ class CryptoCheck(unittest.TestCase):
                 self.write("knowledge/decisions/ADR-003-partner.md", ADR.format(algorithm="RS256", source=source))  # crypto-check: test sample
                 result = self.added("src/auth.py", 'jwt.encode(claims, key, algorithm="RS256")')  # crypto-check: test sample
                 self.assertEqual(result.returncode, 0, result.stdout)
+        # Each algorithm on a line needs its own ADR: naming one RSA signature covers no other beside it.
+        result = self.added("src/auth.py", 'jwt.decode(t, k, algorithms=["RS256", "PS256"])')  # crypto-check: test sample
+        self.assertNotIn("RS256 is for", result.stdout)  # crypto-check: test sample
+        self.assertIn("RULE C2 src/auth.py:1: PS256 is for compatibility only", result.stdout)  # crypto-check: test sample
         # The ADR covers the file it lists and nothing else.
         self.write("knowledge/decisions/ADR-003-partner.md", ADR.format(algorithm="RS256", source="src/auth.py"))  # crypto-check: test sample
         result = self.added("lib/verify.py", "verify(token, alg='RS256')")  # crypto-check: test sample

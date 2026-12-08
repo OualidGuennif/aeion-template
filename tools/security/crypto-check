@@ -24,9 +24,12 @@ TOOLS = ROOT
 # A name glued after `hmac` or `with` is still the algorithm, as Java spells them.
 EDGE = r"(?:(?<![a-z0-9])|(?<=hmac)|(?<=with))"
 DIGEST = "SHA-256 for a token digest, HMAC-SHA-256 for a MAC"
-# The unset algorithm is a quoted value in JSON and code, anywhere in an allowlist, and a bare one in YAML.
-QUOTED_NONE = r"\balg(?:orithms?)?[\"']?\s*[:=]\s*(?:\[[^\]\n]*?)?[\"'](?i:none)[\"']"  # crypto-check: the pattern itself
-BARE_NONE = r"\balg[\"']?\s*:\s*none\b|\bAlgorithm\.none\("  # crypto-check: the pattern itself
+# The unset algorithm, given to a key or an allowlist named like one (alg, ALLOWED_ALGS, allowedAlgorithms, Go's
+# ValidMethods): quoted in JSON and code, anywhere in a list, tuple, set or Go slice; bare in YAML; or a library's
+# constant. An allowlist spread over several lines is beyond one line's pattern: security-scan reviews it.
+KEY = r"(?i:\w*(?:algs?|algorithms?|validmethods))\b[\"']?\s*"
+QUOTED_NONE = KEY + r"[:=(]\s*(?:(?:\[\])?\w*[\[({][^\])}\n]*?)?[\"'](?i:none)[\"']"  # crypto-check: the pattern itself
+BARE_NONE = KEY + r":\s*(?:\[[^\]\n]*?)?\bnone\b|JWSAlgorithm\.NONE\b|SigningMethodNone\b|\bAlgorithm\.none\("  # crypto-check: the pattern itself
 FORBIDDEN = (
     ("MD5", re.compile(EDGE + r"md[-_]?5(?![0-9])", re.I), f"{DIGEST}, argon2id for a password"),  # crypto-check: the pattern itself
     ("SHA-1", re.compile(EDGE + r"sha[-_]?1(?![0-9])", re.I), f"{DIGEST}, Ed25519 or ES256 to sign"),  # crypto-check: the pattern itself
@@ -56,11 +59,12 @@ def links():
 
 
 def git(*args):
-    result = subprocess.run(["git", *args], cwd=ROOT, capture_output=True, text=True, errors="surrogateescape",
-                            check=False)
+    # Bytes, not text mode: universal newlines would turn a `\r` inside an added line into a line break, and the
+    # part after it, with no leading `+`, would go unread.
+    result = subprocess.run(["git", *args], cwd=ROOT, capture_output=True, check=False)
     if result.returncode:
-        sys.exit(f"FAIL git {args[0]} failed (exit {result.returncode}): {result.stderr.strip()[:200]}")
-    return result.stdout
+        sys.exit(f"FAIL git {args[0]} failed (exit {result.returncode}): {result.stderr.decode(errors='replace')[:200]}")
+    return result.stdout.decode("utf-8", errors="surrogateescape")
 
 
 def read(path, doc_links):
@@ -78,8 +82,9 @@ def added_lines(base, worktree, doc_links):
                          "--src-prefix=a/", "--dst-prefix=b/", "HEAD"))
     for diff in diffs:
         # A `+++` line is a header only before the file's first hunk: an added line that starts with `++` is code.
+        # Git ends lines with `\n` only; splitlines() would also break at `\f`, `\v` or `\u2028` inside one.
         path, number, header = None, 0, False
-        for line in diff.splitlines():
+        for line in diff.split("\n"):
             if line.startswith("diff --git "):
                 path, header = None, True
             elif header and line.startswith("+++ "):
@@ -95,8 +100,8 @@ def added_lines(base, worktree, doc_links):
         for path in git("ls-files", "--others", "--exclude-standard", "-z").split("\0"):
             file = ROOT / path
             if path and read(path, doc_links) and file.is_file() and file.stat().st_size <= UNTRACKED_LIMIT:
-                text = file.read_text(encoding="utf-8", errors="replace")
-                yield from ((path, number, line) for number, line in enumerate(text.splitlines(), 1))
+                text = file.read_bytes().decode("utf-8", errors="replace")
+                yield from ((path, number, line) for number, line in enumerate(text.split("\n"), 1))
 
 
 def adr_covers(path, algorithm, doc_links):
@@ -133,13 +138,14 @@ def main(argv):
             if pattern.search(line):
                 problems.append(f"RULE C1 {path}:{number}: {name} is forbidden (knowledge/policies/crypto.md): use "
                                 f"{replacement}, or mark a non-security use with 'crypto-check: <why>'.")
-        for pattern in COMPATIBLE:
-            match = pattern.search(line)
-            if match and not adr_covers(path, match.group(0), doc_links):
-                problems.append(f"RULE C2 {path}:{number}: {match.group(0)} is for compatibility only "
+        # Every algorithm on the line needs its own ADR: an ADR naming one RSA signature covers no other beside it.
+        names = dict.fromkeys(match.group(0) for pattern in COMPATIBLE for match in pattern.finditer(line))
+        for name in names:
+            if not adr_covers(path, name, doc_links):
+                problems.append(f"RULE C2 {path}:{number}: {name} is for compatibility only "
                                 f"(knowledge/policies/crypto.md): use Ed25519 or ES256 for a signature and argon2id "
                                 f"for a password, or record why in an ADR that lists {path} in its sources and "
-                                f"names {match.group(0)}.")
+                                f"names {name}.")
 
     for problem in problems:
         print(problem)

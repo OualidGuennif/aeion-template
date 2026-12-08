@@ -9,7 +9,7 @@ generated:
   at: 2026-12-08
 verified:
   - at: 2026-12-08
-    what: "test_crypto_check.py: 7 passed; a scratch commit adding an MD5 digest and an RS256 JWT failed C1 and C2, and passed with a stated waiver and an ADR listing the file; the check passes on its own change"
+    what: "test_crypto_check.py: 8 passed, 14 of its cases fail on the first version (none in a tuple, set, Go slice or YAML; a CR or form feed in a line; a second RSA name); a scratch MD5 and RS256 commit failed C1 and C2, then passed with a waiver and an ADR"
 sources:
   - resource: ../../tools/security/crypto-check
     title: "The check on the lines a change adds"
@@ -112,5 +112,6 @@ A non-security use, a cache key, git's SHA-1 object id or a checksum against acc
 carries `crypto-check: <why>` on its line, where a reviewer reads the reason. Markdown is not read,
 since docs name algorithms on purpose, and neither are dependency lockfiles, which the package
 manager writes; OSV-Scanner in CI covers dependencies. Skill `security-scan` runs the check on the
-change under review. A pattern cannot see a label, an allowlist or who holds an HMAC key: the
+change under review. It reads one line at a time, so an algorithm list spread over several lines
+or built elsewhere is beyond it, and a pattern cannot see a label or who holds an HMAC key: the
 skill's manual review asks about those.
