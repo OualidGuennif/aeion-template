@@ -6,6 +6,20 @@ dates them at release time. Spec: knowledge/policies/engineering.md
 
 ## [Unreleased]
 
+- Added: a cryptography policy, `knowledge/policies/crypto.md`. It names one choice per job:
+  argon2id for passwords, a SHA-256 or HMAC-SHA-256 digest for random tokens, and Ed25519 or ES256
+  for new signatures. RSA signatures, bcrypt, scrypt and PBKDF2 are for compatibility only, each
+  with an ADR. MD5, SHA-1 and `alg: none` are never used, and the token never chooses its algorithm.
+  A shared HMAC key never signs what another party only verifies; a provider's webhook HMAC is
+  verified as that provider specifies. Every stored hash or signature names its algorithm, so a
+  migration rehashes or re-signs on use. Only an attack on the full algorithm or an official
+  recommendation moves a choice.
+- Added: `tools/security/crypto-check --diff BASE` reads the lines a change adds and refuses a
+  forbidden algorithm (C1) or a compatibility-only one that no ADR covers (C2). A
+  `crypto-check: <why>` comment declares a non-security use. Skill `security-scan` runs it.
+- Added: the technical watch has a standing cryptography topic. It follows SHA-2, RSA, elliptic
+  curves and ML-KEM/ML-DSA in IACR ePrint, NIST and ANSSI, and acts only on a full-algorithm attack
+  or an official recommendation.
 - Fixed: closure could still deadlock when code was staged before the alert. Closure can neither
   commit nor unstage code, so the `Docs-Checked:` trailer commit was refused. Closure now admits
   `git commit --only --allow-empty` with trailers and no path, whatever is staged: git records the

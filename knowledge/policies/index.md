@@ -14,6 +14,7 @@ generated:
 | --- | --- | --- |
 | [How code is written here](engineering.md) | stable | steps top to bottom, comments, abstraction, review flow |
 | [Security](security.md) | stable | secrets, untrusted input, boundaries, scans |
+| [Cryptography](crypto.md) | stable | hashes, signatures and keys per job; algorithm labels and migration; the crypto check |
 | [Bounded tool intake](bounded-intake.md) | stable | targeted reads, summaries and early dump refusals |
 | [Specs first, and links to code](specs-first.md) | stable | the eight spec sections; `sources` and `Spec:` |
 | [Repository organization](repo-organization.md) | stable | a layout before the first feature, folders by role, one dependency direction, growth warnings |
