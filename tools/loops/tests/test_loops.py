@@ -122,7 +122,8 @@ class LoopTests(unittest.TestCase):
         (self.root/'tools/context').mkdir(parents=True)
         native=self.root/'tools/context/run';native.write_text(RUNNER);native.chmod(0o755)
         (self.root/'README.md').write_text('Project\n')
-        (self.root/'.gitignore').write_text('.aeion/\nenv.local\n')
+        # As an adopted project's: bytecode the orchestrator's Python writes is not a change of the checkout.
+        (self.root/'.gitignore').write_text('.aeion/\nenv.local\n__pycache__/\n')
         gh=self.bin/'gh';gh.write_text(GH);gh.chmod(0o755)
         self.env={**os.environ,**IDENTITY,'PATH':str(self.bin)+os.pathsep+os.environ['PATH'],'LOOP_OUT':str(self.out)}
         # A real repository whose origin has a develop branch, as an adopted project has.
