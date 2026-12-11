@@ -16,6 +16,8 @@ sources:
     title: "guard-bash.py, which names this doc as its spec"
   - resource: ../../.claude/hooks/guard-path.py
     title: "guard-path.py, which names this doc as its spec"
+  - resource: ../../.claude/hooks/loop_rules.py
+    title: "loop_rules.py, which names this doc as its spec"
   - resource: ../../.claude/hooks/prompt-defense.py
     title: "prompt-defense.py, which names this doc as its spec"
   - resource: ../../.gitleaksignore
@@ -207,7 +209,17 @@ single trusted command. These are accidental-command controls, not OS-level isol
 
 Every loop job also sets `AEION_LOOP=<job>`, and the path guard then refuses any file tool outside
 the project (a resolved path, so `..` and links count); the retro may also read this project's
-session transcripts under `~/.claude/projects/`. `.claude/settings.json` denies Read of the usual
+session transcripts under `~/.claude/projects/`, and writes only under `.aeion/retro-proposals/`.
+A loop reads text it did not write and holds some right to act, so the Bash guard applies
+`.claude/hooks/loop_rules.py` to its git and gh calls: no git option that writes a file or runs a
+program, no remote but `origin`, no forced add; no raw API, no other repository, a published body
+only from `.aeion/loop-bodies/`, no readiness or high-severity label, no comment thread read (pull
+request review comments excepted for `middle` and `retro`), CI runs only through fixed JSON fields.
+The jobs that read outside text and publish (`middle`, `outer`, `docs`, `security`, `watch`, the CI
+`review`) read no ignored or local-state file: `.aeion/`, `work/handovers/`, `*.sqlite*`, whatever
+`git check-ignore` reports, nor list one with a Glob pattern. The path guard runs on Read, Grep and
+Glob. The rules, per job, are in [the loops runbook](../operations/loops.md).
+`.claude/settings.json` denies Read of the usual
 credential stores (`~/.ssh`, `~/.aws`, `~/.config/gh`, `~/.git-credentials`,
 `~/.claude/.credentials.json`) in every session. Anywhere, `gh --jq`/`-q` with `env` or `$ENV` is
 refused as an environment dump, however its quotes split the word (`en"v"`).

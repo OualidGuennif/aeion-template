@@ -1,6 +1,8 @@
 # Optional: the outer loop on GitHub's schedule. Off until the repository variable
 # OUTER_LOOP_ENABLED is "true" and the secret CLAUDE_CODE_OAUTH_TOKEN exists. Read-only by design:
-# the prompts in loops/prompts/ only open issues.
+# the prompts in loops/prompts/ only open issues. The agent reads text strangers write (issues, run
+# names), so AEION_LOOP below makes the shared guards refuse readiness labels, comment threads, run
+# titles and any body that is not its own finding file (knowledge/operations/loops.md).
 name: Outer loop
 on:
   schedule:
