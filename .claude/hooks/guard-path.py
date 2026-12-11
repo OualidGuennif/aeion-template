@@ -61,6 +61,14 @@ def local_state(target):
     return str(rel) if done.returncode == 0 else f"{rel}: whether it is ignored could not be verified"
 
 
+def glob_reaches_local_state(pattern):
+    """Whether a Glob pattern may list local state: absolute, through .., a wildcard dot folder, or a named one."""
+    parts = PurePosixPath(pattern.lower()).parts
+    return pattern.startswith(("/", "~", "\\")) or any(
+        part == ".." or part.startswith(".aeion") or part == "handovers" or "sqlite" in part
+        or (part.startswith(".") and any(c in part for c in "*?[{")) for part in parts)
+
+
 def check_intake(path, tool, data):
     # An explicit unlimited content search is unbounded wherever it runs, including directories.
     limit = data.get("head_limit", data.get("limit"))
@@ -130,9 +138,9 @@ if ("file_path" not in tool_input and "path" not in tool_input
         and isinstance(tool_input.get("target_directory"), str)):
     tool_input["file_path"] = tool_input["target_directory"]
 path = tool_input.get("file_path", tool_input.get("filePath", tool_input.get("path", tool_input.get("notebook_path"))))
-if path is None and event.get("tool_name") == "Grep":
+if path is None and event.get("tool_name") in {"Grep", "Glob"}:
     path = ""
-elif not isinstance(path, str) or (not path and event.get("tool_name") != "Grep"):
+elif not isinstance(path, str) or (not path and event.get("tool_name") not in {"Grep", "Glob"}):
     deny("the tool path must be a nonempty string")
 if "\0" in path:
     deny("the tool path contains a null byte")
@@ -176,6 +184,11 @@ if loop:
         found = local_state(target)
         if found:
             deny(f"the {loop} loop reads outside text and publishes, so it reads no ignored or local-state file ({found})")
+        # A Glob pattern names what it lists: none under local state, none through .. or from /.
+        pattern = tool_input.get("pattern") if event.get("tool_name") == "Glob" else ""
+        if not isinstance(pattern, str) or glob_reaches_local_state(pattern):
+            deny(f"the {loop} loop reads outside text and publishes, so it lists no ignored or local-state file "
+                 f"(Glob {pattern!r}); name a tracked folder")
 # Grep's glob filter picks the files it reads, so a glob that names a secret is a read of it.
 names = None
 if event.get("tool_name") == "Grep" and tool_input.get("glob") is not None:

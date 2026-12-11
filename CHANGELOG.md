@@ -19,7 +19,8 @@ dates them at release time. Spec: knowledge/policies/engineering.md
     `INNER_TEST_COMMAND` (default `tools/template-tests`), and starts only when a person with write
     access set `agent-ready`;
   - a loop sets only `loop:outer`, `needs-owner`, `severity:medium` and `severity:low`;
-  - the outer loop reads CI runs as fixed JSON fields.
+  - the outer loop reads CI runs as fixed JSON fields;
+  - the path guard now also runs on Glob, in every session.
 
 ## [4.4.0] - 2026-12-08
 

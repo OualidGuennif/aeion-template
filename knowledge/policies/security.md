@@ -217,7 +217,8 @@ only from `.aeion/loop-bodies/`, no readiness or high-severity label, no comment
 request review comments excepted for `middle` and `retro`), CI runs only through fixed JSON fields.
 The jobs that read outside text and publish (`middle`, `outer`, `docs`, `security`, `watch`, the CI
 `review`) read no ignored or local-state file: `.aeion/`, `work/handovers/`, `*.sqlite*`, whatever
-`git check-ignore` reports. The rules, per job, are in [the loops runbook](../operations/loops.md).
+`git check-ignore` reports, nor list one with a Glob pattern. The path guard runs on Read, Grep and
+Glob. The rules, per job, are in [the loops runbook](../operations/loops.md).
 `.claude/settings.json` denies Read of the usual
 credential stores (`~/.ssh`, `~/.aws`, `~/.config/gh`, `~/.git-credentials`,
 `~/.claude/.credentials.json`) in every session. Anywhere, `gh --jq`/`-q` with `env` or `$ENV` is

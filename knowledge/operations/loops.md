@@ -89,11 +89,15 @@ reads text it did not write, so these rules bound what that text could make it d
   `loop:outer`, `needs-owner`, `severity:medium` and `severity:low`, so `agent-ready` and
   `severity:high` stay a maintainer's; `gh run list` takes `--json` with
   `databaseId,workflowName,status,conclusion,event,createdAt` only, never a run title or branch
-  name; no loop reads an issue's comments, and only `middle` and `retro` read a pull request's.
+  name; no loop reads an issue's comments, and only `middle` and `retro` read a pull request's, in
+  a `view` or a `list` (`--comments`, or `--json` with `comments`, `reviews` or `latestReviews`);
+  a label is found in any cluster of short flags (`-dl`).
 - **Reads**: `middle`, `outer`, `docs`, `security`, `watch` and the CI `review` read outside text
   and publish, so the path guard refuses their Read, Grep and Glob of `.aeion/` (except
   `loop-bodies/` and the review's `tmp/pr.diff`), `work/handovers/`, `*.sqlite*` and any path
-  `git check-ignore` reports ignored; a git error refuses.
+  `git check-ignore` reports ignored; a git error refuses. A Glob pattern of theirs is absolute,
+  goes through `..`, names one of those or holds a wildcard dot folder (`.*/**`): refused. The path
+  guard runs on Glob in every session, so a loop's Glob stays inside the project too.
 
 The writing jobs run in a worktree of their own under `.aeion/worktrees/`, launched through that
 worktree's `tools/context/run` and removed on every exit, so the owner's checkout is never

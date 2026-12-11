@@ -179,7 +179,10 @@ with tempfile.TemporaryDirectory() as loop_dir:
                     "gh issue create -t x -F .aeion/loop-bodies/finding.md --label loop:outer,agent-ready",
                     "gh issue create -t x -F .aeion/loop-bodies/finding.md --label severity:high",
                     "gh issue create -t x -F .aeion/loop-bodies/finding.md --label 'severity:high'",
-                    "gh issue create -t x -F .aeion/loop-bodies/finding.md --lab agent-ready"]:
+                    "gh issue create -t x -F .aeion/loop-bodies/finding.md --lab agent-ready",
+                    "gh pr create --base develop --title x -F .aeion/loop-bodies/pr.md -dl agent-ready",
+                    "gh pr create --base develop --title x -F .aeion/loop-bodies/pr.md -fl severity:high",
+                    "gh pr create --base develop --title x -F .aeion/loop-bodies/pr.md -dlagent-ready"]:
         expect(f"loop deny label: {command}", run_loop_bash(command, "outer", loop), 2)
     for command in ["gh issue edit 3 --add-label agent-ready", "gh issue edit 3 --add-label=severity:high"]:
         expect(f"loop deny label: {command}", run_loop_bash(command, "inner", loop), 2)
@@ -202,8 +205,14 @@ with tempfile.TemporaryDirectory() as loop_dir:
     # F37: a writing loop never reads comments, which anyone can write.
     for command in ["gh issue view 42 --comments", "gh pr view 7 --comments", "gh pr view 7 -c",
                     "gh pr view 7 --json comments", "gh pr view 7 --json title,reviews", "gh issue view 42 --json=comments",
-                    "gh pr view 7 --com"]:
+                    "gh pr view 7 --com", "gh pr list --json number,comments", "gh pr list --json latestReviews",
+                    "gh issue list --json number,comments", "gh issue list --state all --json=comments"]:
         expect(f"loop deny comments: {command}", run_loop_bash(command, "inner", loop), 2)
+    for job in ("outer", "docs", "security", "middle"):
+        expect(f"loop deny: {job} lists issue comments",
+               run_loop_bash("gh issue list --json number,comments", job, loop), 2)
+    expect("loop allow: middle lists pull request comments",
+           run_loop_bash("gh pr list --json number,comments", "middle", loop), 0)
     expect("loop allow: inner reads its pull request", run_loop_bash("gh pr view 7", "inner", loop), 0)
     expect("loop allow: middle reads review comments", run_loop_bash("gh pr view 7 --comments", "middle", loop), 0)
     for job in ("middle", "outer", "retro"):
@@ -324,6 +333,22 @@ for loop_name in ("middle", "outer", "docs", "security", "watch", "review"):
                              ("Grep", {"pattern": "x", "path": "knowledge"}),
                              ("Glob", {"pattern": "*.md", "path": str(ROOT)})]:
         expect(f"path allow: {loop_name} {tool} {tool_input}", run_loop_path(tool, tool_input, loop_name), 0)
+    # Glob lists names: a pattern may not reach local state, nor leave the project through itself.
+    for pattern in [".aeion/**", "**/.aeion/*", "work/handovers/*", "**/*.sqlite", "data/*.SQLITE3", "../*",
+                    "/etc/*", "**/.*/**", ".a*/**"]:
+        expect(f"path deny: {loop_name} globs {pattern}",
+               run_loop_path("Glob", {"pattern": pattern, "path": str(ROOT)}, loop_name), 2, stderr_has="ignored")
+    expect(f"path deny: {loop_name} globs outside the project",
+           run_loop_path("Glob", {"pattern": "*", "path": str(Path.home() / ".ssh")}, loop_name), 2,
+           stderr_has="works inside")
+    expect(f"path allow: {loop_name} globs tracked folders",
+           run_loop_path("Glob", {"pattern": ".github/**/*.yml"}, loop_name), 0)
+expect("path allow: Glob without a path outside a loop", run_hook("guard-path.py", {"pattern": "**/*.md"}, tool_name="Glob"), 0)
+expect("path allow: inner globs local state", run_loop_path("Glob", {"pattern": ".aeion/**"}, "inner"), 0)
+# The path guard runs on Glob too: without it a loop could list any folder of the machine.
+if not any("guard-path.py" in json.dumps(entry) and "Glob" in entry["matcher"].split("|")
+           for entry in json.loads((ROOT / ".claude/settings.json").read_text())["hooks"]["PreToolUse"]):
+    failures.append("settings: guard-path.py does not run on Glob")
 expect("path allow: the CI review reads the diff it is given",
        run_loop_path("Read", {"file_path": str(ROOT / ".aeion/tmp/pr.diff")}, "review"), 0)
 expect("path deny: the CI review reads other scratch files",

@@ -64,14 +64,15 @@ def git_refusal(words):
 
 
 def option_values(args, long_names, short):
-    """The values given to a gh option: --name v, --name=v, -s v, -sv (with bool flags w/e clustered first)."""
+    """The values given to a gh option: --name v, --name=v, -s v, -sv, and after any clustered flags (-dl v)."""
     values = []
     for i, arg in enumerate(args):
         name, _, value = arg.partition("=")
         if any(abbreviates(name, long_name, long_name[:3]) for long_name in long_names) and name.startswith("--"):
             values.append(value if "=" in arg else (args[i + 1] if i + 1 < len(args) else ""))
-        elif short and re.fullmatch(rf"-[we]*{short}(.*)", arg):
-            attached = re.fullmatch(rf"-[we]*{short}(.*)", arg).group(1)
+        # A cluster may hold any boolean flag (-d, -f, -w, -e) before the one that takes the value.
+        elif short and re.fullmatch(rf"-[a-zA-Z]*?{short}(.*)", arg):
+            attached = re.fullmatch(rf"-[a-zA-Z]*?{short}(.*)", arg).group(1)
             values.append(attached or (args[i + 1] if i + 1 < len(args) else ""))
     return values
 
@@ -112,7 +113,9 @@ def gh_refusal(words, loop, workdir):
                   or a.startswith("--body=") or re.fullmatch(r"-[a-zA-Z]*[bew].*", a)]
         if inline or not any(a in ("-F", "--body-file") or a.startswith("--body-file=") for a in args[2:]):
             return f"a loop comments from a body file only: -F {LOOP_BODIES}<name>.md."
-    if pair in {("issue", "view"), ("pr", "view")} and (loop not in COMMENT_READERS or pair[0] == "issue"):
+    # A list reads the same threads as a view (--json comments), so both are judged.
+    if pair in {("issue", "view"), ("issue", "list"), ("pr", "view"), ("pr", "list")} \
+            and (loop not in COMMENT_READERS or pair[0] == "issue"):
         fields = {f for value in option_values(args[2:], ("--json",), "") for f in value.split(",")}
         if any(abbreviates(a, "--comments", "--com") for a in args[2:]) \
                 or any(re.fullmatch(r"-[a-zA-Z]*c[a-zA-Z]*", a) for a in args[2:]) \
