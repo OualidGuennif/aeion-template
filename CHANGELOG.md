@@ -6,6 +6,12 @@ dates them at release time. Spec: knowledge/policies/engineering.md
 
 ## [Unreleased]
 
+## [4.5.2] - 2026-12-11
+
+- Fixed: an interactive Codex or OpenCode session started by `tools/agents/run` keeps its terminal
+  when a word of its prompt or an option value reads `exec`, `e` or `run`; only the subcommand
+  itself (`codex exec`, `opencode run`) makes a run one-shot and gives it an empty input.
+
 ## [4.5.1] - 2026-12-11
 
 - Fixed: a headless run started by `tools/agents/run` (Pi `-p`/`--print`/`--mode json`, `codex exec`,
