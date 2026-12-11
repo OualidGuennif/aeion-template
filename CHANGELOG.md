@@ -6,6 +6,8 @@ dates them at release time. Spec: knowledge/policies/engineering.md
 
 ## [Unreleased]
 
+## [4.5.0] - 2026-12-11
+
 - Security: the optional loops (off by default) run with narrower rights. Every loop reads text it
   did not write, so the Bash guard now applies loop rules (`.claude/hooks/loop_rules.py`) to its
   git and gh calls, and the loops that publish read no ignored or local-state file. The writing
