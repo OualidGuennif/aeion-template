@@ -114,7 +114,9 @@ with one line naming a missing agent binary and the setup link, exit 1.
   deadline. With a custom agent or session folder (`--agent-dir`, `--session-dir`,
   `PI_CODING_AGENT_DIR`, `PI_CODING_AGENT_SESSION_DIR`, a `sessionDir` setting) only the deadline
   applies. `codex exec` and `opencode run` wait on an open input the same way, so `run` gives them an
-  empty one too, with the same `--stdin`; `agy -p`, `grok -p` and `dsh headless` with a task do not
+  empty one too, with the same `--stdin`. Only the subcommand counts, read where the CLI reads it: the
+  first word that is neither an option nor the value of one of its root options (`codex -m x exec`
+  is one-shot; `codex review the exec path` and `opencode --prompt run` keep the terminal). `agy -p`, `grok -p` and `dsh headless` with a task do not
   wait (each checked live with an input held open, 2026-12-11); Droid and Devin were not checked.
   Without `-e`, a headless Pi session runs with no Æion Template hook at all and
   nothing in the transcript says so. The extension sends

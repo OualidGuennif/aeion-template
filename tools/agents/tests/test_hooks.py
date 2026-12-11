@@ -766,6 +766,21 @@ class HookTests(unittest.TestCase):
             subprocess.run(command(agent,'quick'),cwd=self.root,env=env,input='typed',text=True,capture_output=True,
                            timeout=20,check=True)
             self.assertEqual(stdin_out.read_text(),'typed',agent)
+        # Only the subcommand makes a run one-shot: the first word that is neither an option nor an option's value.
+        # A prompt typed without quotes, or an option whose value is `exec`, `e` or `run`, keeps the terminal.
+        for agent,words in (('codex',['review','the','exec','path']),('codex',['-p','e']),('codex',['-m','exec']),
+                            ('opencode',['fix','the','run','script']),('opencode',['--prompt','run']),
+                            ('opencode',['-s','run','review'])):
+            subprocess.run(command(agent,*words),cwd=self.root,env=env,input='typed',text=True,capture_output=True,
+                           timeout=20,check=True)
+            self.assertEqual(stdin_out.read_text(),'typed',words)
+        process=subprocess.Popen(command('opencode','--log-level','info','run','review'),cwd=self.root,env=env,
+                                 stdin=subprocess.PIPE,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
+        try:
+            self.assertEqual(process.wait(timeout=20),0)
+        finally:
+            process.kill();process.stdin.close();process.wait()
+        self.assertEqual(stdin_out.read_text(),'')
 
     def test_missing_agent_binary_is_one_line_not_a_traceback(self):
         launcher=self.root/'tools/agents/run';launcher.parent.mkdir(parents=True)

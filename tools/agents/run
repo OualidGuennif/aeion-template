@@ -123,15 +123,40 @@ def stdin_option(arguments):
     return arguments[:index] + arguments[index + 1:], True
 
 
+# The root options of each CLI that take a value (`codex --help`, `opencode --help`, 2026-12-11), so the word after
+# one is its value, never the subcommand.
+VALUE_OPTIONS = {
+    'codex': {'-c', '--config', '--enable', '--disable', '--remote', '--remote-auth-token-env', '-i', '--image', '-m',
+              '--model', '--local-provider', '-p', '--profile', '-s', '--sandbox', '-C', '--cd', '--add-dir', '-a',
+              '--ask-for-approval'},
+    'opencode': {'--server', '-s', '--session', '--prompt', '--completions', '--log-level', '-m', '--model', '--agent'},
+}
+
+
+def subcommand(arguments, value_options):
+    """The word the CLI reads as its subcommand: the first that is neither an option nor an option's value."""
+    after_option = False
+    for word in arguments:
+        if word == '--':
+            return None
+        if after_option:
+            after_option = False
+        elif word.startswith('-'):
+            after_option = '=' not in word and word in value_options
+        else:
+            return word
+    return None
+
+
 # `codex exec` and `opencode run` read a piped input before they start, like Pi's print mode (checked live
 # 2026-12-11 with an input held open), so a headless run gets an empty input unless the caller passes --stdin.
+# Only the subcommand counts: a prompt word or an option value that reads `run` leaves an interactive run its terminal.
 piped = None
 if provider in {'codex', 'opencode'}:
     arguments, keep_stdin = stdin_option(arguments)
-    # The subcommand may follow the agent's own options (`codex -m x exec`), so any word before `--` counts.
     one_shot = {'codex': {'exec', 'e'}, 'opencode': {'run'}}[provider]
-    before = arguments[:arguments.index('--')] if '--' in arguments else arguments
-    piped = None if keep_stdin or not one_shot & set(before) else subprocess.DEVNULL
+    if not keep_stdin and subcommand(arguments, VALUE_OPTIONS[provider]) in one_shot:
+        piped = subprocess.DEVNULL
 if '--strict' in arguments:
     sys.exit('UNSUPPORTED: strict pre-request 390k admission is not qualified for any Æion Template adapter.')
 os.chdir(root)
