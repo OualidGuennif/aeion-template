@@ -606,7 +606,8 @@ class HookTests(unittest.TestCase):
                       'time.sleep(60)\n')
         pi.chmod(0o755)
         args_out,child_out=self.root/'args.json',self.root/'child.pid'
-        env={'PATH':str(native)+os.pathsep+os.defpath,'ARGS_OUT':str(args_out),'CHILD_OUT':str(child_out)}
+        env={'PATH':str(native)+os.pathsep+os.defpath,'ARGS_OUT':str(args_out),'CHILD_OUT':str(child_out),
+             'HOME':str(self.root)}
         run=lambda *words:subprocess.run([hook.sys.executable,str(launcher),'pi',*words],cwd=self.root,env=env,
                                           capture_output=True,text=True,timeout=30)
         result=run('-p','--timeout','1','review this')
@@ -648,6 +649,123 @@ class HookTests(unittest.TestCase):
             result=run(*bad)
             self.assertEqual(result.returncode,1,bad)
             self.assertIn('--timeout',result.stderr)
+
+    def test_headless_pi_never_waits_on_an_open_input(self):
+        # Pi's print mode reads a piped input to its end first: a review started from a background shell, whose
+        # input pipe stays open, wrote nothing for 20 minutes. A headless run now gets an empty input.
+        launcher=self.root/'tools/agents/run';launcher.parent.mkdir(parents=True)
+        shutil.copy2(ROOT/'tools/agents/run',launcher)
+        native=self.root/'bin';native.mkdir()
+        pi=native/'pi'
+        pi.write_text('#!'+hook.sys.executable+'\nimport json,os,sys\n'
+                      "if sys.argv[1:]==['--version']:\n    print('pi 1.4.0');sys.exit(0)\n"
+                      "open(os.environ['ARGS_OUT'],'w').write(json.dumps(sys.argv[1:]))\n"
+                      "open(os.environ['STDIN_OUT'],'w').write(sys.stdin.read())\n")
+        pi.chmod(0o755)
+        args_out,stdin_out=self.root/'args.json',self.root/'stdin.txt'
+        env={'PATH':str(native)+os.pathsep+os.defpath,'ARGS_OUT':str(args_out),'STDIN_OUT':str(stdin_out),
+             'HOME':str(self.root)}
+        command=lambda *words:[hook.sys.executable,str(launcher),'pi',*words]
+        process=subprocess.Popen(command('-p','review'),cwd=self.root,env=env,stdin=subprocess.PIPE,
+                                 stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
+        try:
+            self.assertEqual(process.wait(timeout=20),0)
+        finally:
+            process.kill();process.stdin.close();process.wait()
+        self.assertEqual(stdin_out.read_text(),'')
+        # A caller that pipes a file on purpose passes --stdin, which Pi never sees.
+        subprocess.run(command('--stdin','-p','summarise'),cwd=self.root,env=env,input='piped',text=True,
+                       capture_output=True,timeout=20,check=True)
+        self.assertEqual(stdin_out.read_text(),'piped')
+        self.assertNotIn('--stdin',json.loads(args_out.read_text()))
+        # The interactive TUI keeps its terminal.
+        subprocess.run(command('quick'),cwd=self.root,env=env,input='typed',text=True,capture_output=True,
+                       timeout=20,check=True)
+        self.assertEqual(stdin_out.read_text(),'typed')
+
+    def test_headless_pi_that_writes_no_session_is_stopped_early(self):
+        # Pi writes its session file within a second of taking the prompt. A run that wrote none never started,
+        # so it is stopped after the startup limit instead of holding its caller until the 30-minute deadline.
+        launcher=self.root/'tools/agents/run';launcher.parent.mkdir(parents=True)
+        shutil.copy2(ROOT/'tools/agents/run',launcher)
+        native=self.root/'bin';native.mkdir()
+        pi=native/'pi'
+        pi.write_text('#!'+hook.sys.executable+'\nimport os,pathlib,sys,time\n'
+                      "if sys.argv[1:]==['--version']:\n    print('pi 1.4.0');sys.exit(0)\n"
+                      "if 'starts' in sys.argv:\n"
+                      "    folder=pathlib.Path(os.environ['HOME'],'.pi/agent/sessions/--project--')\n"
+                      "    folder.mkdir(parents=True,exist_ok=True)\n"
+                      "    (folder/f'2026-12-11T00-00-00-000Z_{sys.argv[2]}.jsonl').write_text('{}')\n"
+                      "    time.sleep(4);sys.exit(0)\n"
+                      'time.sleep(60)\n')
+        pi.chmod(0o755)
+        home=self.root/'home';home.mkdir()
+        env={'PATH':str(native)+os.pathsep+os.defpath,'HOME':str(home),'AEION_PI_STARTUP_SECONDS':'2'}
+        run=lambda *words,extra={}:subprocess.run([hook.sys.executable,str(launcher),'pi',*words],cwd=self.root,
+                                                  env={**env,**extra},capture_output=True,text=True,timeout=30)
+        began=time.monotonic()
+        result=run('-p','review')
+        self.assertEqual(result.returncode,124,result.stderr)
+        self.assertIn('never started',result.stderr)
+        self.assertLess(time.monotonic()-began,20)
+        # A run that wrote its session goes on past the startup limit and keeps its exit code.
+        self.assertEqual(run('-p','starts').returncode,0)
+        # Where Pi may keep sessions elsewhere, nothing is stopped for a file looked for in the wrong place.
+        result=run('--timeout','5','-p','review',extra={'PI_CODING_AGENT_SESSION_DIR':str(self.root/'elsewhere')})
+        self.assertIn('deadline',result.stderr)
+        (home/'.pi/agent').mkdir(parents=True,exist_ok=True)
+        (home/'.pi/agent/settings.json').write_text('{"sessionDir": "/elsewhere"}')
+        self.assertIn('deadline',run('--timeout','5','-p','review').stderr)
+        (home/'.pi/agent/settings.json').unlink()
+        # A session folder given as --session-dir=PATH or --agent-dir=PATH is elsewhere too.
+        for option in ('--session-dir=/elsewhere','--agent-dir=/elsewhere'):
+            self.assertIn('deadline',run('--timeout','5',option,'-p','review').stderr,option)
+        # The startup limit stops the run at the limit, even when the deadline is a moment later.
+        result=run('--timeout','1.5','-p','review',extra={'AEION_PI_STARTUP_SECONDS':'1'})
+        self.assertIn('never started',result.stderr)
+        # A bad limit is one line, never a traceback.
+        for bad in ('soon','0'):
+            result=run('-p','review',extra={'AEION_PI_STARTUP_SECONDS':bad})
+            self.assertEqual(result.returncode,1,bad)
+            self.assertIn('AEION_PI_STARTUP_SECONDS',result.stderr)
+            self.assertNotIn('Traceback',result.stderr)
+
+    def test_headless_codex_and_opencode_never_wait_on_an_open_input(self):
+        # `codex exec` and `opencode run` also read a piped input before they start (checked live 2026-12-11 with an
+        # input held open: neither had failed after 20 s, both failed in seconds with an empty one).
+        launcher=self.root/'tools/agents/run';launcher.parent.mkdir(parents=True)
+        shutil.copy2(ROOT/'tools/agents/run',launcher)
+        native=self.root/'bin';native.mkdir()
+        for name in ('codex','opencode'):
+            fake=native/name
+            fake.write_text('#!'+hook.sys.executable+'\nimport json,os,sys\n'
+                            "if sys.argv[1:]==['--version']:\n    print('opencode 2.1.4');sys.exit(0)\n"
+                            "open(os.environ['ARGS_OUT'],'w').write(json.dumps(sys.argv[1:]))\n"
+                            "open(os.environ['STDIN_OUT'],'w').write(sys.stdin.read())\n")
+            fake.chmod(0o755)
+        args_out,stdin_out=self.root/'args.json',self.root/'stdin.txt'
+        env={'PATH':str(native)+os.pathsep+os.defpath,'ARGS_OUT':str(args_out),'STDIN_OUT':str(stdin_out)}
+        command=lambda *words:[hook.sys.executable,str(launcher),*words]
+        # The one-shot subcommand may follow the agent's own options (`codex -m x exec`).
+        for agent,headless in (('codex',['exec']),('opencode',['run']),('codex',['-m','x','exec']),
+                               ('codex',['-c','k=v','e']),('opencode',['--model','p/m','run'])):
+            process=subprocess.Popen(command(agent,*headless,'review'),cwd=self.root,env=env,stdin=subprocess.PIPE,
+                                     stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
+            try:
+                self.assertEqual(process.wait(timeout=20),0,headless)
+            finally:
+                process.kill();process.stdin.close();process.wait()
+            self.assertEqual(stdin_out.read_text(),'',headless)
+        for agent,headless in (('codex','exec'),('opencode','run')):
+            # A caller that pipes a prompt on purpose passes --stdin, which the agent never sees.
+            subprocess.run(command(agent,'--stdin',headless,'-'),cwd=self.root,env=env,input='piped',text=True,
+                           capture_output=True,timeout=20,check=True)
+            self.assertEqual(stdin_out.read_text(),'piped',agent)
+            self.assertNotIn('--stdin',json.loads(args_out.read_text()),agent)
+            # The interactive form keeps its terminal.
+            subprocess.run(command(agent,'quick'),cwd=self.root,env=env,input='typed',text=True,capture_output=True,
+                           timeout=20,check=True)
+            self.assertEqual(stdin_out.read_text(),'typed',agent)
 
     def test_missing_agent_binary_is_one_line_not_a_traceback(self):
         launcher=self.root/'tools/agents/run';launcher.parent.mkdir(parents=True)

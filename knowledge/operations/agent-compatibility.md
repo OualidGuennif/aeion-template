@@ -59,12 +59,12 @@ generated:
   by: aeion-template/1.6
   at: 2026-12-08
 verified:
+  - at: 2026-12-11
+    what: "test_hooks.py: 78 passed; the three open-input tests hung on the previous run. Live with an input held open, through run: pi -p, codex exec and opencode run fail fast on a bad model; agy -p, grok -p and dsh headless never waited; a real Pi run wrote its session within the 1 s limit"
   - at: 2026-12-08
     what: "Live, Pi 1.8.0: a `run pi -p` review stopped at a 30 s deadline kept 7 reads in its session, and `run pi --session <id> -p` finished its answer in 10 s; test_hooks.py: 75 passed"
   - at: 2026-12-07
     what: "tools/agents/tests/test_hooks.py: 75 passed; headless Pi stops at its deadline with exit 124 and its child gone, and the test hangs on the previous run; a Droid manual /compact runs with the closure owed"
-  - at: 2026-11-06
-    what: "tools/agents/tests/test_hooks.py: 65 passed; the gate reads signals.json contextTokensUsed, and a large usage.json ledger does not latch"
 ---
 
 # Agent compatibility
@@ -104,7 +104,19 @@ with one line naming a missing agent binary and the setup link, exit 1.
   (`--session`, `--session-id`, `--continue`, `--resume`, `--no-session`). The overrun message names
   it: `pi --session <id>` opens it and `tools/agents/run pi --session <id> -p "<ask>"` asks it to
   finish. A run stopped before its first message has no session; `--no-session` keeps nothing, and
-  `--mode json` keeps the events already printed. The interactive TUI has no deadline. Without `-e`, a headless Pi session runs with no Æion Template hook at all and
+  `--mode json` keeps the events already printed. The interactive TUI has no deadline. Print mode
+  reads a piped standard input to its end before it starts, so a review launched from a background
+  shell, whose input is a pipe nobody closes, sat 20 minutes with no session file (2026-12-11): a
+  headless launch gets an empty input, unless the caller passes `--stdin` (which `run` keeps from Pi)
+  to pipe a file on purpose; the TUI keeps its terminal. Pi writes its session file within a second
+  of taking the prompt, so a headless run whose `run`-given session file is still missing after 120 s
+  (`AEION_PI_STARTUP_SECONDS`) never started: `run` stops it then and exits 124, instead of at the
+  deadline. With a custom agent or session folder (`--agent-dir`, `--session-dir`,
+  `PI_CODING_AGENT_DIR`, `PI_CODING_AGENT_SESSION_DIR`, a `sessionDir` setting) only the deadline
+  applies. `codex exec` and `opencode run` wait on an open input the same way, so `run` gives them an
+  empty one too, with the same `--stdin`; `agy -p`, `grok -p` and `dsh headless` with a task do not
+  wait (each checked live with an input held open, 2026-12-11); Droid and Devin were not checked.
+  Without `-e`, a headless Pi session runs with no Æion Template hook at all and
   nothing in the transcript says so. The extension sends
   `before_agent_start` (once per session, and again after a compaction) as SessionStart, `tool_call` as
   PreToolUse (`{block: true, reason}`, also on any hook failure), `tool_result` as PostToolUse (feedback

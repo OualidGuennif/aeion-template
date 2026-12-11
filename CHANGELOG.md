@@ -6,6 +6,14 @@ dates them at release time. Spec: knowledge/policies/engineering.md
 
 ## [Unreleased]
 
+## [4.5.1] - 2026-12-11
+
+- Fixed: a headless run started by `tools/agents/run` (Pi `-p`/`--print`/`--mode json`, `codex exec`,
+  `opencode run`) no longer waits on an open standard input, so a review launched from a background
+  shell starts at once instead of hanging until its deadline; `--stdin` keeps a piped input on
+  purpose. A headless Pi run that has written no session two minutes after launch never started,
+  and is stopped then (exit 124) rather than at the 30-minute deadline.
+
 ## [4.5.0] - 2026-12-11
 
 - Security: the optional loops (off by default) run with narrower rights. Every loop reads text it

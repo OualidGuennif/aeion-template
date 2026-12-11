@@ -1,12 +1,14 @@
 #!/usr/bin/env python3
 # Spec: knowledge/operations/agent-compatibility.md
 """Launch one native agent from the project root with its adapter; installs nothing."""
+from json import loads as json_loads
 import os
 import re
 from pathlib import Path
 import signal
 import subprocess
 import sys
+import time
 import uuid
 
 root = Path(__file__).resolve().parents[2]
@@ -17,21 +19,45 @@ provider, arguments = sys.argv[1], sys.argv[2:]
 
 # A headless run nobody watches gets the same whole-run deadline as `pi rpc` (tools/agents/pi-rpc).
 DEADLINE = 1800.0
+# Pi writes its session file within a second of taking the prompt, so a run with none after this long never
+# started; it is stopped then rather than at the deadline. AEION_PI_STARTUP_SECONDS changes it (tests use 2).
+try:
+    STARTUP = float(os.environ.get('AEION_PI_STARTUP_SECONDS') or 120)
+except ValueError:
+    sys.exit('run: AEION_PI_STARTUP_SECONDS needs a number of seconds')
+if not STARTUP > 0:
+    sys.exit('run: AEION_PI_STARTUP_SECONDS needs a positive number of seconds')
 
 
-def launch(command, deadline=None, overrun=''):
+def launch(command, deadline=None, overrun='', stdin=None, started=None):
     """Runs the agent and exits with its code; a missing binary is one line, not a traceback. With a deadline the
     agent runs in its own process group, so the agent and every tool it started end together, and an overrun
-    exits 124 (timeout's code): a review that hangs fails closed instead of holding its caller for hours."""
+    exits 124 (timeout's code): a review that hangs fails closed instead of holding its caller for hours.
+    `started`, when given, says whether the run has begun; one that has not after STARTUP seconds is stopped."""
     try:
         if deadline is None:
-            sys.exit(subprocess.run(command, cwd=root, shell=False).returncode)
-        process = subprocess.Popen(command, cwd=root, shell=False, start_new_session=True)
+            sys.exit(subprocess.run(command, cwd=root, shell=False, stdin=stdin).returncode)
+        process = subprocess.Popen(command, cwd=root, shell=False, start_new_session=True, stdin=stdin)
     except (FileNotFoundError, PermissionError):
         sys.exit(f'{command[0]} is not installed, not on PATH or not executable; '
                  'see knowledge/operations/getting-started.md#prepare-your-agent')
     try:
-        sys.exit(process.wait(timeout=deadline))
+        begin = time.monotonic()
+        while started is not None and not started():
+            waited = time.monotonic() - begin
+            if waited >= min(STARTUP, deadline):
+                if waited >= deadline:
+                    raise subprocess.TimeoutExpired(command, deadline)
+                end(process)
+                print(f'run: {command[0]} had written no session {STARTUP:g}s after launch, so it never started and '
+                      'was stopped; nothing reached the model.', file=sys.stderr)
+                sys.exit(124)
+            try:
+                # Wake at the startup limit too, so a deadline just after it does not take its place.
+                sys.exit(process.wait(timeout=max(0.05, min(2.0, deadline - waited, STARTUP - waited))))
+            except subprocess.TimeoutExpired:
+                continue
+        sys.exit(process.wait(timeout=deadline - (time.monotonic() - begin)))
     except subprocess.TimeoutExpired:
         end(process)
         print(f'run: {command[0]} exceeded its {deadline:g}s deadline and was stopped; pass --timeout SECONDS '
@@ -57,6 +83,23 @@ def end(process):
             continue
 
 
+def session_written(session, options):
+    """Whether Pi has written the session `run` gave it, or None where Pi may keep its sessions elsewhere (a
+    custom agent or session folder), so no run is stopped for a file looked for in the wrong place."""
+    if any(word.split('=', 1)[0] in {'--session-dir', '--agent-dir'} for word in options) or any(
+            os.environ.get(name) for name in ('PI_CODING_AGENT_DIR', 'PI_CODING_AGENT_SESSION_DIR')):
+        return None
+    agent = Path.home() / '.pi/agent'
+    for settings in (agent / 'settings.json', root / '.pi/settings.json'):
+        try:
+            if settings.exists() and 'sessionDir' in json_loads(settings.read_text()):
+                return None
+        except (OSError, ValueError):
+            return None
+    sessions = agent / 'sessions'
+    return lambda: any(sessions.rglob(f'*_{session}.jsonl'))
+
+
 def deadline_option(arguments):
     """The arguments without `--timeout SECONDS`, and that deadline: Pi has no --timeout of its own."""
     if '--timeout' not in arguments:
@@ -71,6 +114,24 @@ def deadline_option(arguments):
     return arguments[:index] + arguments[index + 2:], seconds
 
 
+def stdin_option(arguments):
+    """The arguments without `--stdin`, and whether it was given: a caller that pipes an input on purpose says so."""
+    options = arguments[:arguments.index('--')] if '--' in arguments else arguments
+    if '--stdin' not in options:
+        return arguments, False
+    index = arguments.index('--stdin')
+    return arguments[:index] + arguments[index + 1:], True
+
+
+# `codex exec` and `opencode run` read a piped input before they start, like Pi's print mode (checked live
+# 2026-12-11 with an input held open), so a headless run gets an empty input unless the caller passes --stdin.
+piped = None
+if provider in {'codex', 'opencode'}:
+    arguments, keep_stdin = stdin_option(arguments)
+    # The subcommand may follow the agent's own options (`codex -m x exec`), so any word before `--` counts.
+    one_shot = {'codex': {'exec', 'e'}, 'opencode': {'run'}}[provider]
+    before = arguments[:arguments.index('--')] if '--' in arguments else arguments
+    piped = None if keep_stdin or not one_shot & set(before) else subprocess.DEVNULL
 if '--strict' in arguments:
     sys.exit('UNSUPPORTED: strict pre-request 390k admission is not qualified for any Æion Template adapter.')
 os.chdir(root)
@@ -90,7 +151,8 @@ if provider == 'opencode' and '--isolated' in arguments:
         os.environ[f'XDG_{kind}_HOME'] = str(path)
 if provider == 'opencode':
     try:
-        result = subprocess.run(['opencode', '--version'], cwd=root, capture_output=True, text=True, timeout=10)
+        result = subprocess.run(['opencode', '--version'], cwd=root, capture_output=True, text=True, timeout=10,
+                                stdin=subprocess.DEVNULL)
     except (OSError, subprocess.TimeoutExpired):
         sys.exit('OpenCode 2.1.4+ is required; install it using the official V2 instructions.')
     version = re.search(r'\bv?(\d+)\.(\d+)\.(\d+)\b', result.stdout)
@@ -99,7 +161,8 @@ if provider == 'opencode':
 if provider == 'pi':
     # Pi 1.4.0 is the release whose extension events (tool_call, session_before_compact) the adapter uses.
     try:
-        result = subprocess.run(['pi', '--version'], cwd=root, capture_output=True, text=True, timeout=10)
+        result = subprocess.run(['pi', '--version'], cwd=root, capture_output=True, text=True, timeout=10,
+                                stdin=subprocess.DEVNULL)
     except (OSError, subprocess.TimeoutExpired):
         sys.exit('Pi 1.4.0+ is required; install it using the official instructions.')
     version = re.search(r'\bv?(\d+)\.(\d+)\.(\d+)\b', result.stdout + result.stderr)
@@ -116,14 +179,22 @@ if provider == 'pi':
     # Print and json modes answer one task and exit, so they get a deadline; the interactive TUI keeps none.
     json = '--mode=json' in options or pairs.get('--mode') == 'json'
     headless = json or '-p' in options or '--print' in options
+    # Pi's print mode reads a piped standard input to its end before it starts, so an open pipe nobody writes,
+    # a background shell's, held a review for 20 minutes with no session written (2026-12-11). A headless run
+    # gets an empty input unless the caller passes --stdin, which never reaches Pi.
+    arguments, keep_stdin = stdin_option(arguments)
+    options = arguments[:arguments.index('--')] if '--' in arguments else arguments
     # Print mode writes its answer only at the end, so a stopped run printed nothing: three 30-minute reviews were
     # lost that way. Pi appends each finished message to its session file as it goes, so a headless run gets a
     # session id to be found by, unless the caller chose the session; Pi warns once that the id is new.
     ephemeral = '--no-session' in options
     session = None if ephemeral else pairs.get('--session-id') or pairs.get('--session')
+    started = None
     if headless and not ephemeral and not session and not {'--continue', '-c', '--resume', '-r'} & set(options):
         session = str(uuid.uuid4())
         arguments = ['--session-id', session, *arguments]
+        # Only a session `run` named is known to be new, so only its absence says the run never started.
+        started = session_written(session, options)
     if session:
         overrun = (f' Pi saved any turn it finished in session {session}: `pi --session {session}` opens it, and '
                    f'`tools/agents/run pi --session {session} -p "<ask>"` asks it to finish.')
@@ -132,7 +203,8 @@ if provider == 'pi':
                                    'session, so this run kept nothing; add --mode json to keep its events.')
     else:
         overrun = ' Pi saved any turn it finished in the session it continued: `pi --resume` lists it.'
-    launch(['pi', *arguments], deadline if deadline is not None else DEADLINE if headless else None, overrun)
+    launch(['pi', *arguments], deadline if deadline is not None else DEADLINE if headless else None, overrun,
+           subprocess.DEVNULL if headless and not keep_stdin else None, started)
 if provider == 'dsh':
     # dsh loads project plugins only from a patch overlay; the profile comes first. dsh ships no tui profile:
     # web (a browser UI) is the interactive one, headless answers one task.
@@ -140,7 +212,7 @@ if provider == 'dsh':
     patch = ['--patch', str(root / '.dsh/template.patch.yml')]
     launch(['dsh', '--profile', profile, *patch, *rest])
 if provider == 'codex':
-    launch(['codex', *arguments])
+    launch(['codex', *arguments], stdin=piped)
 if provider == 'devin':
     launch(['devin', *arguments])
 if provider == 'droid':
@@ -149,4 +221,4 @@ if provider == 'antigravity':
     launch(['agy', *arguments])
 if provider == 'grok':
     launch(['grok', *arguments])
-launch(['opencode', *arguments])
+launch(['opencode', *arguments], stdin=piped)
