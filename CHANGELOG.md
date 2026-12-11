@@ -6,6 +6,8 @@ dates them at release time. Spec: knowledge/policies/engineering.md
 
 ## [Unreleased]
 
+## [4.5.1] - 2026-12-11
+
 - Fixed: a headless run started by `tools/agents/run` (Pi `-p`/`--print`/`--mode json`, `codex exec`,
   `opencode run`) no longer waits on an open standard input, so a review launched from a background
   shell starts at once instead of hanging until its deadline; `--stdin` keeps a piped input on
