@@ -663,7 +663,8 @@ class HookTests(unittest.TestCase):
                       "open(os.environ['STDIN_OUT'],'w').write(sys.stdin.read())\n")
         pi.chmod(0o755)
         args_out,stdin_out=self.root/'args.json',self.root/'stdin.txt'
-        env={'PATH':str(native)+os.pathsep+os.defpath,'ARGS_OUT':str(args_out),'STDIN_OUT':str(stdin_out)}
+        env={'PATH':str(native)+os.pathsep+os.defpath,'ARGS_OUT':str(args_out),'STDIN_OUT':str(stdin_out),
+             'HOME':str(self.root)}
         command=lambda *words:[hook.sys.executable,str(launcher),'pi',*words]
         process=subprocess.Popen(command('-p','review'),cwd=self.root,env=env,stdin=subprocess.PIPE,
                                  stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
@@ -715,6 +716,13 @@ class HookTests(unittest.TestCase):
         (home/'.pi/agent').mkdir(parents=True,exist_ok=True)
         (home/'.pi/agent/settings.json').write_text('{"sessionDir": "/elsewhere"}')
         self.assertIn('deadline',run('--timeout','5','-p','review').stderr)
+        (home/'.pi/agent/settings.json').unlink()
+        # A session folder given as --session-dir=PATH or --agent-dir=PATH is elsewhere too.
+        for option in ('--session-dir=/elsewhere','--agent-dir=/elsewhere'):
+            self.assertIn('deadline',run('--timeout','5',option,'-p','review').stderr,option)
+        # The startup limit stops the run at the limit, even when the deadline is a moment later.
+        result=run('--timeout','1.5','-p','review',extra={'AEION_PI_STARTUP_SECONDS':'1'})
+        self.assertIn('never started',result.stderr)
         # A bad limit is one line, never a traceback.
         for bad in ('soon','0'):
             result=run('-p','review',extra={'AEION_PI_STARTUP_SECONDS':bad})
@@ -738,14 +746,17 @@ class HookTests(unittest.TestCase):
         args_out,stdin_out=self.root/'args.json',self.root/'stdin.txt'
         env={'PATH':str(native)+os.pathsep+os.defpath,'ARGS_OUT':str(args_out),'STDIN_OUT':str(stdin_out)}
         command=lambda *words:[hook.sys.executable,str(launcher),*words]
-        for agent,headless in (('codex','exec'),('opencode','run')):
-            process=subprocess.Popen(command(agent,headless,'review'),cwd=self.root,env=env,stdin=subprocess.PIPE,
+        # The one-shot subcommand may follow the agent's own options (`codex -m x exec`).
+        for agent,headless in (('codex',['exec']),('opencode',['run']),('codex',['-m','x','exec']),
+                               ('codex',['-c','k=v','e']),('opencode',['--model','p/m','run'])):
+            process=subprocess.Popen(command(agent,*headless,'review'),cwd=self.root,env=env,stdin=subprocess.PIPE,
                                      stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
             try:
-                self.assertEqual(process.wait(timeout=20),0,agent)
+                self.assertEqual(process.wait(timeout=20),0,headless)
             finally:
                 process.kill();process.stdin.close();process.wait()
-            self.assertEqual(stdin_out.read_text(),'',agent)
+            self.assertEqual(stdin_out.read_text(),'',headless)
+        for agent,headless in (('codex','exec'),('opencode','run')):
             # A caller that pipes a prompt on purpose passes --stdin, which the agent never sees.
             subprocess.run(command(agent,'--stdin',headless,'-'),cwd=self.root,env=env,input='piped',text=True,
                            capture_output=True,timeout=20,check=True)
