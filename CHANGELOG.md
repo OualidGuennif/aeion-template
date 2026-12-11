@@ -6,6 +6,21 @@ dates them at release time. Spec: knowledge/policies/engineering.md
 
 ## [Unreleased]
 
+- Security: the optional loops (off by default) run with narrower rights. Every loop reads text it
+  did not write, so the Bash guard now applies loop rules (`.claude/hooks/loop_rules.py`) to its
+  git and gh calls, and the loops that publish read no ignored or local-state file. The writing
+  jobs run in a worktree of their own with exact commands. Projects that turned the loops on should
+  update. Changed behaviour:
+  - the retro writes proposals under `.aeion/retro-proposals/`, which the owner reviews and moves;
+    it no longer edits skills, rules or knowledge, nor opens a pull request;
+  - the watch fetches only the domains of the new `tech-watch/fetch-domains.txt`, and the
+    orchestrator commits its package and opens the pull request;
+  - inner works on `task/issue-N`, gets the issue's title and body in its prompt, runs the one
+    `INNER_TEST_COMMAND` (default `tools/template-tests`), and starts only when a person with write
+    access set `agent-ready`;
+  - a loop sets only `loop:outer`, `needs-owner`, `severity:medium` and `severity:low`;
+  - the outer loop reads CI runs as fixed JSON fields.
+
 ## [4.4.0] - 2026-12-08
 
 - Added: a cryptography policy, `knowledge/policies/crypto.md`. It names one choice per job:

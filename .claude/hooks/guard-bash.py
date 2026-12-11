@@ -15,6 +15,7 @@ import re
 import shlex
 import sys
 from pathlib import Path, PurePosixPath
+from loop_rules import loop_refusal, read_only_refusal
 from secret_names import brace_variants, inside_git, is_secret, named_secrets, secret_under, shell_pattern
 
 READERS = {"cat", "less", "more", "head", "tail", "grep", "rg", "awk", "sed", "strings", "base64",
@@ -398,6 +399,18 @@ def program(words):
         else:
             break
     return words
+
+
+def loop_commands(command):
+    """Every simple command the shell would run, a nested script (sh -c, ssh) included, as program sees it."""
+    found = []
+    for words in simple_commands(command):
+        words = program(words)
+        if words and words[0] == "<script>":
+            found += loop_commands(words[1])
+        elif words:
+            found.append(words)
+    return found
 
 
 def prints_environment(words):
@@ -972,42 +985,17 @@ try:
 except (OSError, ValueError, RecursionError):
     deny("the files a glob names could not be verified; name the files explicitly.")
 
+# Loops read text they did not write; loop_rules.py bounds what that text could make them run.
+loop_dir = event["tool_input"].get("workdir", event["tool_input"].get("cwd", event.get("cwd", ".")))
+loop_dir = Path(loop_dir if isinstance(loop_dir, str) else ".")
 if os.environ.get("AEION_LOOP_READ_ONLY") == "1":
-    fixed = {"git log -5 --oneline", "git diff --stat", "git diff --check", "git status --short",
-             "tools/knowledge/knowledge-check", "tools/knowledge/doc-links", "tools/repo-health/repo-health"}
-    try:
-        words = shlex.split(command)
-    except ValueError:
-        deny("the read-only loop command could not be parsed.")
-    forge = (len(words) >= 3 and words[0] == "gh" and ((words[1] == "issue" and words[2] in {"list", "view", "create", "comment"})
-             or (words[1] == "pr" and words[2] in {"list", "view", "checks", "diff", "comment"})
-             or words[1:3] == ["run", "list"]))
-    doc_for = (len(words) == 3 and words[:2] == ["tools/knowledge/doc-links", "--for"]
-               and re.fullmatch(r"[\w.-]+(/[\w.-]+)*", words[2]) and ".." not in words[2].split("/"))
-    production = os.environ.get("AEION_PROD_READ_COMMAND")
-    if command.strip() not in fixed and not (forge or doc_for or production and command.strip() == production):
-        deny("this loop permits fixed read-only checks and finding/review comments only.")
-    if any(char in command for char in ";|&<>`$\n"):
-        deny(f"read-only loops do not accept shell composition; write finding text to {LOOP_BODIES}<name>.md.")
-    # A body file is published: only the loop's own scratch files, never an arbitrary local file.
-    if forge:
-        # --jq/-q run gojq (env prints the environment), --template/-t a Go template, --repo/-R another
-        # repository; on create, -t is the title.
-        short = "qR" + ("t" if words[2] in {"list", "view", "checks"} else "")
-        for word in words[3:]:
-            if word.split("=", 1)[0] in ("--jq", "--template", "--repo") or re.fullmatch(rf"-[^-]*[{short}].*", word):
-                deny("read-only loops print issues and pull requests as gh formats them, for this repository only.")
-        workdir = Path(event["tool_input"].get("workdir", event["tool_input"].get("cwd", event.get("cwd", "."))))
-        for i, word in enumerate(words):
-            if word == "--recover" or word.startswith("--recover="):
-                deny("read-only loops do not recover input from local files.")
-            if re.fullmatch(r"-[^-]*F.*", word) and word != "-F":
-                deny(f"read-only loops pass a body file as a separate word: -F {LOOP_BODIES}<name>.md.")
-            if word in ("-F", "--body-file") or word.startswith("--body-file="):
-                body = word.split("=", 1)[1] if "=" in word else (words[i + 1] if i + 1 < len(words) else "")
-                if not re.fullmatch(re.escape(LOOP_BODIES) + r"[\w.-]+", body) or ".." in body \
-                        or (workdir / body).is_symlink() or (workdir / LOOP_BODIES).is_symlink():
-                    deny(f"read-only loops publish only body files under {LOOP_BODIES}.")
+    reason = read_only_refusal(command, loop_dir, os.environ.get("AEION_PROD_READ_COMMAND"))
+    if reason:
+        deny(reason)
+if os.environ.get("AEION_LOOP"):
+    reason = refuses(lambda text: loop_refusal(loop_commands(text), os.environ["AEION_LOOP"], loop_dir), command)
+    if reason:
+        deny(reason if isinstance(reason, str) else "the loop command is nested too deeply to verify.")
 
 # Secret files: reading one is refused; any other mention is a human's call.
 if secrets:
