@@ -8,7 +8,7 @@ generated:
   at: 2026-11-12
 verified:
   - at: 2026-12-12
-    what: "tools/framework/tests/test_settings.py: 28 passed, covering human/factory profile switch, AEION_PROFILE precedence, skill_set partitioning and factory session-start output"
+    what: "tools/framework/tests/test_settings.py: 32 passed, covering the profile switch, skill_set, factory session-start output, a read-only work_state and the sign-off receipt check"
   - at: 2026-11-13
     what: "tools/framework/tests/test_settings.py: 24 passed, including malformed URL refusals and a connect that clears a stale probe"
   - at: 2026-11-12
@@ -64,6 +64,10 @@ The same per-clone settings carry the doc gate's mode. Agents read the settings 
 - `tools/aeion-settings --profile human|factory` (or `tools/aeion-settings profile human|factory`):
   switches the execution profile between interactive `human` (default) and headless `factory`.
 - `tools/aeion-settings skills [--json]`: prints the active and muted native skills for the active profile.
+- `tools/aeion-settings sign-off <session> [--json]`: read-only check of a factory session's sign-off
+  receipt ([build and test](../operations/build-and-test.md)): exit 0 only for this session's `pass`
+  of the current HEAD and `work_state()`; exit 1 `missing`, `other session`, `needs_fix`,
+  `stale: HEAD moved` or `stale: tree changed`; exit 2 for an id outside `SESSION_ID`, read nothing.
 - `tools/aeion-settings framework [URL]`: without a URL it asks on a terminal, and refuses (exit 2)
   without one. An address is an `http://` or `https://` URL with a host, a numeric port if any, no
   credentials, no query or fragment, at most 2,048 characters. A malformed URL, including an invalid
@@ -84,9 +88,9 @@ The same per-clone settings carry the doc gate's mode. Agents read the settings 
   not including, 2.0 (tested 1.1.9), then prints the Claude Code MCP command for `{address}/mcp/`
   without running it. Refusals, exit 1, nothing saved: an invalid address, an unreachable service, a
   non-200 answer, an unsupported or missing version.
-- Session start prints `doc gate: <mode>; framework: ...` (plus `; profile: factory` and a one-line factory skill/headless sign-off summary naming this session's receipt `.aeion/sign-off/<session>.json` when the `factory` profile is active, or a diagnostic if the profile setting is invalid).
+- Session start prints `doc gate: <mode>; framework: ...` (plus `; profile: factory` and a one-line factory skill/headless sign-off summary naming this session's receipt `.aeion/sign-off/<session>.json` and its `tools/aeion-settings sign-off <session>` check when the `factory` profile is active, or a diagnostic if the profile setting is invalid).
 - The guards refuse an agent's write of `.aeion/settings.json` (Edit, Write, a redirection, a copy, an
-  interpreter) and an agent's `tools/aeion-settings doc-gate|framework|profile|--profile`; reading, showing and `skills` stay open.
+  interpreter) and an agent's `tools/aeion-settings doc-gate|framework|profile|--profile`; reading, showing, `skills` and `sign-off` stay open.
 - `axiom-api` prints the service's JSON answer on stdout, exit 0. The paged reads follow `next_cursor`
   up to `--pages` and merge the pages (`items`, `omissions`); a page left over is named on stderr with
   the command that continues it. A problem document prints `CODE (status): detail` on stderr, exit 1;

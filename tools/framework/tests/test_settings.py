@@ -388,7 +388,8 @@ class SettingsTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("profile: factory", result.stdout)
         # The session is told its own receipt: another session's result is never read as its own.
-        self.assertIn("headless sign-off (.aeion/sign-off/factory-s1.json, this session's receipt only)", result.stdout)
+        self.assertIn("headless sign-off (.aeion/sign-off/factory-s1.json, this session's receipt only; "
+                      "check: tools/aeion-settings sign-off factory-s1)", result.stdout)
         self.assertIn("skip human skills (adopt)", result.stdout)
         # Without a usable id there is no receipt to read, and the line says so instead of naming a shared one.
         for event in ({}, {"session_id": "../s1"}, {"session_id": "x" * 101}):
@@ -412,6 +413,104 @@ class SettingsTests(unittest.TestCase):
         self.assertEqual(settings.sign_off_report("a" * 100), f".aeion/sign-off/{'a' * 100}.json")
         for bad in (None, 7, "", "..", "a/b", "a\\b", "a b", "a.b", "a\n", "a" * 101):
             self.assertIsNone(settings.sign_off_report(bad), bad)
+
+    # The factory receipt reader: current only for the HEAD and working tree its checks saw.
+    def repo(self):
+        repo = self.root / "repo"
+        repo.mkdir()
+        (repo / ".gitignore").write_text("build/\n")
+        (repo / "a.py").write_text("a = 1\n")
+        for args in (["init", "-q", "-b", "main"], ["add", "."], ["commit", "-qm", "base"]):
+            subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@example.invalid", *args], cwd=repo,
+                           capture_output=True, check=True)
+        return repo
+
+    def receipt(self, repo, name, **fields):
+        data = {"session": name, "status": "pass", "head": settings.git_head(repo),
+                "state": settings.work_state(repo), "checked_at": "2026-01-01T00:00:00Z", **fields}
+        path = repo / settings.sign_off_report(name)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps(data), encoding="utf-8")
+
+    def check(self, repo, *args):
+        return subprocess.run([sys.executable, str(CLI), "--root", str(repo), "sign-off", *args], capture_output=True,
+                              text=True, stdin=subprocess.DEVNULL, timeout=30)
+
+    def test_work_state_is_stable_read_only_and_ignores_aeion_state(self):
+        repo = self.repo()
+        index = repo / ".git/index"
+        # Stat-dirty: a git that refreshed the index would rewrite it.
+        os.utime(repo / "a.py", (946684800, 946684800))
+        before = (index.read_bytes(), index.stat().st_mtime_ns)
+        state = settings.work_state(repo)
+        self.assertRegex(state, r"^[0-9a-f]{64}$")
+        self.assertEqual(settings.work_state(repo), state)
+        self.assertEqual((index.read_bytes(), index.stat().st_mtime_ns), before)
+        # Receipts and other .aeion/ state, and ignored files, are not the work.
+        (repo / ".aeion/sign-off").mkdir(parents=True)
+        (repo / ".aeion/sign-off/s1.json").write_text("{}")
+        (repo / "build").mkdir()
+        (repo / "build/out.bin").write_bytes(b"\0")
+        self.assertEqual(settings.work_state(repo), state)
+        # A tracked change, an untracked file and its content each change it.
+        (repo / "a.py").write_text("a = 2\n")
+        tracked = settings.work_state(repo)
+        self.assertNotEqual(tracked, state)
+        (repo / "b.py").write_text("b = 1\n")
+        untracked = settings.work_state(repo)
+        self.assertNotIn(untracked, (state, tracked))
+        (repo / "b.py").write_text("b = 2\n")
+        self.assertNotIn(settings.work_state(repo), (state, tracked, untracked))
+        # Outside a repository git cannot say: None, which never matches a receipt.
+        plain = self.root / "plain"
+        plain.mkdir()
+        self.assertIsNone(settings.work_state(plain))
+        self.assertIsNone(settings.git_head(plain))
+
+    def test_sign_off_check_passes_only_a_current_pass_of_this_session(self):
+        repo = self.repo()
+        self.receipt(repo, "s1")
+        current = self.check(repo, "s1")
+        self.assertEqual(current.returncode, 0, current.stderr)
+        self.assertIn("sign-off: pass, current (.aeion/sign-off/s1.json", current.stdout)
+        as_json = json.loads(self.check(repo, "s1", "--json").stdout)
+        self.assertEqual(as_json, {"session": "s1", "receipt": ".aeion/sign-off/s1.json", "current": True,
+                                   "reason": None})
+        # Writing the receipt itself never makes it stale, nor does reading it.
+        self.assertEqual(self.check(repo, "s1").returncode, 0)
+        # An untracked file changes the tree; removing it restores the state the receipt names.
+        (repo / "new.py").write_text("x = 1\n")
+        stale = self.check(repo, "s1")
+        self.assertEqual((stale.returncode, stale.stdout.strip()),
+                         (1, "sign-off: not current: stale: tree changed (.aeion/sign-off/s1.json)"))
+        (repo / "new.py").unlink()
+        self.assertEqual(self.check(repo, "s1").returncode, 0)
+        # A new commit moves HEAD even when the tree it leaves is the same.
+        subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@example.invalid", "commit", "-q",
+                        "--allow-empty", "-m", "next"], cwd=repo, capture_output=True, check=True)
+        moved = self.check(repo, "s1", "--json")
+        self.assertEqual(moved.returncode, 1)
+        self.assertEqual(json.loads(moved.stdout)["reason"], "stale: HEAD moved")
+
+    def test_sign_off_check_refuses_every_other_receipt(self):
+        repo = self.repo()
+        self.receipt(repo, "s1", status="needs_fix")
+        self.receipt(repo, "s2", session="s3")
+        self.receipt(repo, "s4", state=None)
+        (repo / settings.sign_off_report("s5")).write_text("{", encoding="utf-8")
+        for session, reason in (("s1", "needs_fix"), ("s2", "other session"), ("s4", "stale: tree changed"),
+                                ("s5", "missing"), ("absent", "missing")):
+            result = self.check(repo, session)
+            self.assertEqual(result.returncode, 1, session)
+            self.assertEqual(result.stdout.strip(),
+                             f"sign-off: not current: {reason} ({settings.sign_off_report(session)})")
+        # A malformed id is a usage error and reads nothing, not even a passing file it could name.
+        (repo / ".aeion/sign-off/a.b.json").write_text(json.dumps({"session": "a.b", "status": "pass"}))
+        for bad in ("a.b", "../s1", "a b", "x" * 101):
+            result = self.check(repo, bad)
+            self.assertEqual((result.returncode, result.stdout), (2, ""), bad)
+            self.assertIn("session id", result.stderr)
+        self.assertEqual(self.check(repo).returncode, 2)
 
 
 if __name__ == "__main__":

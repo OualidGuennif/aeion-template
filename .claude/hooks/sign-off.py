@@ -9,7 +9,8 @@ folders in AGENTS.md, interface-file browser evidence and stale handovers. In th
 (AEION_PROFILE=factory or .aeion/settings.json profile="factory"), it runs headlessly on any git
 branch without human-only work/current.md or CHANGELOG.md prompts, writes this session's own
 machine-readable JSON receipt to .aeion/sign-off/<session>.json and blocks once only on verifiable
-findings.
+findings. The receipt is removed before the checks run and names the HEAD and working-tree state it
+checked, so a failed check or write never leaves an older pass behind (tools/aeion-settings sign-off).
 """
 import hashlib
 import json
@@ -17,6 +18,7 @@ import os
 import subprocess
 import sys
 import tempfile
+from datetime import datetime, timezone
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -31,12 +33,22 @@ except ImportError:
 DOC_PREFIXES = ("knowledge/", "work/", ".claude/", "tech-watch/")
 
 
+def remove_factory_report(report):
+    """Remove this session's receipt; whether none is left. A missing receipt is never a pass."""
+    try:
+        (ROOT / report).unlink(missing_ok=True)
+        return True
+    except OSError:
+        return False
+
+
 def write_factory_report(report, payload):
     """Write this session's headless sign-off receipt atomically inside ignored .aeion/ state."""
     # An id that cannot name a file gets no receipt: a reader then finds none, which is never a pass.
     if report is None:
         return
     path = ROOT / report
+    temporary = None
     try:
         path.parent.mkdir(parents=True, exist_ok=True)
         # A leftover temporary file never ends in .json, so it is never read as a receipt.
@@ -46,8 +58,12 @@ def write_factory_report(report, payload):
             stream.write("\n")
         os.chmod(temporary, 0o644)
         os.replace(temporary, path)
-    except OSError:
-        pass
+    except OSError as error:
+        if temporary:
+            Path(temporary).unlink(missing_ok=True)
+        # The receipt is bound to the state it checked, so one that stays behind reads as stale, never current.
+        left = "no receipt is left" if remove_factory_report(report) else "an older receipt may remain"
+        print(f"sign-off: could not write {report} ({type(error).__name__}); {left}", file=sys.stderr)
 
 
 def git(*args):
@@ -79,6 +95,14 @@ if not isinstance(session, str) or not session or any(char in session for char i
 # Each session writes only its own receipt: a reader picks it by session id and checks the session field.
 # The id as sent, not the "none" stand-in, so sessions without one never share a receipt.
 report = aeion_settings.sign_off_report(event.get("session_id")) if is_factory else None
+checked = {}
+if report:
+    # Before any check: a check or write that fails from here on leaves no older receipt standing in for this one.
+    if not remove_factory_report(report):
+        print(f"sign-off: could not remove the previous {report}", file=sys.stderr)
+    # What the checks below see, so a reader can tell when the tree has moved on since.
+    checked = {"head": aeion_settings.git_head(ROOT), "state": aeion_settings.work_state(ROOT),
+               "checked_at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")}
 findings = []
 # A recovery pointer that describes an older state misleads the next session without a word; say so here.
 moved = handovers.behind(ROOT, handovers.folder(ROOT) / f"{session}.md")
@@ -101,7 +125,7 @@ screens = [p for p in code if p.endswith(INTERFACE_SUFFIXES)]
 if not code and not findings:
     if is_factory:
         write_factory_report(report, {"profile": "factory", "session": session, "base": base, "edited_code": [],
-                                      "ui_files_changed": [], "findings": [], "status": "pass"})
+                                      "ui_files_changed": [], "findings": [], "status": "pass", **checked})
     sys.exit(0)
 
 if code:
@@ -131,7 +155,7 @@ if code:
 if is_factory:
     write_factory_report(report, {"profile": "factory", "session": session, "base": base, "edited_code": code,
                                   "ui_files_changed": screens, "findings": findings,
-                                  "status": "needs_fix" if findings else "pass"})
+                                  "status": "needs_fix" if findings else "pass", **checked})
 if not findings:
     sys.exit(0)
 

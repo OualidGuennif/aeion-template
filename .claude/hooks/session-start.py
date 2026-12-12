@@ -125,7 +125,8 @@ if prof == "factory":
     muted = ", ".join(skills["muted"]) or "none"
     # The agent reads only its own receipt; without a usable id there is none, so it is never signed off.
     receipt = aeion_settings.sign_off_report(session)
-    receipt = f"{receipt}, this session's receipt only" if receipt else "no receipt: this session's id is missing or unusable"
+    receipt = (f"{receipt}, this session's receipt only; check: tools/aeion-settings sign-off {session}" if receipt
+               else "no receipt: this session's id is missing or unusable")
     lines.append(f"factory profile: headless sign-off ({receipt}); "
                  f"use factory-run/goldfish-spec; skip human skills ({muted})")
 # Handovers: skeletons nobody filled are pruned after a week; this session's own one says when it is behind.

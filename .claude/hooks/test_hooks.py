@@ -516,6 +516,7 @@ for command in ["tools/aeion-settings doc-gate off", "./tools/aeion-settings doc
     expect(f"bash deny settings write: {command}", run_hook("guard-bash.py", {"command": command, "workdir": str(glob_dir)}), 2,
            stderr_has="tools/aeion-settings")
 for command in ["tools/aeion-settings", "tools/aeion-settings skills", "tools/aeion-settings skills --json",
+                "tools/aeion-settings sign-off factory-s1", "./tools/aeion-settings sign-off factory-s1 --json",
                 "cat .aeion/settings.json", "grep -n doc_gate .aeion/settings.json",
                 "tools/aeion-settings --help", "git grep -n framework tools/aeion-settings",
                 'git commit -m "tools/aeion-settings doc-gate off is the owner\'s"', "ls .aeion"]:
@@ -761,7 +762,7 @@ shutil.rmtree(after)
 tmp = Path(tempfile.mkdtemp())
 for rel in (".claude/hooks/sign-off.py", ".claude/hooks/secret_names.py", ".claude/hooks/project_files.py",
             ".claude/hooks/handovers.py", ".claude/hooks/aeion_settings.py",
-            "tools/knowledge/doc-links"):
+            "tools/knowledge/doc-links", "tools/aeion-settings"):
     (tmp / rel).parent.mkdir(parents=True, exist_ok=True)
     shutil.copy(ROOT / rel, tmp / rel)
 (tmp / "knowledge/components").mkdir(parents=True)
@@ -893,6 +894,88 @@ if idle_report.get("status") != "pass" or idle_report.get("session") != f"factor
 busy_report = receipt("factory") or {}
 if busy_report.get("status") != "needs_fix" or busy_report.get("session") != f"factory-{RUN}":
     failures.append(f"sign-off factory idle session overwrote another session's needs_fix receipt: {busy_report}")
+
+
+# The reader: tools/aeion-settings sign-off <session> exits 0 only for this session's pass of the tree as it is.
+def sign_off_check(session):
+    return subprocess.run([sys.executable, str(tmp / "tools/aeion-settings"), "sign-off", f"{session}-{RUN}"], cwd=tmp,
+                          capture_output=True, text=True, env=factory_env)
+
+
+def work_state():
+    return subprocess.run([sys.executable, "-c", "import sys, aeion_settings; print(aeion_settings.work_state(sys.argv[1]))",
+                           str(tmp)], cwd=tmp / ".claude/hooks", capture_output=True, text=True).stdout.strip()
+
+
+if not all(idle_report.get(field) for field in ("head", "state", "checked_at")):
+    failures.append(f"sign-off factory receipt is not bound to HEAD and the tree it checked: {idle_report}")
+# Writing the receipt inside .aeion/ never changes the state it records, here where .aeion/ is not even ignored.
+expect("sign-off: an idle factory pass is current", sign_off_check("factory-idle"), 0, "sign-off: pass, current")
+expect("sign-off: a needs_fix receipt is not current", sign_off_check("factory"), 1, "not current: needs_fix")
+# The previous receipt goes before any check: a blocking stop leaves the new needs_fix one, bound to the new state.
+forged = tmp / f".aeion/sign-off/forged-{RUN}.json"
+forged.write_text(json.dumps({"session": f"forged-{RUN}", "status": "pass", "head": idle_report.get("head"),
+                              "state": "0" * 64}), encoding="utf-8")
+with (Path(tempfile.gettempdir()) / f"claude-edited-forged-{RUN}").open("a") as f:
+    f.write("src/a.ts\n")
+expect("sign-off: a blocking factory stop replaces an older pass", factory_stop("forged"), 0, '"decision": "block"')
+forged_report = receipt("forged") or {}
+if forged_report.get("status") != "needs_fix" or forged_report.get("state") != work_state():
+    failures.append(f"sign-off factory kept an older receipt instead of the one its checks wrote: {forged_report}")
+# Regression: a current pass, then the tree changes and the next write fails. The older pass never reads as current.
+expect("sign-off: a regress session passes first", factory_stop("regress"), 0)
+expect("sign-off: its pass is current", sign_off_check("regress"), 0)
+(tmp / "src/a.ts").write_text("export const a = 3;\n")
+with (Path(tempfile.gettempdir()) / f"claude-edited-regress-{RUN}").open("a") as f:
+    f.write("src/a.ts\n")
+if os.geteuid() == 0:
+    print("skip: sign-off unwritable receipt folder (root writes anyway)")
+else:
+    (tmp / ".aeion/sign-off").chmod(0o555)
+    try:
+        failed_write = factory_stop("regress")
+    finally:
+        (tmp / ".aeion/sign-off").chmod(0o755)
+    expect("sign-off: a failed receipt write says so", failed_write, 0, stderr_has="sign-off: could not")
+    after = sign_off_check("regress")
+    expect("sign-off: an older pass after a failed write is not current", after, 1)
+    if not ("not current: stale" in after.stdout or "not current: missing" in after.stdout):
+        failures.append(f"sign-off reader accepted or misreported an older pass: {after.stdout!r}")
+# A write that fails where removal works (the final rename refused, as on a full disk) leaves no receipt, as root too.
+FAILING_RENAME = ("import errno, os, runpy, sys\n"
+                  "def refuse(*args, **kwargs):\n"
+                  "    raise OSError(errno.ENOSPC, 'No space left on device')\n"
+                  "os.replace = refuse\n"
+                  "runpy.run_path(sys.argv[1], run_name='__main__')\n")
+expect("sign-off: a limited session passes first", factory_stop("limited"), 0)
+expect("sign-off: its pass is current", sign_off_check("limited"), 0)
+(tmp / "src/new.txt").write_text("new\n")
+limited = subprocess.run([sys.executable, "-c", FAILING_RENAME, str(tmp / ".claude/hooks/sign-off.py")], cwd=tmp,
+                         capture_output=True, text=True, env=factory_env,
+                         input=json.dumps({"session_id": f"limited-{RUN}", "stop_hook_active": False}))
+expect("sign-off: a failed write leaves no receipt", limited, 0, stderr_has="no receipt is left")
+expect("sign-off: no receipt is missing, never a pass", sign_off_check("limited"), 1, "not current: missing")
+(tmp / "src/new.txt").unlink()
+# A stop that crashes after its checks, past any cleanup, still leaves no older pass: it went before the checks.
+CRASHING_WRITE = ("import json, runpy, sys\n"
+                  "def crash(*args, **kwargs):\n"
+                  "    raise RuntimeError('crashed while writing')\n"
+                  "json.dump = crash\n"
+                  "runpy.run_path(sys.argv[1], run_name='__main__')\n")
+expect("sign-off: a crashing session passes first", factory_stop("crashing"), 0)
+crashed = subprocess.run([sys.executable, "-c", CRASHING_WRITE, str(tmp / ".claude/hooks/sign-off.py")], cwd=tmp,
+                         capture_output=True, text=True, env=factory_env,
+                         input=json.dumps({"session_id": f"crashing-{RUN}", "stop_hook_active": False}))
+expect("sign-off: the injected crash happened", crashed, 1, stderr_has="crashed while writing")
+expect("sign-off: a crashed stop leaves no receipt", sign_off_check("crashing"), 1, "not current: missing")
+# The crash left its temporary file, which never ends in .json and so is never read as a receipt.
+for leftover in (tmp / ".aeion/sign-off").glob(f".crashing-{RUN}-*.tmp"):
+    leftover.unlink()
+# Another session's file read under this id is refused; a malformed id is a usage error that reads nothing.
+shutil.copy(tmp / f".aeion/sign-off/factory-idle-{RUN}.json", tmp / f".aeion/sign-off/copied-{RUN}.json")
+expect("sign-off: another session's receipt is not this one's", sign_off_check("copied"), 1, "not current: other session")
+(tmp / f".aeion/sign-off/copied-{RUN}.json").unlink()
+expect("sign-off: a malformed id is a usage error", sign_off_check("../x"), 2)
 # An id that cannot name a file, or none at all, gets no receipt: never a path built from it, never a shared one.
 receipts = sorted((tmp / ".aeion/sign-off").iterdir())
 for label, event in (("a slash", {"session_id": "a/b"}), ("a parent step", {"session_id": ".."}),
@@ -908,7 +991,8 @@ stray = sorted(str(p.relative_to(tmp)) for p in (tmp / ".aeion").rglob("*")
                if p.is_file() and (p.parent != tmp / ".aeion/sign-off" or p.suffix != ".json"))
 if stray:
     failures.append(f"sign-off factory wrote files besides the per-session receipts: {stray}")
-for name in (f"claude-edited-factory-{RUN}", f"claude-sign-off-factory-{RUN}"):
+for name in (f"claude-edited-factory-{RUN}", f"claude-sign-off-factory-{RUN}", f"claude-edited-forged-{RUN}",
+             f"claude-sign-off-forged-{RUN}", f"claude-edited-regress-{RUN}", f"claude-sign-off-regress-{RUN}"):
     (Path(tempfile.gettempdir()) / name).unlink(missing_ok=True)
 
 # A plain project nested in another repository has no branch to compare: the reminder stays silent.

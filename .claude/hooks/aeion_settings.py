@@ -8,11 +8,13 @@
 AEION_FRAMEWORK_URL overrides the address and AEION_PROFILE overrides the profile for one process
 tree (CI, a container, a sandbox, Orca); AEION_FRAMEWORK_TOKEN, never stored, is sent to a gateway.
 A file that cannot be read fails closed: the gate enforces, framework mode is off, profile is human."""
+import hashlib
 import http.client
 import ipaddress
 import json
 import os
 import re
+import shutil
 import subprocess
 import tempfile
 import time
@@ -64,6 +66,89 @@ def sign_off_report(session):
     if not isinstance(session, str) or not SESSION_ID.fullmatch(session):
         return None
     return f"{SIGN_OFF_REPORTS}/{session}.json"
+
+
+def git_head(root):
+    """The commit HEAD names, or None when git cannot say (no repository, no commit yet)."""
+    try:
+        done = subprocess.run(["git", "rev-parse", "--verify", "--quiet", "HEAD"], cwd=root, capture_output=True,
+                              text=True, timeout=30)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    if done.returncode:
+        return None
+    return done.stdout.strip() or None
+
+
+def work_state(root):
+    """A digest of the working tree relative to HEAD, or None when git cannot say: the tracked changes
+    (git diff HEAD --binary) and every untracked, non-ignored file by path and content hash, sorted.
+    The ignored .aeion/ state is left out, so writing a receipt never changes the state it records.
+    Read-only: git diff refreshes the index it reads, so it reads a copy outside .git."""
+    root = Path(root)
+    scope = ["--", ".", ":(exclude).aeion"]
+    try:
+        where = subprocess.run(["git", "rev-parse", "--path-format=absolute", "--git-path", "index"], cwd=root,
+                               capture_output=True, text=True, timeout=30)
+        if where.returncode:
+            return None
+        with tempfile.TemporaryDirectory(prefix="aeion-state-") as scratch:
+            index = Path(scratch) / "index"
+            try:
+                shutil.copyfile(where.stdout.strip(), index)
+            except FileNotFoundError:
+                # No index yet: git reads an empty one, as it would in place.
+                pass
+            env = {**os.environ, "GIT_INDEX_FILE": str(index)}
+            diff = subprocess.run(["git", "diff", "HEAD", "--binary", "--no-color", "--no-ext-diff", "--no-textconv",
+                                   *scope], cwd=root, env=env, capture_output=True, timeout=60)
+            others = subprocess.run(["git", "ls-files", "--others", "--exclude-standard", "-z", *scope], cwd=root,
+                                    env=env, capture_output=True, timeout=60)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    if diff.returncode or others.returncode:
+        return None
+    digest = hashlib.sha256(b"tracked\0" + diff.stdout)
+    for name in sorted(set(others.stdout.split(b"\0")) - {b""}):
+        path = root / os.fsdecode(name)
+        content = hashlib.sha256()
+        try:
+            # A link is its target, a nested repository (listed as "dir/") its name: neither is followed.
+            if path.is_symlink():
+                content.update(os.fsencode(os.readlink(path)))
+            elif not name.endswith(b"/"):
+                with open(path, "rb") as stream:
+                    while chunk := stream.read(1_048_576):
+                        content.update(chunk)
+        except OSError:
+            # A file that cannot be read cannot be vouched for.
+            return None
+        digest.update(b"untracked\0" + name + b"\0" + content.digest())
+    return digest.hexdigest()
+
+
+def sign_off_check(root, session):
+    """(0, receipt) when this session's factory receipt passed for the tree as it is now, else (1, reason):
+    missing, other session, needs_fix, stale: HEAD moved, or stale: tree changed. session is a valid id."""
+    path = Path(root) / sign_off_report(session)
+    try:
+        receipt = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return 1, "missing"
+    if not isinstance(receipt, dict):
+        return 1, "missing"
+    if receipt.get("session") != session:
+        return 1, "other session"
+    if receipt.get("status") != "pass":
+        return 1, "needs_fix"
+    # A head or state that cannot be computed, now or then, never matches.
+    current = git_head(root)
+    if current is None or receipt.get("head") != current:
+        return 1, "stale: HEAD moved"
+    state = work_state(root)
+    if state is None or receipt.get("state") != state:
+        return 1, "stale: tree changed"
+    return 0, receipt
 
 
 def load(root):

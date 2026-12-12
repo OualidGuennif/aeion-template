@@ -22,6 +22,8 @@ sources:
     title: "session-start.py, which names this doc as its spec"
   - resource: ../../.claude/hooks/sign-off.py
     title: "sign-off.py, which names this doc as its spec"
+  - resource: ../../tools/aeion-settings
+    title: "aeion-settings sign-off, the factory receipt check"
   - resource: ../../tools/claude-plugins/deno-lsp/scripts/deno-lsp
     title: "deno-lsp, which names this doc as its spec"
   - resource: ../../tools/claude-plugins/native-lsp/scripts/jdtls-launch
@@ -121,11 +123,18 @@ the Stop sign-off hook runs headlessly on any active git branch without requirin
 skips human-only `work/current.md`, `CHANGELOG.md` and interactive browser prompts, still enforces
 stale-handover, `doc-links` and new top-level folder checks, and writes each session's own
 machine-readable JSON receipt to `.aeion/sign-off/<session>.json` (including `session`,
-`ui_files_changed` and `status`). Only a session id of 1 to 100 letters, digits, `_` or `-` gets a
-receipt; any other id, or none, gets none. Session start names the receipt of the session it starts. A reader
-takes the receipt of the session it checks and accepts it only when its `session` field matches and
-`status` is `pass`: a missing receipt, another session's receipt or `needs_fix` is not a pass, so an
-idle session cannot stand in for one that has findings.
+`ui_files_changed`, `status`, and what it checked: `head`, the commit `git rev-parse HEAD` named;
+`state`, `aeion_settings.work_state()`, a digest of the tracked changes against HEAD and of every
+untracked, non-ignored file by path and content, leaving out `.aeion/`; `checked_at`, UTC, for
+humans only). Only a session id of 1 to 100 letters, digits, `_` or `-` gets a receipt; any other id,
+or none, gets none. The hook removes the session's receipt before any check runs, and again if its
+write fails (saying so in one stderr line), so a failed check or write never leaves an older pass
+standing. Session start names the receipt and its check. The check is the one reader:
+`tools/aeion-settings sign-off <session> [--json]`, read-only, exits 0 only when the receipt
+exists, names this session, says `pass`, and its `head` and `state` equal the current ones;
+otherwise it exits 1 with `missing`, `other session`, `needs_fix`, `stale: HEAD moved` or
+`stale: tree changed`, and 2 for a malformed id, which it never reads. An idle session cannot stand
+in for one that has findings, and no receipt vouches for a tree that changed after it.
 
 ## Language servers
 

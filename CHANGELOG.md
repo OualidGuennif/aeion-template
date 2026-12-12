@@ -10,8 +10,11 @@ dates them at release time. Spec: knowledge/policies/engineering.md
   `AEION_PROFILE=factory`, default `human`). Keeps the shared 340k/390k handover engine, guards and
   multi-CLI adapters intact while switching the active native skill set (`tools/aeion-settings skills`,
   adding `factory-run` and `goldfish-spec` and muting human-only skills) and running `sign-off.py`
-  headlessly with a machine-readable receipt per session, `.aeion/sign-off/<session>.json`, that a
-  reader accepts only when its `session` field matches the session it checks.
+  headlessly with a machine-readable receipt per session, `.aeion/sign-off/<session>.json`, bound to
+  the `head` and working-tree `state` it checked and removed before the checks run, so a failed check
+  or write never leaves an older pass. `tools/aeion-settings sign-off <session>` is its one read-only
+  check: exit 0 only for this session's `pass` of the current HEAD and tree, else `missing`,
+  `other session`, `needs_fix` or `stale`.
 
 ## [4.5.2] - 2026-12-11
 
