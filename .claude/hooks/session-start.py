@@ -98,6 +98,9 @@ else:
     # The last commits.
     lines.append("last commits:")
     lines += ["  " + s for s in out("git", "log", "-5", "--oneline")]
+# This session's own files, its handover and its factory sign-off receipt, are named by its id.
+session = event.get("session_id") if isinstance(event, dict) else None
+session = session if isinstance(session, str) and aeion_settings.SESSION_ID.fullmatch(session) else None
 # The owner's settings: doc gate, execution profile (human vs factory), and aeion-framework address.
 gate, gate_problem = aeion_settings.doc_gate(ROOT)
 prof, _, prof_problem = aeion_settings.profile(ROOT)
@@ -120,15 +123,17 @@ lines.append(settings_line)
 if prof == "factory":
     skills = aeion_settings.skill_set(ROOT, "factory")
     muted = ", ".join(skills["muted"]) or "none"
-    lines.append(f"factory profile: headless sign-off ({aeion_settings.SIGN_OFF_REPORT}); "
+    # The agent reads only its own receipt; without a usable id there is none, so it is never signed off.
+    receipt = aeion_settings.sign_off_report(session)
+    receipt = f"{receipt}, this session's receipt only" if receipt else "no receipt: this session's id is missing or unusable"
+    lines.append(f"factory profile: headless sign-off ({receipt}); "
                  f"use factory-run/goldfish-spec; skip human skills ({muted})")
 # Handovers: skeletons nobody filled are pruned after a week; this session's own one says when it is behind.
 # Before the task list, so the 25-line cap trims tasks, never a stale recovery pointer.
 pruned = handovers.prune(ROOT)
 if pruned:
     lines.append(f"handovers: removed {pruned} unfilled skeleton(s) older than {handovers.PRUNE_DAYS} days")
-session = event.get("session_id") if isinstance(event, dict) else None
-if isinstance(session, str) and re.fullmatch(r"[A-Za-z0-9_-]{1,100}", session):
+if session:
     moved = handovers.behind(ROOT, handovers.folder(ROOT) / f"{session}.md")
     if moved:
         lines.append(f"handover: work/handovers/{session}.md is behind ({' and '.join(moved)} moved after it was "

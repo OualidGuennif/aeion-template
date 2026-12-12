@@ -383,11 +383,35 @@ class SettingsTests(unittest.TestCase):
                        if k not in ("AEION_FRAMEWORK_URL", "AEION_FRAMEWORK_TOKEN")}
         environment["AEION_PROFILE"] = "factory"
         result = subprocess.run([sys.executable, str(repo / ".claude/hooks/session-start.py")], capture_output=True,
-                                text=True, cwd=repo, env=environment, timeout=30)
+                                text=True, cwd=repo, env=environment, timeout=30,
+                                input=json.dumps({"session_id": "factory-s1"}))
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("profile: factory", result.stdout)
-        self.assertIn("headless sign-off (.aeion/sign-off-report.json)", result.stdout)
+        # The session is told its own receipt: another session's result is never read as its own.
+        self.assertIn("headless sign-off (.aeion/sign-off/factory-s1.json, this session's receipt only)", result.stdout)
         self.assertIn("skip human skills (adopt)", result.stdout)
+        # Without a usable id there is no receipt to read, and the line says so instead of naming a shared one.
+        for event in ({}, {"session_id": "../s1"}, {"session_id": "x" * 101}):
+            unnamed = subprocess.run([sys.executable, str(repo / ".claude/hooks/session-start.py")],
+                                     capture_output=True, text=True, cwd=repo, env=environment, timeout=30,
+                                     input=json.dumps(event))
+            self.assertEqual(unnamed.returncode, 0, unnamed.stderr)
+            self.assertIn("headless sign-off (no receipt: this session's id is missing or unusable)", unnamed.stdout)
+            self.assertNotIn(".aeion/sign-off/", unnamed.stdout)
+        # The human profile prints nothing new: no receipt line, and the session id changes nothing.
+        environment["AEION_PROFILE"] = "human"
+        human = [subprocess.run([sys.executable, str(repo / ".claude/hooks/session-start.py")], capture_output=True,
+                                text=True, cwd=repo, env=environment, timeout=30, input=json.dumps(event)).stdout
+                 for event in ({"session_id": "factory-s1"}, {})]
+        self.assertEqual(human[0], human[1])
+        self.assertNotIn("sign-off", human[0])
+        self.assertNotIn("factory", human[0])
+
+    def test_sign_off_report_is_one_file_per_usable_session(self):
+        self.assertEqual(settings.sign_off_report("factory-s1"), ".aeion/sign-off/factory-s1.json")
+        self.assertEqual(settings.sign_off_report("a" * 100), f".aeion/sign-off/{'a' * 100}.json")
+        for bad in (None, 7, "", "..", "a/b", "a\\b", "a b", "a.b", "a\n", "a" * 101):
+            self.assertIsNone(settings.sign_off_report(bad), bad)
 
 
 if __name__ == "__main__":

@@ -119,8 +119,13 @@ a reviewed release pull request with green CI. `git config --unset aeion.mode` r
 In the `factory` execution profile (`tools/aeion-settings --profile factory` or `AEION_PROFILE=factory`),
 the Stop sign-off hook runs headlessly on any active git branch without requiring `aeion.mode team`,
 skips human-only `work/current.md`, `CHANGELOG.md` and interactive browser prompts, still enforces
-stale-handover, `doc-links` and new top-level folder checks, and writes a machine-readable JSON
-receipt to `.aeion/sign-off-report.json` (including `ui_files_changed` and `status`).
+stale-handover, `doc-links` and new top-level folder checks, and writes each session's own
+machine-readable JSON receipt to `.aeion/sign-off/<session>.json` (including `session`,
+`ui_files_changed` and `status`). Only a session id of 1 to 100 letters, digits, `_` or `-` gets a
+receipt; any other id, or none, gets none. Session start names the receipt of the session it starts. A reader
+takes the receipt of the session it checks and accepts it only when its `session` field matches and
+`status` is `pass`: a missing receipt, another session's receipt or `needs_fix` is not a pass, so an
+idle session cannot stand in for one that has findings.
 
 ## Language servers
 

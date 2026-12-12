@@ -84,7 +84,7 @@ The same per-clone settings carry the doc gate's mode. Agents read the settings 
   not including, 2.0 (tested 1.1.9), then prints the Claude Code MCP command for `{address}/mcp/`
   without running it. Refusals, exit 1, nothing saved: an invalid address, an unreachable service, a
   non-200 answer, an unsupported or missing version.
-- Session start prints `doc gate: <mode>; framework: ...` (plus `; profile: factory` and a one-line factory skill/headless sign-off summary when the `factory` profile is active, or a diagnostic if the profile setting is invalid).
+- Session start prints `doc gate: <mode>; framework: ...` (plus `; profile: factory` and a one-line factory skill/headless sign-off summary naming this session's receipt `.aeion/sign-off/<session>.json` when the `factory` profile is active, or a diagnostic if the profile setting is invalid).
 - The guards refuse an agent's write of `.aeion/settings.json` (Edit, Write, a redirection, a copy, an
   interpreter) and an agent's `tools/aeion-settings doc-gate|framework|profile|--profile`; reading, showing and `skills` stay open.
 - `axiom-api` prints the service's JSON answer on stdout, exit 0. The paged reads follow `next_cursor`

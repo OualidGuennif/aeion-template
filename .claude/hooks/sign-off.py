@@ -7,8 +7,9 @@ them). In the default human profile, it runs only in the team flow (git config a
 checks covering docs (tools/knowledge/doc-links L3), work/current.md, CHANGELOG.md, new top-level
 folders in AGENTS.md, interface-file browser evidence and stale handovers. In the factory profile
 (AEION_PROFILE=factory or .aeion/settings.json profile="factory"), it runs headlessly on any git
-branch without human-only work/current.md or CHANGELOG.md prompts, writes a machine-readable JSON
-receipt to .aeion/sign-off-report.json and blocks once only on verifiable findings.
+branch without human-only work/current.md or CHANGELOG.md prompts, writes this session's own
+machine-readable JSON receipt to .aeion/sign-off/<session>.json and blocks once only on verifiable
+findings.
 """
 import hashlib
 import json
@@ -30,13 +31,16 @@ except ImportError:
 DOC_PREFIXES = ("knowledge/", "work/", ".claude/", "tech-watch/")
 
 
-def write_factory_report(payload):
-    """Write the headless sign-off receipt atomically inside ignored .aeion/ state."""
-    rel = aeion_settings.SIGN_OFF_REPORT if aeion_settings else ".aeion/sign-off-report.json"
-    path = ROOT / rel
+def write_factory_report(report, payload):
+    """Write this session's headless sign-off receipt atomically inside ignored .aeion/ state."""
+    # An id that cannot name a file gets no receipt: a reader then finds none, which is never a pass.
+    if report is None:
+        return
+    path = ROOT / report
     try:
         path.parent.mkdir(parents=True, exist_ok=True)
-        handle, temporary = tempfile.mkstemp(dir=path.parent, prefix=".sign-off-", suffix=".json")
+        # A leftover temporary file never ends in .json, so it is never read as a receipt.
+        handle, temporary = tempfile.mkstemp(dir=path.parent, prefix=f".{path.stem}-", suffix=".tmp")
         with os.fdopen(handle, "w", encoding="utf-8") as stream:
             json.dump(payload, stream, indent=2, sort_keys=True)
             stream.write("\n")
@@ -72,6 +76,9 @@ if not is_factory and git("config", "--local", "--get", "aeion.mode").stdout.str
 session = event.get("session_id", "none")
 if not isinstance(session, str) or not session or any(char in session for char in "/\\\0"):
     sys.exit(0)
+# Each session writes only its own receipt: a reader picks it by session id and checks the session field.
+# The id as sent, not the "none" stand-in, so sessions without one never share a receipt.
+report = aeion_settings.sign_off_report(event.get("session_id")) if is_factory else None
 findings = []
 # A recovery pointer that describes an older state misleads the next session without a word; say so here.
 moved = handovers.behind(ROOT, handovers.folder(ROOT) / f"{session}.md")
@@ -93,8 +100,8 @@ code = sorted(p for p in changed & edited if not p.startswith(DOC_PREFIXES) and 
 screens = [p for p in code if p.endswith(INTERFACE_SUFFIXES)]
 if not code and not findings:
     if is_factory:
-        write_factory_report({"profile": "factory", "session": session, "base": base, "edited_code": [],
-                              "ui_files_changed": [], "findings": [], "status": "pass"})
+        write_factory_report(report, {"profile": "factory", "session": session, "base": base, "edited_code": [],
+                                      "ui_files_changed": [], "findings": [], "status": "pass"})
     sys.exit(0)
 
 if code:
@@ -122,9 +129,9 @@ if code:
         findings.append(f"{len(screens)} interface file(s) changed: open each changed screen in a real browser at 375 px "
                         "and 1440 px and walk its navigation (skill sign-off), or report it NOT OBSERVED.")
 if is_factory:
-    write_factory_report({"profile": "factory", "session": session, "base": base, "edited_code": code,
-                          "ui_files_changed": screens, "findings": findings,
-                          "status": "needs_fix" if findings else "pass"})
+    write_factory_report(report, {"profile": "factory", "session": session, "base": base, "edited_code": code,
+                                  "ui_files_changed": screens, "findings": findings,
+                                  "status": "needs_fix" if findings else "pass"})
 if not findings:
     sys.exit(0)
 
@@ -138,8 +145,7 @@ if not fresh:
 with seen_log.open("a") as f:
     f.write("".join(digest(l) + "\n" for l in fresh))
 if is_factory:
-    report_path = aeion_settings.SIGN_OFF_REPORT if aeion_settings else ".aeion/sign-off-report.json"
-    reason = ("Headless factory sign-off (" + report_path + "): "
+    reason = ("Headless factory sign-off (" + (report or "no receipt: this session's id is unusable") + "): "
               + (str(len(code)) + " code file(s) edited since base." if code else "handover is behind.") + "\n"
               + "\n".join(fresh[:10])
               + "\nFix these findings before closing, or justify unchanged docs in the PR/ship-report.")

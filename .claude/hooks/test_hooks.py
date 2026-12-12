@@ -849,41 +849,67 @@ if '"block"' in local_result.stdout:
     failures.append("sign-off blocked in local mode")
 
 # Factory profile: runs headlessly even without aeion.mode team, skips work/current.md and CHANGELOG.md,
-# still checks doc-links and writes a machine-readable .aeion/sign-off-report.json receipt.
+# still checks doc-links and writes this session's own machine-readable .aeion/sign-off/<session>.json receipt.
 with (Path(tempfile.gettempdir()) / f"claude-edited-factory-{RUN}").open("a") as f:
     f.write("src/a.ts\nsrc/Screen.tsx\n")
 factory_env = {**os.environ, "AEION_PROFILE": "factory"}
-factory_result = subprocess.run([sys.executable, str(tmp / ".claude/hooks/sign-off.py")], cwd=tmp, capture_output=True,
-                                text=True, env=factory_env,
-                                input=json.dumps({"session_id": f"factory-{RUN}", "stop_hook_active": False}))
+
+
+def factory_stop(session):
+    return subprocess.run([sys.executable, str(tmp / ".claude/hooks/sign-off.py")], cwd=tmp, capture_output=True,
+                          text=True, env=factory_env,
+                          input=json.dumps({"session_id": f"{session}-{RUN}", "stop_hook_active": False}))
+
+
+def receipt(session):
+    path = tmp / f".aeion/sign-off/{session}-{RUN}.json"
+    return json.loads(path.read_text(encoding="utf-8")) if path.is_file() else None
+
+
+factory_result = factory_stop("factory")
 expect("sign-off: factory profile runs headlessly without team mode", factory_result, 0, "Headless factory sign-off")
 expect("sign-off: factory profile still checks doc-links", factory_result, 0, "knowledge/components/x.md")
+expect("sign-off: factory block names this session's receipt", factory_result, 0, f".aeion/sign-off/factory-{RUN}.json")
 if "work/current.md" in factory_result.stdout or "CHANGELOG.md" in factory_result.stdout:
     failures.append(f"sign-off factory emitted human-only ritual findings: {factory_result.stdout}")
-report_file = tmp / ".aeion/sign-off-report.json"
-if not report_file.is_file():
-    failures.append("sign-off factory did not write .aeion/sign-off-report.json")
+report = receipt("factory")
+if report is None:
+    failures.append(f"sign-off factory did not write .aeion/sign-off/factory-{RUN}.json")
 else:
-    report = json.loads(report_file.read_text(encoding="utf-8"))
-    if report.get("profile") != "factory" or report.get("status") != "needs_fix":
-        failures.append(f"sign-off factory report unexpected status: {report}")
+    if report.get("profile") != "factory" or report.get("status") != "needs_fix" or report.get("session") != f"factory-{RUN}":
+        failures.append(f"sign-off factory report unexpected status or session: {report}")
     if report.get("ui_files_changed") != ["src/Screen.tsx"]:
         failures.append(f"sign-off factory report missed ui_files_changed: {report}")
-# Second factory stop passes (seen deduplication).
-factory_second = subprocess.run([sys.executable, str(tmp / ".claude/hooks/sign-off.py")], cwd=tmp, capture_output=True,
-                                text=True, env=factory_env,
-                                input=json.dumps({"session_id": f"factory-{RUN}", "stop_hook_active": False}))
-if '"block"' in factory_second.stdout:
+# Second factory stop passes (seen deduplication), and its receipt still says needs_fix.
+if '"block"' in factory_stop("factory").stdout:
     failures.append("sign-off factory blocked twice on the same findings")
-# Clean factory session (no code edited) writes status=pass receipt.
-factory_idle = subprocess.run([sys.executable, str(tmp / ".claude/hooks/sign-off.py")], cwd=tmp, capture_output=True,
-                              text=True, env=factory_env,
-                              input=json.dumps({"session_id": f"factory-idle-{RUN}", "stop_hook_active": False}))
-expect("sign-off: idle factory session passes", factory_idle, 0)
-if json.loads(report_file.read_text(encoding="utf-8")).get("status") != "pass":
-    failures.append("sign-off factory idle report was not status=pass")
-(Path(tempfile.gettempdir()) / f"claude-edited-factory-{RUN}").unlink(missing_ok=True)
-(Path(tempfile.gettempdir()) / f"claude-sign-off-factory-{RUN}").unlink(missing_ok=True)
+if (receipt("factory") or {}).get("status") != "needs_fix":
+    failures.append("sign-off factory second stop lost the needs_fix receipt")
+# An idle factory session (no code edited) writes its own status=pass receipt and leaves the other one alone.
+expect("sign-off: idle factory session passes", factory_stop("factory-idle"), 0)
+idle_report = receipt("factory-idle") or {}
+if idle_report.get("status") != "pass" or idle_report.get("session") != f"factory-idle-{RUN}":
+    failures.append(f"sign-off factory idle receipt was not its own status=pass: {idle_report}")
+busy_report = receipt("factory") or {}
+if busy_report.get("status") != "needs_fix" or busy_report.get("session") != f"factory-{RUN}":
+    failures.append(f"sign-off factory idle session overwrote another session's needs_fix receipt: {busy_report}")
+# An id that cannot name a file, or none at all, gets no receipt: never a path built from it, never a shared one.
+receipts = sorted((tmp / ".aeion/sign-off").iterdir())
+for label, event in (("a slash", {"session_id": "a/b"}), ("a parent step", {"session_id": ".."}),
+                     ("a space", {"session_id": "a b"}), ("over 100 chars", {"session_id": "x" * 101}),
+                     ("no id", {})):
+    result = subprocess.run([sys.executable, str(tmp / ".claude/hooks/sign-off.py")], cwd=tmp, capture_output=True,
+                            text=True, env=factory_env, input=json.dumps({**event, "stop_hook_active": False}))
+    expect(f"sign-off: factory session id with {label} exits 0", result, 0)
+    if sorted((tmp / ".aeion/sign-off").iterdir()) != receipts or (tmp / ".aeion/sign-off.json").exists():
+        failures.append(f"sign-off factory wrote a receipt for a session id with {label}")
+# No shared receipt and no leftover temporary file: only one <session>.json per session.
+stray = sorted(str(p.relative_to(tmp)) for p in (tmp / ".aeion").rglob("*")
+               if p.is_file() and (p.parent != tmp / ".aeion/sign-off" or p.suffix != ".json"))
+if stray:
+    failures.append(f"sign-off factory wrote files besides the per-session receipts: {stray}")
+for name in (f"claude-edited-factory-{RUN}", f"claude-sign-off-factory-{RUN}"):
+    (Path(tempfile.gettempdir()) / name).unlink(missing_ok=True)
 
 # A plain project nested in another repository has no branch to compare: the reminder stays silent.
 parent = Path(tempfile.mkdtemp())

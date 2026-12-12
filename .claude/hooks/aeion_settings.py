@@ -25,7 +25,10 @@ from project_files import git_active, project_files
 
 SETTINGS = ".aeion/settings.json"
 HEALTH_CACHE = ".aeion/framework-health.json"
-SIGN_OFF_REPORT = ".aeion/sign-off-report.json"
+# One factory sign-off receipt per session, so one session's result never stands for another's.
+SIGN_OFF_REPORTS = ".aeion/sign-off"
+# A session id safe to name a file with; any other id gets no per-session file.
+SESSION_ID = re.compile(r"[A-Za-z0-9_-]{1,100}")
 GATES = ("enforce", "warn", "off")
 PROFILES = ("human", "factory")
 HUMAN_ONLY_SKILLS = ("adopt", "pr-taste", "retro", "tech-watch", "template-update")
@@ -54,6 +57,13 @@ def req_ids(text):
             ids.append(found.group(1))
             position = found.end()
     return list(dict.fromkeys(ids))
+
+
+def sign_off_report(session):
+    """The factory sign-off receipt of this session, relative to the root, or None for an unusable session id."""
+    if not isinstance(session, str) or not SESSION_ID.fullmatch(session):
+        return None
+    return f"{SIGN_OFF_REPORTS}/{session}.json"
 
 
 def load(root):
