@@ -34,7 +34,7 @@ class SettingsTests(unittest.TestCase):
         self.service = Service()
         self.addCleanup(self.service.close)
         # The tests set the environment they need; the owner's own address never leaks in.
-        clean = {k: v for k, v in os.environ.items() if k not in ("AEION_FRAMEWORK_URL", "AEION_FRAMEWORK_TOKEN")}
+        clean = {k: v for k, v in os.environ.items() if k not in ("AEION_FRAMEWORK_URL", "AEION_FRAMEWORK_TOKEN", "AEION_PROFILE")}
         patcher = patch.dict(os.environ, clean, clear=True)
         patcher.start()
         self.addCleanup(patcher.stop)
@@ -44,7 +44,8 @@ class SettingsTests(unittest.TestCase):
         (self.root / settings.SETTINGS).write_text(text, encoding="utf-8")
 
     def cli(self, *args, env=None):
-        environment = {k: v for k, v in os.environ.items() if k not in ("AEION_FRAMEWORK_URL", "AEION_FRAMEWORK_TOKEN")}
+        environment = {k: v for k, v in os.environ.items()
+                       if k not in ("AEION_FRAMEWORK_URL", "AEION_FRAMEWORK_TOKEN", "AEION_PROFILE")}
         return subprocess.run([sys.executable, str(CLI), "--root", str(self.root), *args], capture_output=True, text=True,
                               stdin=subprocess.DEVNULL, env={**environment, **(env or {})}, timeout=30)
 
@@ -314,6 +315,79 @@ class SettingsTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn(f"doc gate: off; framework: on → {self.service.url} (aeion-framework {settings.TESTED}, ready)",
                       result.stdout)
+
+    # The execution profile (human vs factory).
+    def test_profile_defaults_to_human_and_fails_closed(self):
+        self.assertEqual(settings.profile(self.root), ("human", None, None))
+        for bad in ("FACTORY", "", 0, "auto"):
+            self.write(json.dumps({"profile": bad}))
+            mode, source, problem = settings.profile(self.root)
+            self.assertEqual((mode, source), ("human", "file"), bad)
+            self.assertIn("profile is human", problem)
+        with patch.dict(os.environ, {"AEION_PROFILE": "invalid"}):
+            mode, source, problem = settings.profile(self.root)
+            self.assertEqual((mode, source), ("human", "env"))
+            self.assertIn("AEION_PROFILE", problem)
+
+    def test_profile_switch_and_env_override(self):
+        result = self.cli("--profile", "factory")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(json.loads((self.root / settings.SETTINGS).read_text()), {"profile": "factory"})
+        self.assertEqual(settings.profile(self.root), ("factory", "file", None))
+        # Env overrides the saved file without modifying it.
+        with patch.dict(os.environ, {"AEION_PROFILE": "human"}):
+            self.assertEqual(settings.profile(self.root), ("human", "env", None))
+        # Subcommand form also works and cannot be combined with --profile.
+        self.assertEqual(self.cli("--profile", "factory", "skills").returncode, 2)
+        self.assertEqual(self.cli("profile", "human").returncode, 0)
+        self.assertEqual(settings.profile(self.root), ("human", "file", None))
+        # Show names profile and its source.
+        shown = self.cli(env={"AEION_PROFILE": "factory"})
+        self.assertEqual(shown.returncode, 0)
+        self.assertIn("profile: factory (from AEION_PROFILE)", shown.stdout)
+
+    def test_skill_set_switches_between_human_and_factory(self):
+        skills_root = self.root / ".agents/skills"
+        for name in ("build", "debug", "adopt", "retro", "factory-run", "goldfish-spec"):
+            (skills_root / name).mkdir(parents=True)
+            (skills_root / name / "SKILL.md").write_text(f"---\nname: {name}\ndescription: Use when testing.\n---\n")
+        human = settings.skill_set(self.root, "human")
+        self.assertEqual(human["profile"], "human")
+        self.assertIn("adopt", human["active"])
+        self.assertIn("retro", human["active"])
+        self.assertEqual(human["muted"], ["factory-run", "goldfish-spec"])
+        factory = settings.skill_set(self.root, "factory")
+        self.assertEqual(factory["profile"], "factory")
+        self.assertIn("factory-run", factory["active"])
+        self.assertIn("goldfish-spec", factory["active"])
+        self.assertEqual(factory["muted"], ["adopt", "retro"])
+        # CLI skills --json reflects active profile.
+        self.cli("--profile", "factory")
+        out = self.cli("skills", "--json")
+        self.assertEqual(out.returncode, 0, out.stderr)
+        parsed = json.loads(out.stdout)
+        self.assertEqual(parsed["profile"], "factory")
+        self.assertIn("goldfish-spec", parsed["active"])
+        self.assertIn("adopt", parsed["muted"])
+
+    def test_session_start_reports_factory_profile(self):
+        repo = self.root / "repo-factory"
+        for rel in (".claude/hooks/session-start.py", ".claude/hooks/project_files.py", ".claude/hooks/aeion_settings.py",
+                    ".claude/hooks/handovers.py", "tools/repo-health/repo-health"):
+            (repo / rel).parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy(ROOT / rel, repo / rel)
+        for name in ("adopt", "factory-run", "goldfish-spec"):
+            (repo / ".agents/skills" / name).mkdir(parents=True)
+            (repo / ".agents/skills" / name / "SKILL.md").write_text("---\nname: x\ndescription: Use when.\n---\n")
+        environment = {k: v for k, v in os.environ.items()
+                       if k not in ("AEION_FRAMEWORK_URL", "AEION_FRAMEWORK_TOKEN")}
+        environment["AEION_PROFILE"] = "factory"
+        result = subprocess.run([sys.executable, str(repo / ".claude/hooks/session-start.py")], capture_output=True,
+                                text=True, cwd=repo, env=environment, timeout=30)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("profile: factory", result.stdout)
+        self.assertIn("headless sign-off (.aeion/sign-off-report.json)", result.stdout)
+        self.assertIn("skip human skills (adopt)", result.stdout)
 
 
 if __name__ == "__main__":

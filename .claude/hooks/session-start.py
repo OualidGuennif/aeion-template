@@ -98,8 +98,9 @@ else:
     # The last commits.
     lines.append("last commits:")
     lines += ["  " + s for s in out("git", "log", "-5", "--oneline")]
-# The owner's settings: what the doc gate does before an edit, and whether the spec comes from aeion-framework.
+# The owner's settings: doc gate, execution profile (human vs factory), and aeion-framework address.
 gate, gate_problem = aeion_settings.doc_gate(ROOT)
+prof, _, prof_problem = aeion_settings.profile(ROOT)
 url, _, framework_problem = aeion_settings.framework(ROOT)
 if framework_problem:
     framework = f"off ({framework_problem})"
@@ -112,7 +113,15 @@ else:
     # Committed @req annotations say this project is specified with aeion-framework; this clone is not connected.
     if aeion_settings.annotated(ROOT):
         framework += "; this code carries @req IDs: the owner connects it with tools/aeion-settings framework"
-lines.append(f"doc gate: {gate}" + (f" ({gate_problem})" if gate_problem else "") + f"; framework: {framework}")
+settings_line = f"doc gate: {gate}" + (f" ({gate_problem})" if gate_problem else "") + f"; framework: {framework}"
+if prof == "factory" or prof_problem:
+    settings_line += f"; profile: {prof}" + (f" ({prof_problem})" if prof_problem else "")
+lines.append(settings_line)
+if prof == "factory":
+    skills = aeion_settings.skill_set(ROOT, "factory")
+    muted = ", ".join(skills["muted"]) or "none"
+    lines.append(f"factory profile: headless sign-off ({aeion_settings.SIGN_OFF_REPORT}); "
+                 f"use factory-run/goldfish-spec; skip human skills ({muted})")
 # Handovers: skeletons nobody filled are pruned after a week; this session's own one says when it is behind.
 # Before the task list, so the 25-line cap trims tasks, never a stale recovery pointer.
 pruned = handovers.prune(ROOT)

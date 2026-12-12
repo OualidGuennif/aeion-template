@@ -1,12 +1,13 @@
 # Spec: knowledge/components/framework-mode.md
 """The owner's per-clone settings, read the same way by every hook and tool.
 
-.aeion/settings.json (ignored local state, with or without git) holds two keys:
+.aeion/settings.json (ignored local state, with or without git) holds three keys:
   doc_gate   "enforce" (the default), "warn" or "off": what the doc gate does before an edit
   framework  the aeion-framework API address; its presence is what turns framework mode on
-AEION_FRAMEWORK_URL overrides the address for one process tree (CI, a container, a sandbox), and
-AEION_FRAMEWORK_TOKEN, never stored, is sent to a gateway in front of the service.
-A file that cannot be read fails closed: the gate enforces and framework mode is off."""
+  profile    "human" (the default) or "factory": selects the skill set and headless sign-off
+AEION_FRAMEWORK_URL overrides the address and AEION_PROFILE overrides the profile for one process
+tree (CI, a container, a sandbox, Orca); AEION_FRAMEWORK_TOKEN, never stored, is sent to a gateway.
+A file that cannot be read fails closed: the gate enforces, framework mode is off, profile is human."""
 import http.client
 import ipaddress
 import json
@@ -24,7 +25,11 @@ from project_files import git_active, project_files
 
 SETTINGS = ".aeion/settings.json"
 HEALTH_CACHE = ".aeion/framework-health.json"
+SIGN_OFF_REPORT = ".aeion/sign-off-report.json"
 GATES = ("enforce", "warn", "off")
+PROFILES = ("human", "factory")
+HUMAN_ONLY_SKILLS = ("adopt", "pr-taste", "retro", "tech-watch", "template-update")
+FACTORY_ONLY_SKILLS = ("factory-run", "goldfish-spec")
 # The aeion-framework releases this template is written against: from 1.1 up to, not including, 2.0.
 # The tech-watch moves both values once a newer release is read and tested.
 SUPPORTED = ((1, 1), (2, 0))
@@ -86,6 +91,38 @@ def doc_gate(root):
     if mode not in GATES:
         return "enforce", f"{SETTINGS} doc_gate {mode!r} is not one of {', '.join(GATES)}: the gate enforces"
     return mode, None
+
+
+def profile(root):
+    """(mode, source "env" | "file" | None, problem or None): human unless set to factory."""
+    env = os.environ.get("AEION_PROFILE")
+    if env is not None and env.strip():
+        value = env.strip()
+        if value not in PROFILES:
+            return "human", "env", f"AEION_PROFILE {value!r} is not one of {', '.join(PROFILES)}: profile is human"
+        return value, "env", None
+    data, problem = load(root)
+    if problem:
+        return "human", "file", problem
+    mode = data.get("profile")
+    if mode is None:
+        return "human", None, None
+    if mode not in PROFILES:
+        return "human", "file", f"{SETTINGS} profile {mode!r} is not one of {', '.join(PROFILES)}: profile is human"
+    return mode, "file", None
+
+
+def skill_set(root, profile_name=None):
+    """Deterministic active and muted native skills for profile_name (human vs factory)."""
+    mode = profile_name if profile_name in PROFILES else profile(root)[0]
+    skills_dir = Path(root) / ".agents/skills"
+    discovered = sorted(
+        path.name for path in skills_dir.iterdir() if (path / "SKILL.md").is_file()
+    ) if skills_dir.is_dir() else []
+    muted_names = set(HUMAN_ONLY_SKILLS if mode == "factory" else FACTORY_ONLY_SKILLS)
+    active = [name for name in discovered if name not in muted_names]
+    muted = [name for name in discovered if name in muted_names]
+    return {"profile": mode, "active": active, "muted": muted}
 
 
 def address_problem(url):
