@@ -631,10 +631,10 @@ def names_git_directory(word, anywhere=False):
 
 
 GIT_CONFIG_REASON = "writing .git/config directly skips the git config checks; use git config."
-SETTINGS_REASON = ("the doc gate and the framework address are the owner's settings in .aeion/settings.json; "
+SETTINGS_REASON = ("the doc gate, profile and framework address are the owner's settings in .aeion/settings.json; "
                    "the owner runs tools/aeion-settings.")
-# The settings tool's subcommands that write; showing the settings stays allowed.
-SETTINGS_WRITES = {"doc-gate", "framework"}
+# The settings tool's subcommands and flags that write; showing settings or skills stays allowed.
+SETTINGS_WRITES = {"doc-gate", "framework", "profile", "--profile"}
 
 
 SETTINGS_FILE = re.compile(r"(^|[^\w.-])\.aeion/settings\.json(?![\w.-])")
@@ -673,7 +673,7 @@ def settings_write(command):
                 return SETTINGS_REASON
             continue
         names = [PurePosixPath(w).name for w in words[:2]]
-        if "aeion-settings" in names and SETTINGS_WRITES & set(words):
+        if "aeion-settings" in names and (SETTINGS_WRITES & set(words) or any(w.startswith("--profile=") for w in words)):
             return SETTINGS_REASON
     return protected_write(command, names_settings, names_settings_directory, SETTINGS_REASON)
 

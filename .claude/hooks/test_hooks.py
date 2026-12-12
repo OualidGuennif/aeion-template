@@ -504,6 +504,8 @@ expect("bash allow: find prunes .git", run_hook("guard-bash.py", {"command": "fi
 expect("path allow: Read of .git/config", run_hook("guard-path.py", {"file_path": "/repo/.git/config"}, tool_name="Read"), 0)
 # The doc gate and the framework address are the owner's: the agent reads them, never writes them.
 for command in ["tools/aeion-settings doc-gate off", "./tools/aeion-settings doc-gate warn",
+                "tools/aeion-settings profile factory", "tools/aeion-settings --profile factory",
+                "tools/aeion-settings --profile=factory", "./tools/aeion-settings --root . --profile factory",
                 "python3 tools/aeion-settings framework http://127.0.0.1:8787", "tools/aeion-settings framework off",
                 "tools/aeion-settings --root . framework", "sh -c 'tools/aeion-settings doc-gate off'",
                 "echo '{\"doc_gate\": \"off\"}' > .aeion/settings.json", "printf x >> ./.aeion/settings.json",
@@ -513,7 +515,8 @@ for command in ["tools/aeion-settings doc-gate off", "./tools/aeion-settings doc
                 "echo x > .AEION/Settings.json"]:
     expect(f"bash deny settings write: {command}", run_hook("guard-bash.py", {"command": command, "workdir": str(glob_dir)}), 2,
            stderr_has="tools/aeion-settings")
-for command in ["tools/aeion-settings", "cat .aeion/settings.json", "grep -n doc_gate .aeion/settings.json",
+for command in ["tools/aeion-settings", "tools/aeion-settings skills", "tools/aeion-settings skills --json",
+                "cat .aeion/settings.json", "grep -n doc_gate .aeion/settings.json",
                 "tools/aeion-settings --help", "git grep -n framework tools/aeion-settings",
                 'git commit -m "tools/aeion-settings doc-gate off is the owner\'s"', "ls .aeion"]:
     expect(f"bash allow settings read: {command}", run_hook("guard-bash.py", {"command": command, "workdir": str(glob_dir)}), 0)
@@ -757,7 +760,7 @@ shutil.rmtree(after)
 # sign-off: in a throwaway repo, a code change without its doc blocks once, then passes.
 tmp = Path(tempfile.mkdtemp())
 for rel in (".claude/hooks/sign-off.py", ".claude/hooks/secret_names.py", ".claude/hooks/project_files.py",
-            ".claude/hooks/handovers.py",
+            ".claude/hooks/handovers.py", ".claude/hooks/aeion_settings.py",
             "tools/knowledge/doc-links"):
     (tmp / rel).parent.mkdir(parents=True, exist_ok=True)
     shutil.copy(ROOT / rel, tmp / rel)
@@ -844,6 +847,43 @@ local_result = stop("local")
 expect("sign-off: local mode passes", local_result, 0)
 if '"block"' in local_result.stdout:
     failures.append("sign-off blocked in local mode")
+
+# Factory profile: runs headlessly even without aeion.mode team, skips work/current.md and CHANGELOG.md,
+# still checks doc-links and writes a machine-readable .aeion/sign-off-report.json receipt.
+with (Path(tempfile.gettempdir()) / f"claude-edited-factory-{RUN}").open("a") as f:
+    f.write("src/a.ts\nsrc/Screen.tsx\n")
+factory_env = {**os.environ, "AEION_PROFILE": "factory"}
+factory_result = subprocess.run([sys.executable, str(tmp / ".claude/hooks/sign-off.py")], cwd=tmp, capture_output=True,
+                                text=True, env=factory_env,
+                                input=json.dumps({"session_id": f"factory-{RUN}", "stop_hook_active": False}))
+expect("sign-off: factory profile runs headlessly without team mode", factory_result, 0, "Headless factory sign-off")
+expect("sign-off: factory profile still checks doc-links", factory_result, 0, "knowledge/components/x.md")
+if "work/current.md" in factory_result.stdout or "CHANGELOG.md" in factory_result.stdout:
+    failures.append(f"sign-off factory emitted human-only ritual findings: {factory_result.stdout}")
+report_file = tmp / ".aeion/sign-off-report.json"
+if not report_file.is_file():
+    failures.append("sign-off factory did not write .aeion/sign-off-report.json")
+else:
+    report = json.loads(report_file.read_text(encoding="utf-8"))
+    if report.get("profile") != "factory" or report.get("status") != "needs_fix":
+        failures.append(f"sign-off factory report unexpected status: {report}")
+    if report.get("ui_files_changed") != ["src/Screen.tsx"]:
+        failures.append(f"sign-off factory report missed ui_files_changed: {report}")
+# Second factory stop passes (seen deduplication).
+factory_second = subprocess.run([sys.executable, str(tmp / ".claude/hooks/sign-off.py")], cwd=tmp, capture_output=True,
+                                text=True, env=factory_env,
+                                input=json.dumps({"session_id": f"factory-{RUN}", "stop_hook_active": False}))
+if '"block"' in factory_second.stdout:
+    failures.append("sign-off factory blocked twice on the same findings")
+# Clean factory session (no code edited) writes status=pass receipt.
+factory_idle = subprocess.run([sys.executable, str(tmp / ".claude/hooks/sign-off.py")], cwd=tmp, capture_output=True,
+                              text=True, env=factory_env,
+                              input=json.dumps({"session_id": f"factory-idle-{RUN}", "stop_hook_active": False}))
+expect("sign-off: idle factory session passes", factory_idle, 0)
+if json.loads(report_file.read_text(encoding="utf-8")).get("status") != "pass":
+    failures.append("sign-off factory idle report was not status=pass")
+(Path(tempfile.gettempdir()) / f"claude-edited-factory-{RUN}").unlink(missing_ok=True)
+(Path(tempfile.gettempdir()) / f"claude-sign-off-factory-{RUN}").unlink(missing_ok=True)
 
 # A plain project nested in another repository has no branch to compare: the reminder stays silent.
 parent = Path(tempfile.mkdtemp())

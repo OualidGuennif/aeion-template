@@ -110,11 +110,17 @@ handover is behind ([context safety](context-safety.md)); the Stop sign-off says
 
 The flow mode is a per-clone Git setting, read from the repository's local config only
 (`git config --local`; includes and the global config do not count). Local mode is the default
-(unset, or any value but `team`): commits stay local, the Stop sign-off reminder is silent, pre-push
-lets the user's push through, and the safety guards (secrets, Git hook and force-push bypasses, large
-dumps) stay on. `git config aeion.mode team` turns on the team flow: it works on `develop`, records a
-review before each push of it and reaches `main` only through a reviewed release pull request with
-green CI. `git config --unset aeion.mode` returns to local mode.
+(unset, or any value but `team`): commits stay local, the Stop sign-off reminder is silent in the
+default `human` profile, pre-push lets the user's push through, and the safety guards (secrets, Git
+hook and force-push bypasses, large dumps) stay on. `git config aeion.mode team` turns on the team
+flow: it works on `develop`, records a review before each push of it and reaches `main` only through
+a reviewed release pull request with green CI. `git config --unset aeion.mode` returns to local mode.
+
+In the `factory` execution profile (`tools/aeion-settings --profile factory` or `AEION_PROFILE=factory`),
+the Stop sign-off hook runs headlessly on any active git branch without requiring `aeion.mode team`,
+skips human-only `work/current.md`, `CHANGELOG.md` and interactive browser prompts, still enforces
+stale-handover, `doc-links` and new top-level folder checks, and writes a machine-readable JSON
+receipt to `.aeion/sign-off-report.json` (including `ui_files_changed` and `status`).
 
 ## Language servers
 
@@ -136,7 +142,7 @@ require Python 3.12+ excluding 3.14.1. `knowledge-check` also validates public r
 
 ## Passive pool checks
 
-The eighteen native skills are checked by `tools/skills/lint`: `name` against its folder, a
+The native skills under `.agents/skills/` are checked by `tools/skills/lint`: `name` against its folder, a
 description of at most 1024 characters that names its trigger, a body of at most 150 lines and no
 duplicate name; `tools/skills/tests/test_lint.py` is in `tools/template-tests`.
 

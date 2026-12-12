@@ -6,6 +6,12 @@ dates them at release time. Spec: knowledge/policies/engineering.md
 
 ## [Unreleased]
 
+- Added: headless `factory` execution profile (`tools/aeion-settings --profile factory` /
+  `AEION_PROFILE=factory`, default `human`). Keeps the shared 340k/390k handover engine, guards and
+  multi-CLI adapters intact while switching the active native skill set (`tools/aeion-settings skills`,
+  adding `factory-run` and `goldfish-spec` and muting human-only skills) and running `sign-off.py`
+  headlessly with a machine-readable `.aeion/sign-off-report.json` receipt.
+
 ## [4.5.2] - 2026-12-11
 
 - Fixed: an interactive Codex or OpenCode session started by `tools/agents/run` keeps its terminal
