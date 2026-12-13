@@ -119,9 +119,15 @@ if report:
     # that this run cannot replace no longer counts, whatever this run finds.
     run = secrets.token_hex(16)
     marker = aeion_settings.sign_off_run(session)
+    temporary_marker = None
     try:
-        marker.write_text(run + "\n", encoding="utf-8")
+        handle, temporary_marker = tempfile.mkstemp(dir=marker.parent, prefix=f".{marker.name}-", suffix=".tmp")
+        with os.fdopen(handle, "w", encoding="utf-8") as stream:
+            stream.write(run + "\n")
+        os.replace(temporary_marker, marker)
     except OSError as error:
+        if temporary_marker:
+            Path(temporary_marker).unlink(missing_ok=True)
         print(f"sign-off: could not write the run marker {marker} ({type(error).__name__})", file=sys.stderr)
         findings.append(f"{marker}: the run marker could not be written; this check cannot be recorded.")
     # Before any check: a check or write that fails from here on leaves no older receipt standing in for this one.
@@ -154,6 +160,7 @@ if moved:
 changed, complete = set(), True
 if base:
     lists = [listed("diff", "--name-only", "-z", f"{base}...HEAD"), listed("diff", "--name-only", "-z", "HEAD"),
+             listed("diff", "--name-only", "-z", "--cached", "HEAD"),
              listed("ls-files", "--others", "--exclude-standard", "-z")]
     complete = None not in lists
     if not complete:
@@ -207,13 +214,25 @@ if on_demand:
 
 # Each finding is shown once per session, so a long task is reminded, never looped.
 seen_log = Path(tempfile.gettempdir()) / f"claude-sign-off-{session}"
-seen = set(seen_log.read_text().split()) if seen_log.exists() else set()
+try:
+    fd = os.open(seen_log, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0))
+    with os.fdopen(fd, "r", encoding="utf-8") as f:
+        seen = set(f.read().split())
+except OSError:
+    seen = set()
 digest = lambda line: hashlib.sha256(line.encode()).hexdigest()[:16]
 fresh = [l for l in findings if digest(l) not in seen]
 if not fresh:
     sys.exit(0)
-with seen_log.open("a") as f:
-    f.write("".join(digest(l) + "\n" for l in fresh))
+tmp_seen = None
+try:
+    handle, tmp_seen = tempfile.mkstemp(dir=seen_log.parent, prefix=f".{seen_log.name}-", suffix=".tmp")
+    with os.fdopen(handle, "w", encoding="utf-8") as f:
+        f.write("".join(item + "\n" for item in sorted(seen | {digest(l) for l in fresh})))
+    os.replace(tmp_seen, seen_log)
+except OSError:
+    if tmp_seen:
+        Path(tmp_seen).unlink(missing_ok=True)
 if is_factory:
     reason = ("Headless factory sign-off (" + (report or "no receipt: this session's id is unusable") + "): "
               + (str(len(code)) + " code file(s) edited since base." if code else "no code file edited since base.") + "\n"

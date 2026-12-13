@@ -679,6 +679,54 @@ class SettingsTests(unittest.TestCase):
             self.assertIn("session id", result.stderr)
         self.assertEqual(self.check(repo).returncode, 2)
 
+    def test_factory_sign_off_replaces_temp_marker_symlink_and_checks_staged_only_edits(self):
+        repo = self.repo()
+        session = f"sec-{os.getpid()}"
+        # Copy hooks and doc-links into the temp repo so sign-off.py executes against this repo end-to-end.
+        shutil.copytree(ROOT / ".claude/hooks", repo / ".claude/hooks")
+        (repo / "tools/knowledge").mkdir(parents=True)
+        shutil.copy2(ROOT / "tools/knowledge/doc-links", repo / "tools/knowledge/doc-links")
+        (repo / "knowledge/components").mkdir(parents=True)
+        (repo / "knowledge/components/app.md").write_text(
+            "---\ntype: Component\ntitle: App\ndescription: App spec.\nstatus: stable\nscope: app\n"
+            "generated:\n  by: test\n  at: 2026-01-01T00:00:00Z\nsources:\n  - resource: ../../a.py\n---\n# App\n"
+        )
+        (repo / "a.py").write_text("# Spec: knowledge/components/app.md\na = 1\n")
+        git = ["git", "-c", "user.name=t", "-c", "user.email=t@example.invalid"]
+        for args in (["add", "."], ["commit", "-qm", "cover a.py"]):
+            subprocess.run(git + args, cwd=repo, capture_output=True, check=True)
+        (repo / ".aeion").mkdir(exist_ok=True)
+        (repo / ".aeion/settings.json").write_text(json.dumps({"profile": "factory"}), encoding="utf-8")
+        # 1. Pre-plant a symlink at sign_off_run(session) pointing to a sensitive victim file.
+        victim = self.root / "victim.txt"
+        victim.write_text("UNTOUCHED\n", encoding="utf-8")
+        marker = settings.sign_off_run(session)
+        marker.unlink(missing_ok=True)
+        marker.symlink_to(victim)
+        self.addCleanup(marker.unlink, missing_ok=True)
+        # 2. Stage a code change to a.py without updating its doc, then revert working copy to HEAD.
+        (repo / "a.py").write_text("# Spec: knowledge/components/app.md\na = 2\n")
+        subprocess.run(["git", "add", "a.py"], cwd=repo, capture_output=True, check=True)
+        (repo / "a.py").write_text("# Spec: knowledge/components/app.md\na = 1\n")
+        self.edits(session, "a.py")
+        # Run sign-off on demand via CLI (which invokes repo/.claude/hooks/sign-off.py)
+        run = subprocess.run([sys.executable, str(CLI), "--root", str(repo), "sign-off", session, "--run"],
+                             capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=30)
+        # Victim file must remain completely untouched, and marker must no longer be a symlink!
+        self.assertEqual(victim.read_text(encoding="utf-8"), "UNTOUCHED\n")
+        self.assertFalse(marker.is_symlink())
+        # Staged-only edit without doc update must fail sign-off (needs_fix, exit 1), NEVER pass!
+        self.assertEqual(run.returncode, 1, run.stdout + run.stderr)
+        self.assertIn("RULE L3 a.py changed", run.stdout)
+        # 3. Replacing marker with a symlink after run must also fail closed in sign_off_check.
+        self.receipt(repo, session, status="pass")
+        real_run = marker.read_text(encoding="utf-8")
+        target_run = self.root / "run-target.txt"
+        target_run.write_text(real_run, encoding="utf-8")
+        marker.unlink()
+        marker.symlink_to(target_run)
+        self.assertEqual(settings.sign_off_check(repo, session)[0], 1)
+
 
 if __name__ == "__main__":
     unittest.main()

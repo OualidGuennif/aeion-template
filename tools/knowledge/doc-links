@@ -172,6 +172,7 @@ def changed_since(base: str, worktree: bool):
     files = set(git("diff", "--name-only", "-z", f"{base}...HEAD").split("\0")) - {""}
     if worktree:
         files |= set(git("diff", "--name-only", "-z", "HEAD").split("\0")) - {""}
+        files |= set(git("diff", "--name-only", "-z", "--cached", "HEAD").split("\0")) - {""}
         files |= set(git("ls-files", "--others", "--exclude-standard", "-z").split("\0")) - {""}
     messages = git("log", "--format=%B", f"{base}..HEAD")
     return files, set(CHECKED_RE.findall(messages))
@@ -182,6 +183,7 @@ def only_link_lines(path: str, base: str, worktree: bool) -> bool:
     diff = git("diff", "-U0", f"{base}...HEAD", "--", path)
     if worktree:
         diff += git("diff", "-U0", "HEAD", "--", path)
+        diff += git("diff", "-U0", "--cached", "HEAD", "--", path)
     changed = [l[1:] for l in diff.splitlines() if l[:1] in "+-" and not l.startswith(("+++", "---"))]
     return bool(changed) and all(not l.strip() or SPEC_LINE_RE.fullmatch(l) for l in changed)
 

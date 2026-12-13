@@ -216,7 +216,9 @@ def sign_off_check(root, session):
         return 1, "needs_fix"
     # A later run that could not replace this receipt still moved the marker: its verdict, not this one, counts.
     try:
-        run = sign_off_run(session).read_text(encoding="utf-8").strip()
+        fd = os.open(sign_off_run(session), os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0))
+        with os.fdopen(fd, "r", encoding="utf-8") as stream:
+            run = stream.read().strip()
     except (OSError, ValueError):
         run = ""
     if not run or receipt.get("run") != run:
