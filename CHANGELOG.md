@@ -6,6 +6,8 @@ dates them at release time. Spec: knowledge/policies/engineering.md
 
 ## [Unreleased]
 
+## [4.6.0] - 2026-12-13
+
 - Added: headless `factory` execution profile (`tools/aeion-settings --profile factory` /
   `AEION_PROFILE=factory`, default `human`). Keeps the shared 340k/390k handover engine, guards and
   multi-CLI adapters intact while switching the active native skill set (`tools/aeion-settings skills`,
