@@ -123,18 +123,35 @@ the Stop sign-off hook runs headlessly on any active git branch without requirin
 skips human-only `work/current.md`, `CHANGELOG.md` and interactive browser prompts, still enforces
 stale-handover, `doc-links` and new top-level folder checks, and writes each session's own
 machine-readable JSON receipt to `.aeion/sign-off/<session>.json` (including `session`,
-`ui_files_changed`, `status`, and what it checked: `head`, the commit `git rev-parse HEAD` named;
-`state`, `aeion_settings.work_state()`, a digest of the tracked changes against HEAD and of every
-untracked, non-ignored file by path and content, leaving out `.aeion/`; `checked_at`, UTC, for
-humans only). Only a session id of 1 to 100 letters, digits, `_` or `-` gets a receipt; any other id,
-or none, gets none. The hook removes the session's receipt before any check runs, and again if its
-write fails (saying so in one stderr line), so a failed check or write never leaves an older pass
-standing. Session start names the receipt and its check. The check is the one reader:
-`tools/aeion-settings sign-off <session> [--json]`, read-only, exits 0 only when the receipt
-exists, names this session, says `pass`, and its `head` and `state` equal the current ones;
-otherwise it exits 1 with `missing`, `other session`, `needs_fix`, `stale: HEAD moved` or
-`stale: tree changed`, and 2 for a malformed id, which it never reads. An idle session cannot stand
-in for one that has findings, and no receipt vouches for a tree that changed after it.
+`ui_files_changed`, `status`, `checked_at`, UTC, for humans only, and every input of its verdict,
+from `aeion_settings.sign_off_inputs()`: `head`, the commit `git rev-parse HEAD` named; `state`,
+`aeion_settings.work_state()`, a digest of the tracked changes against HEAD and of every untracked,
+non-ignored file by path and content, leaving out `.aeion/`; `edited`, a digest of this session's
+sorted edited-files log, whose path `aeion_settings.edited_log()` builds and the edit hooks write;
+`base`, the merge-base with the first of `origin/develop`, `develop`, `origin/main`, `main` that
+exists, empty when nothing was edited). Only a session id of 1 to 100 letters, digits, `_` or `-`
+gets a receipt; any other id, or none, gets none. The hook removes the session's receipt before any
+check runs, and again if its write fails (saying so in one stderr line), so a failed check or write
+never leaves an older pass standing; a receipt it cannot remove is a finding (`the previous receipt
+could not be removed; this check cannot be recorded`), and one that survives still reads as current
+only while all its inputs are unchanged. An edited-files log it cannot read, or a base git cannot
+name, is a finding too, never an empty change. Session start names the receipt, its check and the
+on-demand run. The check is the one reader: `tools/aeion-settings sign-off <session> [--json]`,
+read-only, exits 0 only when the receipt exists, names this session, says `pass`, and its `head`,
+`edited`, `base` and `state` equal the current ones; otherwise it exits 1 with `missing`,
+`other session`, `needs_fix`, `stale: HEAD moved`, `stale: edited files changed`, `stale: base
+moved` or `stale: tree changed`, and 2 for a malformed id, which it never reads. An idle session
+cannot stand in for one that has findings, and no receipt vouches for a state that changed after it.
+
+The Stop hook writes the receipt only as the session stops, too late for the agent to report it, so
+`tools/aeion-settings sign-off <session> --run [--json]` runs the same hook now, with a synthesized
+Stop event carrying `"on_demand": true`: the hook writes the receipt exactly as at a stop, prints
+every finding (`finding: ...`, or a `findings` list in JSON) instead of blocking, and marks none as
+seen, so the real Stop still blocks once on them. The command then prints and returns the read-only
+check's verdict. It writes only ignored `.aeion/` state, never the owner's settings, and the guards
+allow it. In the human profile it refuses with exit 2 and one line, and writes nothing. `factory-run`
+and `goldfish-spec` run it, fix its findings until it exits 0, put its output in the report, then
+stop; the Stop hook re-checks at the stop.
 
 ## Language servers
 

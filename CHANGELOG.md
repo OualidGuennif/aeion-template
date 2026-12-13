@@ -11,10 +11,13 @@ dates them at release time. Spec: knowledge/policies/engineering.md
   multi-CLI adapters intact while switching the active native skill set (`tools/aeion-settings skills`,
   adding `factory-run` and `goldfish-spec` and muting human-only skills) and running `sign-off.py`
   headlessly with a machine-readable receipt per session, `.aeion/sign-off/<session>.json`, bound to
-  the `head` and working-tree `state` it checked and removed before the checks run, so a failed check
-  or write never leaves an older pass. `tools/aeion-settings sign-off <session>` is its one read-only
-  check: exit 0 only for this session's `pass` of the current HEAD and tree, else `missing`,
-  `other session`, `needs_fix` or `stale`.
+  every input of its verdict (`head`, working-tree `state`, a digest of the session's `edited` files
+  and the `base`) and removed before the checks run, so a failed check or write never leaves an older
+  pass, and a receipt that cannot be removed is a finding. `tools/aeion-settings sign-off <session>` is
+  its one read-only check: exit 0 only for this session's `pass` of the current inputs, else
+  `missing`, `other session`, `needs_fix` or `stale`. `tools/aeion-settings sign-off <session> --run`
+  (factory profile only) runs the Stop hook's checks on demand, writes the receipt and prints the
+  findings without marking them seen, so the agent can fix and report before it stops.
 
 ## [4.5.2] - 2026-12-11
 

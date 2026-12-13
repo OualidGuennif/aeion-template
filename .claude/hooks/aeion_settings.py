@@ -29,6 +29,8 @@ SETTINGS = ".aeion/settings.json"
 HEALTH_CACHE = ".aeion/framework-health.json"
 # One factory sign-off receipt per session, so one session's result never stands for another's.
 SIGN_OFF_REPORTS = ".aeion/sign-off"
+# A branch is signed off against where it left develop, or main without one: the first of these that exists.
+SIGN_OFF_BASES = ("origin/develop", "develop", "origin/main", "main")
 # A session id safe to name a file with; any other id gets no per-session file.
 SESSION_ID = re.compile(r"[A-Za-z0-9_-]{1,100}")
 GATES = ("enforce", "warn", "off")
@@ -127,9 +129,53 @@ def work_state(root):
     return digest.hexdigest()
 
 
+def edited_log(session):
+    """Where the edit hooks (after-edit.py, tools/agents/hook.py) record this session's edited files, one per line."""
+    return Path(tempfile.gettempdir()) / f"claude-edited-{session}"
+
+
+def edited_files(session):
+    """The paths this session edited: an empty set without a log, None when the log cannot be read."""
+    path = edited_log(session)
+    try:
+        return set(path.read_text().splitlines()) if path.exists() else set()
+    except (OSError, ValueError):
+        return None
+
+
+def sign_off_base(root, edited):
+    """The commit the sign-off compares this session's edits against: where HEAD left the first base ref that
+    exists, "" when nothing was edited or no base ref exists, None when the edits or git cannot say."""
+    if edited is None:
+        return None
+    if not edited:
+        return ""
+    try:
+        for ref in SIGN_OFF_BASES:
+            found = subprocess.run(["git", "rev-parse", "--verify", "--quiet", ref], cwd=root, capture_output=True,
+                                   text=True, timeout=30)
+            if found.returncode == 0:
+                return subprocess.run(["git", "merge-base", "HEAD", ref], cwd=root, capture_output=True, text=True,
+                                      timeout=30).stdout.strip()
+    except (OSError, subprocess.SubprocessError):
+        return None
+    return ""
+
+
+def sign_off_inputs(root, session):
+    """({head, state, edited, base}, this session's edited files or None): everything a factory sign-off
+    verdict depends on, recorded by the Stop hook and recomputed by the reader. edited is a digest of the
+    sorted edited-files log. A value that cannot be computed is None, which never matches."""
+    edited = edited_files(session)
+    digest = None if edited is None else hashlib.sha256("\n".join(sorted(edited)).encode()).hexdigest()
+    inputs = {"head": git_head(root), "state": work_state(root), "edited": digest, "base": sign_off_base(root, edited)}
+    return inputs, edited
+
+
 def sign_off_check(root, session):
-    """(0, receipt) when this session's factory receipt passed for the tree as it is now, else (1, reason):
-    missing, other session, needs_fix, stale: HEAD moved, or stale: tree changed. session is a valid id."""
+    """(0, receipt) when this session's factory receipt passed for every input as it is now, else (1, reason):
+    missing, other session, needs_fix, stale: HEAD moved, stale: edited files changed, stale: base moved or
+    stale: tree changed. session is a valid id."""
     path = Path(root) / sign_off_report(session)
     try:
         receipt = json.loads(path.read_text(encoding="utf-8"))
@@ -141,13 +187,12 @@ def sign_off_check(root, session):
         return 1, "other session"
     if receipt.get("status") != "pass":
         return 1, "needs_fix"
-    # A head or state that cannot be computed, now or then, never matches.
-    current = git_head(root)
-    if current is None or receipt.get("head") != current:
-        return 1, "stale: HEAD moved"
-    state = work_state(root)
-    if state is None or receipt.get("state") != state:
-        return 1, "stale: tree changed"
+    # An input that cannot be computed, now or then, never matches.
+    current, _ = sign_off_inputs(root, session)
+    for key, reason in (("head", "stale: HEAD moved"), ("edited", "stale: edited files changed"),
+                        ("base", "stale: base moved"), ("state", "stale: tree changed")):
+        if current[key] is None or receipt.get(key) != current[key]:
+            return 1, reason
     return 0, receipt
 
 

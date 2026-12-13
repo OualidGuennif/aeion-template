@@ -13,6 +13,6 @@ A Goldfish reviewer sees zero conversation history — only the spec, the git di
 4. **Produce a self-contained evidence bundle.** Record in the PR/ship-report:
    - requirement-to-file/test mapping (exact paths and test names),
    - exact verification commands run and their observed exit status/counts,
-   - the output of `tools/aeion-settings sign-off <session>` (the id session start printed with the receipt path); close only when it exits 0, a receipt that is `pass` for the current HEAD and working tree,
+   - the output of `tools/aeion-settings sign-off <session> --run` (the id session start printed with the receipt path): run it, fix its findings until it exits 0 (this session's `pass` for the current HEAD, working tree, edited files and base), put that output here, then stop; the Stop hook re-checks at the stop,
    - explicit `NOT OBSERVED` list for anything not verified in this environment.
 5. **Never game the reviewer.** Do not weaken assertions, silence linters, or hide skipped tests to reach satisfaction; surface genuine spec contradictions or trade-offs explicitly for arbitration.

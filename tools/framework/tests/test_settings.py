@@ -390,6 +390,9 @@ class SettingsTests(unittest.TestCase):
         # The session is told its own receipt: another session's result is never read as its own.
         self.assertIn("headless sign-off (.aeion/sign-off/factory-s1.json, this session's receipt only; "
                       "check: tools/aeion-settings sign-off factory-s1)", result.stdout)
+        # And how to run the Stop hook's checks before closing, so the receipt exists while it can still report.
+        self.assertIn("before closing run the checks now: tools/aeion-settings sign-off factory-s1 --run; ", result.stdout)
+        self.assertLessEqual(len(result.stdout.splitlines()), 25)
         self.assertIn("skip human skills (adopt)", result.stdout)
         # Without a usable id there is no receipt to read, and the line says so instead of naming a shared one.
         for event in ({}, {"session_id": "../s1"}, {"session_id": "x" * 101}):
@@ -399,6 +402,7 @@ class SettingsTests(unittest.TestCase):
             self.assertEqual(unnamed.returncode, 0, unnamed.stderr)
             self.assertIn("headless sign-off (no receipt: this session's id is missing or unusable)", unnamed.stdout)
             self.assertNotIn(".aeion/sign-off/", unnamed.stdout)
+            self.assertNotIn("--run", unnamed.stdout)
         # The human profile prints nothing new: no receipt line, and the session id changes nothing.
         environment["AEION_PROFILE"] = "human"
         human = [subprocess.run([sys.executable, str(repo / ".claude/hooks/session-start.py")], capture_output=True,
@@ -426,8 +430,8 @@ class SettingsTests(unittest.TestCase):
         return repo
 
     def receipt(self, repo, name, **fields):
-        data = {"session": name, "status": "pass", "head": settings.git_head(repo),
-                "state": settings.work_state(repo), "checked_at": "2026-01-01T00:00:00Z", **fields}
+        data = {"session": name, "status": "pass", **settings.sign_off_inputs(repo, name)[0],
+                "checked_at": "2026-01-01T00:00:00Z", **fields}
         path = repo / settings.sign_off_report(name)
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(json.dumps(data), encoding="utf-8")
@@ -491,6 +495,56 @@ class SettingsTests(unittest.TestCase):
         moved = self.check(repo, "s1", "--json")
         self.assertEqual(moved.returncode, 1)
         self.assertEqual(json.loads(moved.stdout)["reason"], "stale: HEAD moved")
+
+    def edits(self, session, *paths):
+        """Record paths in the session's edited-files log, as the edit hooks do; removed after the test."""
+        log = settings.edited_log(session)
+        self.addCleanup(log.unlink, missing_ok=True)
+        with log.open("a") as stream:
+            stream.write("".join(f"{path}\n" for path in paths))
+
+    def test_the_edited_log_is_one_path_for_every_writer_and_the_reader(self):
+        session = f"log-{os.getpid()}"
+        self.assertEqual(settings.edited_log(session), Path(tempfile.gettempdir()) / f"claude-edited-{session}")
+        self.assertEqual(settings.edited_files(session), set())
+        self.edits(session, "b.py", "a.py", "a.py")
+        self.assertEqual(settings.edited_files(session), {"a.py", "b.py"})
+        # after-edit.py and the shared adapter write it under the name the reader builds.
+        for writer in (ROOT / ".claude/hooks/after-edit.py", ROOT / "tools/agents/hook.py"):
+            self.assertIn("claude-edited-{session}", writer.read_text(encoding="utf-8"), writer)
+
+    def test_a_receipt_is_stale_once_its_edits_or_its_base_move(self):
+        repo = self.repo()
+        subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@example.invalid", "commit", "-q",
+                        "--allow-empty", "-m", "next"], cwd=repo, capture_output=True, check=True)
+        session = f"inputs-{os.getpid()}"
+        self.edits(session, "README.md")
+        inputs, edited = settings.sign_off_inputs(repo, session)
+        self.assertEqual(edited, {"README.md"})
+        self.assertEqual(inputs["base"], settings.git_head(repo))
+        self.receipt(repo, session)
+        self.assertEqual(self.check(repo, session).returncode, 0)
+        # The base ref moves: develop, found before main, left HEAD one commit earlier.
+        subprocess.run(["git", "branch", "develop", "HEAD~1"], cwd=repo, capture_output=True, check=True)
+        moved = self.check(repo, session)
+        self.assertEqual((moved.returncode, moved.stdout.strip()),
+                         (1, f"sign-off: not current: stale: base moved ({settings.sign_off_report(session)})"))
+        subprocess.run(["git", "branch", "-D", "develop"], cwd=repo, capture_output=True, check=True)
+        self.assertEqual(self.check(repo, session).returncode, 0)
+        # The edits grow with no change to HEAD or the tree: the check would see another file.
+        self.edits(session, "a.py")
+        grown = self.check(repo, session, "--json")
+        self.assertEqual(grown.returncode, 1)
+        self.assertEqual(json.loads(grown.stdout)["reason"], "stale: edited files changed")
+
+    def test_the_on_demand_run_is_refused_outside_the_factory_profile(self):
+        repo = self.repo()
+        result = subprocess.run([sys.executable, str(CLI), "--root", str(repo), "sign-off", "s1", "--run"],
+                                capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=30)
+        self.assertEqual((result.returncode, result.stdout), (2, ""))
+        self.assertEqual(result.stderr.strip(),
+                         "sign-off: --run is for the factory profile only; nothing was checked or written")
+        self.assertFalse((repo / ".aeion").exists())
 
     def test_sign_off_check_refuses_every_other_receipt(self):
         repo = self.repo()

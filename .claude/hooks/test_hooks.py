@@ -14,6 +14,8 @@ from pathlib import Path
 
 HOOKS = Path(__file__).resolve().parent
 ROOT = HOOKS.parents[1]
+sys.path.insert(0, str(HOOKS))
+import aeion_settings  # noqa: E402
 RUN = str(abs(hash(tempfile.mkdtemp())))
 failures, passes = [], 0
 
@@ -517,6 +519,7 @@ for command in ["tools/aeion-settings doc-gate off", "./tools/aeion-settings doc
            stderr_has="tools/aeion-settings")
 for command in ["tools/aeion-settings", "tools/aeion-settings skills", "tools/aeion-settings skills --json",
                 "tools/aeion-settings sign-off factory-s1", "./tools/aeion-settings sign-off factory-s1 --json",
+                "tools/aeion-settings sign-off factory-s1 --run", "./tools/aeion-settings sign-off factory-s1 --run --json",
                 "cat .aeion/settings.json", "grep -n doc_gate .aeion/settings.json",
                 "tools/aeion-settings --help", "git grep -n framework tools/aeion-settings",
                 'git commit -m "tools/aeion-settings doc-gate off is the owner\'s"', "ls .aeion"]:
@@ -754,6 +757,10 @@ if uncovered.stdout.strip():
 fake_check(linker, "print('knowledge/a doc.md')\n")
 hint = run_hook("after-edit.py", {"file_path": str(source)}, cwd=after, session_id=after_session)
 expect("after-edit: a spaced doc is one hint", hint, 0, "covered by knowledge/a doc.md")
+# The sign-off reads the edited files where after-edit wrote them: one path, built by aeion_settings.edited_log.
+logged = aeion_settings.edited_log(after_session)
+if not logged.is_file() or "source.py" not in logged.read_text().splitlines():
+    failures.append(f"after-edit did not record its edit where the sign-off reads it: {logged}")
 for prefix in ("claude-edited-", "claude-doc-hint-"):
     (Path(tempfile.gettempdir()) / f"{prefix}{after_session}").unlink(missing_ok=True)
 shutil.rmtree(after)
@@ -971,6 +978,73 @@ expect("sign-off: a crashed stop leaves no receipt", sign_off_check("crashing"),
 # The crash left its temporary file, which never ends in .json and so is never read as a receipt.
 for leftover in (tmp / ".aeion/sign-off").glob(f".crashing-{RUN}-*.tmp"):
     leftover.unlink()
+# Regression: a current pass, then the session's edited-files log grows with no tree change, so the check
+# would now fail, and the receipt cannot be removed. The pass that survives names the old log: stale, never current.
+expect("sign-off: a grown session passes first", factory_stop("grown"), 0)
+expect("sign-off: its pass is current", sign_off_check("grown"), 0)
+with aeion_settings.edited_log(f"grown-{RUN}").open("a") as f:
+    f.write("src/a.ts\n")
+if os.geteuid() == 0:
+    print("skip: sign-off receipt that cannot be removed (root removes anyway)")
+else:
+    (tmp / ".aeion/sign-off").chmod(0o555)
+    try:
+        grown = factory_stop("grown")
+    finally:
+        (tmp / ".aeion/sign-off").chmod(0o755)
+    expect("sign-off: a receipt that cannot be removed blocks", grown, 0, '"decision": "block"')
+    expect("sign-off: the block names the removal failure", grown, 0,
+           "the previous receipt could not be removed; this check cannot be recorded")
+    expect("sign-off: a surviving pass after the edits grew is stale", sign_off_check("grown"), 1,
+           "not current: stale: edited files changed")
+
+
+# On demand: tools/aeion-settings sign-off <session> --run runs the Stop hook's checks now, in the factory profile only.
+def run_check(session, *extra, env=factory_env):
+    return subprocess.run([sys.executable, str(tmp / "tools/aeion-settings"), "sign-off", f"{session}-{RUN}", "--run",
+                           *extra], cwd=tmp, capture_output=True, text=True, env=env)
+
+
+with aeion_settings.edited_log(f"ondemand-{RUN}").open("a") as f:
+    f.write("src/a.ts\n")
+asked = run_check("ondemand")
+expect("sign-off --run: code with a stale doc needs a fix", asked, 1, "not current: needs_fix")
+expect("sign-off --run: prints the findings", asked, 1, "finding: RULE L3 src/a.ts changed")
+if (receipt("ondemand") or {}).get("status") != "needs_fix":
+    failures.append(f"sign-off --run did not write the needs_fix receipt: {receipt('ondemand')}")
+as_json = run_check("ondemand", "--json")
+try:
+    answer = json.loads(as_json.stdout)
+except ValueError:
+    answer = {}
+if as_json.returncode != 1 or answer.get("reason") != "needs_fix" or not any("src/a.ts" in f for f in answer.get("findings", [])):
+    failures.append(f"sign-off --run --json did not report its findings: {as_json.stdout!r}")
+# Nothing marked as seen: the real Stop still blocks once on the same findings, then not again.
+if (Path(tempfile.gettempdir()) / f"claude-sign-off-ondemand-{RUN}").exists():
+    failures.append("sign-off --run marked its findings as seen")
+expect("sign-off: the Stop after --run still blocks", factory_stop("ondemand"), 0, "RULE L3 src/a.ts changed")
+if '"block"' in factory_stop("ondemand").stdout:
+    failures.append("sign-off blocked twice after --run")
+# After the fix it passes, and the read-only check agrees.
+doc = tmp / "knowledge/components/x.md"
+original = doc.read_text()
+doc.write_text(original + "\nThe value is now documented.\n")
+fixed = run_check("ondemand")
+expect("sign-off --run: passes after the fix", fixed, 0, "sign-off: pass, current")
+if "finding:" in fixed.stdout:
+    failures.append(f"sign-off --run printed findings after the fix: {fixed.stdout!r}")
+expect("sign-off: the read-only check agrees after --run", sign_off_check("ondemand"), 0, "sign-off: pass, current")
+doc.write_text(original)
+# It writes only this session's receipt in ignored .aeion/ state, never the owner's settings.
+if (tmp / ".aeion/settings.json").exists():
+    failures.append("sign-off --run wrote the owner's settings")
+# The human profile refuses it: exit 2, one line, nothing checked or written.
+with aeion_settings.edited_log(f"humanrun-{RUN}").open("a") as f:
+    f.write("src/a.ts\n")
+refused = run_check("humanrun", env={**os.environ, "AEION_PROFILE": "human"})
+expect("sign-off --run: refused in the human profile", refused, 2, stderr_has="factory profile only")
+if receipt("humanrun") is not None or refused.stdout or len(refused.stderr.strip().splitlines()) != 1:
+    failures.append(f"sign-off --run in the human profile wrote or said too much: {refused.stdout!r} {refused.stderr!r}")
 # Another session's file read under this id is refused; a malformed id is a usage error that reads nothing.
 shutil.copy(tmp / f".aeion/sign-off/factory-idle-{RUN}.json", tmp / f".aeion/sign-off/copied-{RUN}.json")
 expect("sign-off: another session's receipt is not this one's", sign_off_check("copied"), 1, "not current: other session")
@@ -992,7 +1066,9 @@ stray = sorted(str(p.relative_to(tmp)) for p in (tmp / ".aeion").rglob("*")
 if stray:
     failures.append(f"sign-off factory wrote files besides the per-session receipts: {stray}")
 for name in (f"claude-edited-factory-{RUN}", f"claude-sign-off-factory-{RUN}", f"claude-edited-forged-{RUN}",
-             f"claude-sign-off-forged-{RUN}", f"claude-edited-regress-{RUN}", f"claude-sign-off-regress-{RUN}"):
+             f"claude-sign-off-forged-{RUN}", f"claude-edited-regress-{RUN}", f"claude-sign-off-regress-{RUN}",
+             f"claude-edited-grown-{RUN}", f"claude-sign-off-grown-{RUN}", f"claude-edited-ondemand-{RUN}",
+             f"claude-sign-off-ondemand-{RUN}", f"claude-edited-humanrun-{RUN}"):
     (Path(tempfile.gettempdir()) / name).unlink(missing_ok=True)
 
 # A plain project nested in another repository has no branch to compare: the reminder stays silent.

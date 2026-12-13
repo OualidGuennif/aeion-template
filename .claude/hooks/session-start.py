@@ -124,10 +124,11 @@ if prof == "factory":
     skills = aeion_settings.skill_set(ROOT, "factory")
     muted = ", ".join(skills["muted"]) or "none"
     # The agent reads only its own receipt; without a usable id there is none, so it is never signed off.
-    receipt = aeion_settings.sign_off_report(session)
-    receipt = (f"{receipt}, this session's receipt only; check: tools/aeion-settings sign-off {session}" if receipt
+    report = aeion_settings.sign_off_report(session)
+    receipt = (f"{report}, this session's receipt only; check: tools/aeion-settings sign-off {session}" if report
                else "no receipt: this session's id is missing or unusable")
-    lines.append(f"factory profile: headless sign-off ({receipt}); "
+    run = f"; before closing run the checks now: tools/aeion-settings sign-off {session} --run" if report else ""
+    lines.append(f"factory profile: headless sign-off ({receipt}){run}; "
                  f"use factory-run/goldfish-spec; skip human skills ({muted})")
 # Handovers: skeletons nobody filled are pruned after a week; this session's own one says when it is behind.
 # Before the task list, so the 25-line cap trims tasks, never a stale recovery pointer.

@@ -9,8 +9,11 @@ folders in AGENTS.md, interface-file browser evidence and stale handovers. In th
 (AEION_PROFILE=factory or .aeion/settings.json profile="factory"), it runs headlessly on any git
 branch without human-only work/current.md or CHANGELOG.md prompts, writes this session's own
 machine-readable JSON receipt to .aeion/sign-off/<session>.json and blocks once only on verifiable
-findings. The receipt is removed before the checks run and names the HEAD and working-tree state it
-checked, so a failed check or write never leaves an older pass behind (tools/aeion-settings sign-off).
+findings. The receipt is removed before the checks run and records every input of its verdict (HEAD,
+working-tree state, edited-files log, base), so a receipt left behind by a failed check or write never
+reads as current (tools/aeion-settings sign-off). An event with "on_demand": true is that command's run of
+these checks now: it prints the findings instead of blocking and marks none as seen, so the real Stop
+still blocks once on them.
 """
 import hashlib
 import json
@@ -25,10 +28,7 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / ".claude/hooks"))
 from project_files import INTERFACE_SUFFIXES, git_active  # noqa: E402 - shared with the checks, beside this hook.
 import handovers  # noqa: E402
-try:
-    import aeion_settings  # noqa: E402
-except ImportError:
-    aeion_settings = None
+import aeion_settings  # noqa: E402
 
 DOC_PREFIXES = ("knowledge/", "work/", ".claude/", "tech-watch/")
 
@@ -84,8 +84,7 @@ try:
         sys.exit(0)
 except (OSError, subprocess.SubprocessError):
     sys.exit(0)
-profile = aeion_settings.profile(ROOT)[0] if aeion_settings else "human"
-is_factory = profile == "factory"
+is_factory = aeion_settings.profile(ROOT)[0] == "factory"
 # Human local mode, the default, has no task-closure ritual; team flow and headless factory mode check.
 if not is_factory and git("config", "--local", "--get", "aeion.mode").stdout.strip() != "team":
     sys.exit(0)
@@ -95,26 +94,34 @@ if not isinstance(session, str) or not session or any(char in session for char i
 # Each session writes only its own receipt: a reader picks it by session id and checks the session field.
 # The id as sent, not the "none" stand-in, so sessions without one never share a receipt.
 report = aeion_settings.sign_off_report(event.get("session_id")) if is_factory else None
-checked = {}
+on_demand = is_factory and event.get("on_demand") is True
+findings = []
 if report:
     # Before any check: a check or write that fails from here on leaves no older receipt standing in for this one.
     if not remove_factory_report(report):
         print(f"sign-off: could not remove the previous {report}", file=sys.stderr)
-    # What the checks below see, so a reader can tell when the tree has moved on since.
-    checked = {"head": aeion_settings.git_head(ROOT), "state": aeion_settings.work_state(ROOT),
-               "checked_at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")}
-findings = []
+        # A receipt that stays is still true only while its inputs are: this run cannot replace it.
+        findings.append(f"{report}: the previous receipt could not be removed; this check cannot be recorded.")
+    # Every input of the verdict, so a reader can tell when any has moved on since.
+    inputs, edited = aeion_settings.sign_off_inputs(ROOT, session)
+    checked = {**inputs, "checked_at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")}
+else:
+    edited = aeion_settings.edited_files(session)
+    checked = {"base": aeion_settings.sign_off_base(ROOT, edited)}
+# Uncertain is no: a log or a base that cannot be read is a finding, never an empty change.
+if edited is None:
+    findings.append(f"{aeion_settings.edited_log(session)} could not be read: this check cannot see what was edited.")
+    edited = set()
+elif edited and checked["base"] is None:
+    findings.append("git could not name the base this branch is compared against: this check cannot run.")
+base = checked["base"] or ""
 # A recovery pointer that describes an older state misleads the next session without a word; say so here.
 moved = handovers.behind(ROOT, handovers.folder(ROOT) / f"{session}.md")
 if moved:
     findings.append(f"work/handovers/{session}.md is behind ({' and '.join(moved)} moved after it was saved): update "
                     "its Completed and Remaining so a recovery starts from now.")
-edited_log = Path(tempfile.gettempdir()) / f"claude-edited-{session}"
-edited = set(edited_log.read_text().splitlines()) if edited_log.exists() else set()
 
-# The base is where this branch left develop (or main without one); on it, only unpushed work counts.
-base = next((git("merge-base", "HEAD", ref).stdout.strip() for ref in ("origin/develop", "develop", "origin/main", "main")
-             if git("rev-parse", "--verify", "--quiet", ref).returncode == 0), "") if edited else ""
+# On the base (aeion_settings.SIGN_OFF_BASES), only unpushed work counts.
 changed = set()
 if base:
     changed = set(git("diff", "--name-only", "-z", f"{base}...HEAD").stdout.split("\0")) - {""}
@@ -124,7 +131,7 @@ code = sorted(p for p in changed & edited if not p.startswith(DOC_PREFIXES) and 
 screens = [p for p in code if p.endswith(INTERFACE_SUFFIXES)]
 if not code and not findings:
     if is_factory:
-        write_factory_report(report, {"profile": "factory", "session": session, "base": base, "edited_code": [],
+        write_factory_report(report, {"profile": "factory", "session": session, "edited_code": [],
                                       "ui_files_changed": [], "findings": [], "status": "pass", **checked})
     sys.exit(0)
 
@@ -153,10 +160,14 @@ if code:
         findings.append(f"{len(screens)} interface file(s) changed: open each changed screen in a real browser at 375 px "
                         "and 1440 px and walk its navigation (skill sign-off), or report it NOT OBSERVED.")
 if is_factory:
-    write_factory_report(report, {"profile": "factory", "session": session, "base": base, "edited_code": code,
+    write_factory_report(report, {"profile": "factory", "session": session, "edited_code": code,
                                   "ui_files_changed": screens, "findings": findings,
                                   "status": "needs_fix" if findings else "pass", **checked})
 if not findings:
+    sys.exit(0)
+if on_demand:
+    # tools/aeion-settings sign-off --run: the agent reads every finding now; the real Stop still blocks once.
+    print("\n".join(findings))
     sys.exit(0)
 
 # Each finding is shown once per session, so a long task is reminded, never looped.
@@ -170,12 +181,12 @@ with seen_log.open("a") as f:
     f.write("".join(digest(l) + "\n" for l in fresh))
 if is_factory:
     reason = ("Headless factory sign-off (" + (report or "no receipt: this session's id is unusable") + "): "
-              + (str(len(code)) + " code file(s) edited since base." if code else "handover is behind.") + "\n"
+              + (str(len(code)) + " code file(s) edited since base." if code else "no code file edited since base.") + "\n"
               + "\n".join(fresh[:10])
               + "\nFix these findings before closing, or justify unchanged docs in the PR/ship-report.")
 else:
     reason = ("Sign-off before stopping: " + (str(len(code)) + " code file(s) you edited changed since the base branch."
-                                             if code else "the handover of this session is behind.") + "\n"
+                                             if code else "no code file you edited changed.") + "\n"
               + "\n".join(fresh[:10])
               + ("\nUpdate them (skill okf-update), or say in your answer why no documented fact changed." if code else ""))
 print(json.dumps({"decision": "block", "reason": reason}))
