@@ -222,11 +222,21 @@ def sign_off_inputs(root, session):
     return inputs, edited
 
 
+def _read_run_marker(session):
+    """Read this session's run marker without following symlinks; empty string when missing or unreadable."""
+    try:
+        fd = os.open(sign_off_run(session), os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0))
+        with os.fdopen(fd, "r", encoding="utf-8") as stream:
+            return stream.read().strip()
+    except (OSError, ValueError):
+        return ""
+
+
 def sign_off_check(root, session):
     """(0, receipt) when this session's factory receipt was written by its latest run and passed for every input
     as it is now, else (1, reason): missing, other session, needs_fix, stale: not the latest check (the run
     marker is missing, unreadable or names another run), stale: HEAD moved, stale: edited files changed,
-    stale: base moved or stale: tree changed. session is a valid id."""
+    stale: base moved, stale: tree changed or stale: handover changed. session is a valid id."""
     path = Path(root) / sign_off_report(session)
     try:
         receipt = json.loads(path.read_text(encoding="utf-8"))
@@ -239,12 +249,7 @@ def sign_off_check(root, session):
     if receipt.get("status") != "pass":
         return 1, "needs_fix"
     # A later run that could not replace this receipt still moved the marker: its verdict, not this one, counts.
-    try:
-        fd = os.open(sign_off_run(session), os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0))
-        with os.fdopen(fd, "r", encoding="utf-8") as stream:
-            run = stream.read().strip()
-    except (OSError, ValueError):
-        run = ""
+    run = _read_run_marker(session)
     if not run or receipt.get("run") != run:
         return 1, "stale: not the latest check"
     # An input that cannot be computed, now or then, never matches.
@@ -254,6 +259,9 @@ def sign_off_check(root, session):
                         ("handover", "stale: handover changed")):
         if current[key] is None or receipt.get(key) != current[key]:
             return 1, reason
+    # Re-check the run marker and receipt presence after computing inputs so a concurrent run cannot slip past.
+    if _read_run_marker(session) != run or not path.is_file():
+        return 1, "stale: not the latest check"
     return 0, receipt
 
 
