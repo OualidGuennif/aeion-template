@@ -127,7 +127,8 @@ machine-readable JSON receipt to `.aeion/sign-off/<session>.json` (including `se
 wrote it, and every input of its verdict,
 from `aeion_settings.sign_off_inputs()`: `head`, the commit `git rev-parse HEAD` named; `state`,
 `aeion_settings.work_state()`, a digest of the tracked changes against HEAD and of every untracked,
-non-ignored file by path and content, leaving out `.aeion/`; `edited`, a digest of this session's
+non-ignored file by path and content, leaving out `.aeion/`, read through a copy of the index that
+keeps its mtime so git's racy-entry check still applies; `edited`, a digest of this session's
 sorted edited-files log, whose path `aeion_settings.edited_log()` builds and the edit hooks write;
 `base`, the merge-base with the first of `origin/develop`, `develop`, `origin/main`, `main` that
 exists, empty only when nothing was edited). Only a session id of 1 to 100 letters, digits, `_` or `-`

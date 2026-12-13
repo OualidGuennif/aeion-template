@@ -476,6 +476,29 @@ class SettingsTests(unittest.TestCase):
         self.assertIsNone(settings.work_state(plain))
         self.assertIsNone(settings.git_head(plain))
 
+    def test_work_state_sees_a_same_size_edit_in_the_index_write_tick(self):
+        repo = self.root / "racy"
+        repo.mkdir()
+        (repo / "f").write_text("aaaa")
+        for args in (["init", "-q", "-b", "main"], ["config", "core.trustctime", "false"], ["add", "."],
+                     ["commit", "-qm", "base"]):
+            subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@example.invalid", *args], cwd=repo,
+                           capture_output=True, check=True)
+        index = repo / ".git/index"
+        # One tick for the file and the index: git must treat the entry as racily clean.
+        tick = 1_700_000_000_123_456_789
+        os.utime(repo / "f", ns=(tick, tick))
+        if (repo / "f").stat().st_mtime_ns != tick:
+            self.skipTest("the filesystem does not keep nanosecond times")
+        subprocess.run(["git", "update-index", "--refresh"], cwd=repo, capture_output=True, check=True)
+        os.utime(index, ns=(tick, tick))
+        state = settings.work_state(repo)
+        self.assertRegex(state, r"^[0-9a-f]{64}$")
+        # Same size, same mtime: only the racy-entry check makes git look at the content.
+        (repo / "f").write_text("bbbb")
+        os.utime(repo / "f", ns=(tick, tick))
+        self.assertNotEqual(settings.work_state(repo), state)
+
     def test_sign_off_check_passes_only_a_current_pass_of_this_session(self):
         repo = self.repo()
         self.receipt(repo, "s1")

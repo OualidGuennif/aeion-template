@@ -97,7 +97,8 @@ def work_state(root):
         with tempfile.TemporaryDirectory(prefix="aeion-state-") as scratch:
             index = Path(scratch) / "index"
             try:
-                shutil.copyfile(where.stdout.strip(), index)
+                # copy2 keeps the index mtime, which git's racy-entry check compares with each file's.
+                shutil.copy2(where.stdout.strip(), index)
             except FileNotFoundError:
                 # No index yet: git reads an empty one, as it would in place.
                 pass
