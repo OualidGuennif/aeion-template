@@ -6,6 +6,8 @@ dates them at release time. Spec: knowledge/policies/engineering.md
 
 ## [Unreleased]
 
+## [4.6.1] - 2026-12-13
+
 - Fixed: `.claude/hooks/guard-path.py` allows the `retro` loop to read Claude session transcripts
   under `~/.claude/projects/` for both the main checkout and the current linked git worktree, so
   running `retro` or `test_hooks.py` inside a linked worktree no longer fails with a path mismatch.
