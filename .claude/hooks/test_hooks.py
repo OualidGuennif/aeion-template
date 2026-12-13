@@ -1166,6 +1166,61 @@ for label, orphan in (("no base ref", False), ("an orphan branch", True)):
             path.unlink(missing_ok=True)
     shutil.rmtree(repo)
 
+# A git listing that fails is "cannot say", never "no change": a needs_fix with its finding, never an empty pass.
+LISTING_FINDING = "git could not list the changes since the base: this check cannot run; fetch the base"
+repo = base_repo("main")
+(repo / "src/a.ts").write_text("export const a = 1;\n")
+(repo / "knowledge/components").mkdir(parents=True)
+(repo / "knowledge/components/x.md").write_text("---\ntype: Component\nsources:\n  - id: c\n    resource: ../../src/a.ts\n---\n")
+# Loose objects only: the base tree is one file that can go missing while its commit stays readable.
+for args in (["config", "gc.auto", "0"], ["add", "."], ["commit", "-qm", "doc"], ["checkout", "-qb", "feature"]):
+    subprocess.run(git + args, cwd=repo, capture_output=True, check=True)
+(repo / "src/a.ts").write_text("export const a = 22;\n")
+subprocess.run(git + ["commit", "-qam", "code"], cwd=repo, capture_output=True, check=True)
+session = f"unlisted-{RUN}"
+aeion_settings.edited_log(session).write_text("src/a.ts\n")
+# Readable, the committed code change without its doc is a needs_fix.
+expect("sign-off: a committed code change without its doc blocks", base_stop(repo, session), 0, '"decision": "block"')
+expect("sign-off: its needs_fix is not current", base_check(repo, session), 1, "not current: needs_fix")
+Path(tempfile.gettempdir(), f"claude-sign-off-{session}").unlink(missing_ok=True)
+tree = subprocess.run(git + ["rev-parse", "main^{tree}"], cwd=repo, capture_output=True, text=True, check=True).stdout.strip()
+(repo / ".git/objects" / tree[:2] / tree[2:]).unlink()
+named = [subprocess.run(git + args, cwd=repo, capture_output=True).returncode
+         for args in (["rev-parse", "--verify", "main"], ["merge-base", "HEAD", "main"])]
+if named != [0, 0]:
+    failures.append(f"sign-off: the base must stay named while its tree is missing: {named}")
+expect("sign-off: an unreadable base tree blocks", base_stop(repo, session), 0, LISTING_FINDING)
+held = json.loads((repo / f".aeion/sign-off/{session}.json").read_text(encoding="utf-8"))
+if held.get("status") != "needs_fix" or not any(LISTING_FINDING in f for f in held.get("findings", [])):
+    failures.append(f"sign-off: an unreadable base tree wrote no needs_fix with the listing finding: {held}")
+expect("sign-off: an unreadable base tree is not current", base_check(repo, session), 1, "not current: needs_fix")
+for path in (aeion_settings.edited_log(session), aeion_settings.sign_off_run(session),
+             Path(tempfile.gettempdir()) / f"claude-sign-off-{session}"):
+    path.unlink(missing_ok=True)
+shutil.rmtree(repo)
+# A failed ls-tree alone: the listing finding, never "every top-level folder is new".
+FAILING_LS_TREE = ("import runpy, subprocess, sys\n"
+                   "real = subprocess.run\n"
+                   "def run(args, *rest, **kwargs):\n"
+                   "    if list(args[:2]) == ['git', 'ls-tree']:\n"
+                   "        return subprocess.CompletedProcess(args, 128, '', 'fatal: not a tree object')\n"
+                   "    return real(args, *rest, **kwargs)\n"
+                   "subprocess.run = run\n"
+                   "runpy.run_path(sys.argv[1], run_name='__main__')\n")
+repo = base_repo("main")
+session = f"unlisted-tree-{RUN}"
+aeion_settings.edited_log(session).write_text("src/a.ts\n")
+no_tree = subprocess.run([sys.executable, "-c", FAILING_LS_TREE, str(repo / ".claude/hooks/sign-off.py")], cwd=repo,
+                         capture_output=True, text=True, env=factory_env, input=json.dumps({"session_id": session}))
+expect("sign-off: a failed ls-tree blocks with the listing finding", no_tree, 0, LISTING_FINDING)
+held = json.loads((repo / f".aeion/sign-off/{session}.json").read_text(encoding="utf-8"))
+if held.get("status") != "needs_fix" or any("new top-level" in f for f in held.get("findings", [])):
+    failures.append(f"sign-off: a failed ls-tree made every top-level folder new: {held}")
+for path in (aeion_settings.edited_log(session), aeion_settings.sign_off_run(session),
+             Path(tempfile.gettempdir()) / f"claude-sign-off-{session}"):
+    path.unlink(missing_ok=True)
+shutil.rmtree(repo)
+
 # A plain project nested in another repository has no branch to compare: the reminder stays silent.
 parent = Path(tempfile.mkdtemp())
 subprocess.run(git + ["init", "-q", "-b", "main"], cwd=parent, capture_output=True, check=True)

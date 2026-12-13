@@ -14,8 +14,8 @@ dates them at release time. Spec: knowledge/policies/engineering.md
   every input of its verdict (`head`, working-tree `state`, a digest of the session's `edited` files
   and the `base`) and to the `run` id of the run that wrote it, removed before the checks run, so a
   failed check or write never leaves an older pass, and a receipt that cannot be removed is a finding.
-  Edits with no base git can name (no base ref, an orphan branch, a shallow clone) are a finding, never
-  a pass. `tools/aeion-settings sign-off <session>` is its one read-only check: exit 0 only for this
+  Edits with no base git can name (no base ref, an orphan branch, a shallow clone), or a git listing
+  of the changes since it that fails (an unreadable base tree), are a finding, never a pass. `tools/aeion-settings sign-off <session>` is its one read-only check: exit 0 only for this
   session's `pass` from its latest run (the run marker) of the current inputs, else `missing`,
   `other session`, `needs_fix` or `stale`. `tools/aeion-settings sign-off <session> --run`
   (factory profile only) runs the Stop hook's checks on demand, writes the receipt and prints the

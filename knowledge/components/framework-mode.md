@@ -7,8 +7,8 @@ generated:
   by: aeion-template/4.0
   at: 2026-11-12
 verified:
-  - at: 2026-12-12
-    what: "tools/framework/tests/test_settings.py: 35 passed, covering the profile switch, skill_set, factory session-start output, a read-only work_state, the sign-off receipt check with its edited and base inputs, and --run refused in the human profile"
+  - at: 2026-12-13
+    what: "tools/framework/tests/test_settings.py: 38 passed, covering the profile switch, skill_set, factory session-start output, a read-only work_state, the sign-off receipt check with its edited and base inputs, and --run refused in the human profile"
   - at: 2026-11-13
     what: "tools/framework/tests/test_settings.py: 24 passed, including malformed URL refusals and a connect that clears a stale probe"
   - at: 2026-11-12

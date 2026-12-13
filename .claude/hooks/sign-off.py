@@ -14,7 +14,8 @@ findings. Each run first writes a fresh run id to the session's run marker in th
 its verdict (HEAD, working-tree state, edited-files log, base), so a receipt left behind by a failed check or
 write never reads as current (tools/aeion-settings sign-off). If the marker and the receipt both fail in one
 run, the older receipt may still read as current; this run still blocks the stop and names the failure.
-When files were edited and git cannot name the base, that is a finding, never an empty change. An event
+When files were edited and git cannot name the base, or a git listing of the changes since it fails (its tree
+unreadable, as in a partial clone), that is a finding, never an empty change. An event
 with "on_demand": true is that command's run of these checks now: it prints the findings instead of
 blocking and marks none as seen, so the real Stop still blocks once on them.
 """
@@ -72,6 +73,19 @@ def write_factory_report(report, payload):
 
 def git(*args):
     return subprocess.run(["git", *args], cwd=ROOT, capture_output=True, text=True, check=False)
+
+
+def listed(*args):
+    """The set of NUL-separated names a git listing prints, or None when git cannot list them."""
+    try:
+        result = git(*args)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    return set(result.stdout.split("\0")) - {""} if result.returncode == 0 else None
+
+
+LISTING_FAILED = ("git could not list the changes since the base: this check cannot run; "
+                  "fetch the base branch or its history.")
 
 
 # A reminder, not a guard: unreadable input or an unusable session id has nothing recorded to check.
@@ -136,11 +150,15 @@ if moved:
                     "its Completed and Remaining so a recovery starts from now.")
 
 # On the base (aeion_settings.SIGN_OFF_BASES), only unpushed work counts.
-changed = set()
+# A listing git cannot give is "cannot say": its finding, and no check that needs the whole list.
+changed, complete = set(), True
 if base:
-    changed = set(git("diff", "--name-only", "-z", f"{base}...HEAD").stdout.split("\0")) - {""}
-    changed |= set(git("diff", "--name-only", "-z", "HEAD").stdout.split("\0")) - {""}
-    changed |= set(git("ls-files", "--others", "--exclude-standard", "-z").stdout.split("\0")) - {""}
+    lists = [listed("diff", "--name-only", "-z", f"{base}...HEAD"), listed("diff", "--name-only", "-z", "HEAD"),
+             listed("ls-files", "--others", "--exclude-standard", "-z")]
+    complete = None not in lists
+    if not complete:
+        findings.append(LISTING_FAILED)
+    changed = set().union(*(names for names in lists if names is not None))
 code = sorted(p for p in changed & edited if not p.startswith(DOC_PREFIXES) and not p.endswith(".md"))
 screens = [p for p in code if p.endswith(INTERFACE_SUFFIXES)]
 if not code and not findings:
@@ -158,16 +176,19 @@ if code:
         for path in set(code) | edited)]
     if links.returncode and not any(line.startswith("RULE L") for line in links.stdout.splitlines()):
         findings.append("doc-links could not verify this change: run it directly and resolve the check error.")
-    if not is_factory:
+    if not is_factory and complete:
         if "work/current.md" not in changed:
             findings.append("work/current.md did not change: update the task's entry, or delete it if the task is done.")
         # The release notes are written as the work lands, not reconstructed at release time.
         if (ROOT / "CHANGELOG.md").exists() and "CHANGELOG.md" not in changed:
             findings.append("CHANGELOG.md did not change: add a line under '## [Unreleased]' for what users will notice.")
-    base_top = {p.split("/")[0] for p in git("ls-tree", "--name-only", "-z", base).stdout.split("\0") if p}
-    new_top = sorted({p.split("/")[0] for p in code if "/" in p} - base_top)
-    if new_top and "AGENTS.md" not in changed:
-        findings.append(f"new top-level {', '.join(new_top)} but AGENTS.md (repository map) did not change.")
+    base_names = listed("ls-tree", "--name-only", "-z", base)
+    if base_names is None and LISTING_FAILED not in findings:
+        findings.append(LISTING_FAILED)
+    if base_names is not None and complete:
+        new_top = sorted({p.split("/")[0] for p in code if "/" in p} - base_names)
+        if new_top and "AGENTS.md" not in changed:
+            findings.append(f"new top-level {', '.join(new_top)} but AGENTS.md (repository map) did not change.")
     # A screen is judged on the rendered page, which no hook can see: name the evidence in human mode,
     # and record the changed interface paths in the headless factory receipt.
     if screens and not is_factory:

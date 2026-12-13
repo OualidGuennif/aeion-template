@@ -144,7 +144,10 @@ receipt reads as current while all its inputs are unchanged, and that run still 
 names the failure. An edited-files log it cannot read is a finding too. When the session edited files,
 a base is required: no base ref, or a `git merge-base` that fails or prints nothing (an orphan branch,
 a shallow clone without the common commit), is the finding `git could not name the base ...: fetch the
-base branch or its history`, never an empty change; human team mode is told it once. Session start names the receipt, its check and the
+base branch or its history`, never an empty change; human team mode is told it once. A git listing
+of the changes since that base that fails (its tree unreadable, as in a partial clone) is the finding
+`git could not list the changes since the base ...`, never an empty change, and the checks that need
+the whole list are skipped. Session start names the receipt, its check and the
 on-demand run. The check is the one reader: `tools/aeion-settings sign-off <session> [--json]`,
 read-only, exits 0 only when the receipt exists, names this session, says `pass`, its `run` equals
 the run marker, and its `head`, `edited`, `base` and `state` equal the current ones; otherwise it
