@@ -727,6 +727,35 @@ class SettingsTests(unittest.TestCase):
         marker.symlink_to(target_run)
         self.assertEqual(settings.sign_off_check(repo, session)[0], 1)
 
+    def test_profile_abbreviations_are_refused_and_stale_handover_invalidates_receipt(self):
+        repo = self.repo()
+        # 1. argparse allow_abbrev=False refuses abbreviated --pr / --prof flags on aeion-settings.
+        for abbr in ("--pr", "--prof", "--pr=human"):
+            res = subprocess.run([sys.executable, str(CLI), "--root", str(repo), abbr, *([] if "=" in abbr else ["human"])],
+                                 capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=30)
+            self.assertEqual(res.returncode, 2, abbr)
+            self.assertFalse((repo / ".aeion/settings.json").exists(), abbr)
+        # guard-bash.py also blocks abbreviated --profile prefixes directly (exit 2 + reason on stderr).
+        for cmd in ("tools/aeion-settings --pr human", "tools/aeion-settings --prof=human"):
+            out = subprocess.run([sys.executable, str(ROOT / ".claude/hooks/guard-bash.py")],
+                                 input=json.dumps({"tool_name": "Bash", "tool_input": {"command": cmd}}),
+                                 capture_output=True, text=True, timeout=30)
+            self.assertEqual(out.returncode, 2, cmd)
+            self.assertIn("owner's settings", out.stderr, cmd)
+        # 2. A handover becoming behind (git-ignored work/handovers/<session>.md) invalidates a pass receipt.
+        session = f"ho-{os.getpid()}"
+        (repo / ".gitignore").write_text("build/\nwork/handovers/\n")
+        (repo / "work/handovers").mkdir(parents=True)
+        ho = repo / f"work/handovers/{session}.md"
+        ho.write_text(f"# Handover {session}\n\n## Scope\nReal progress.\n", encoding="utf-8")
+        self.receipt(repo, session, status="pass")
+        self.assertEqual(self.check(repo, session).returncode, 0)
+        # Make the handover older than HEAD so handovers.behind() reports ["HEAD"].
+        os.utime(ho, (946684800, 946684800))
+        stale = self.check(repo, session, "--json")
+        self.assertEqual(stale.returncode, 1)
+        self.assertEqual(json.loads(stale.stdout)["reason"], "stale: handover changed")
+
 
 if __name__ == "__main__":
     unittest.main()

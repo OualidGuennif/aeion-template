@@ -673,7 +673,10 @@ def settings_write(command):
                 return SETTINGS_REASON
             continue
         names = [PurePosixPath(w).name for w in words[:2]]
-        if "aeion-settings" in names and (SETTINGS_WRITES & set(words) or any(w.startswith("--profile=") for w in words)):
+        if "aeion-settings" in names and (
+            SETTINGS_WRITES & set(words)
+            or any(len(w.split("=", 1)[0]) >= 3 and "--profile".startswith(w.split("=", 1)[0]) for w in words)
+        ):
             return SETTINGS_REASON
     return protected_write(command, names_settings, names_settings_directory, SETTINGS_REASON)
 

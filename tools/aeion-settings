@@ -153,22 +153,22 @@ def connect(root, url):
 
 
 def main(argv):
-    parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
+    parser = argparse.ArgumentParser(description=__doc__.split("\n")[0], allow_abbrev=False)
     parser.add_argument("--root", default=str(ROOT), help="project root (tests)")
     parser.add_argument("--profile", choices=settings.PROFILES, dest="profile_flag",
                         help="set execution profile (human or factory)")
     sub = parser.add_subparsers(dest="command")
-    gate = sub.add_parser("doc-gate")
+    gate = sub.add_parser("doc-gate", allow_abbrev=False)
     gate.add_argument("mode", choices=settings.GATES)
-    prof = sub.add_parser("profile")
+    prof = sub.add_parser("profile", allow_abbrev=False)
     prof.add_argument("mode", choices=settings.PROFILES)
-    skills = sub.add_parser("skills")
+    skills = sub.add_parser("skills", allow_abbrev=False)
     skills.add_argument("--json", action="store_true", dest="as_json")
-    sign_off = sub.add_parser("sign-off")
+    sign_off = sub.add_parser("sign-off", allow_abbrev=False)
     sign_off.add_argument("session")
     sign_off.add_argument("--json", action="store_true", dest="as_json")
     sign_off.add_argument("--run", action="store_true", help="factory profile: run the Stop hook's checks now")
-    framework = sub.add_parser("framework")
+    framework = sub.add_parser("framework", allow_abbrev=False)
     framework.add_argument("url", nargs="?")
     args = parser.parse_args(argv)
     root = Path(args.root).resolve()

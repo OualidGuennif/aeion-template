@@ -188,13 +188,37 @@ def sign_off_base(root, edited):
     return None
 
 
+def handover_state(root, session):
+    """Digest of this session's handover file, its checkpoint receipt, and whether it is behind,
+    so writing or staleness of the git-ignored handover or checkpoint invalidates a factory receipt."""
+    try:
+        import handovers
+    except ImportError:
+        return None
+    root = Path(root)
+    path = handovers.folder(root) / f"{session}.md"
+    checkpoint = handovers.receipt_path(root, session)
+    payload = {
+        "behind": handovers.behind(root, path),
+        "handover": handovers.digest(path),
+        "checkpoint": handovers.digest(checkpoint),
+    }
+    return hashlib.sha256(json.dumps(payload, sort_keys=True).encode()).hexdigest()
+
+
 def sign_off_inputs(root, session):
-    """({head, state, edited, base}, this session's edited files or None): everything a factory sign-off
-    verdict depends on, recorded by the Stop hook and recomputed by the reader. edited is a digest of the
-    sorted edited-files log. A value that cannot be computed is None, which never matches."""
+    """({head, state, edited, base, handover}, this session's edited files or None): everything a factory
+    sign-off verdict depends on, recorded by the Stop hook and recomputed by the reader. edited is a digest
+    of the sorted edited-files log. A value that cannot be computed is None, which never matches."""
     edited = edited_files(session)
     digest = None if edited is None else hashlib.sha256("\n".join(sorted(edited)).encode()).hexdigest()
-    inputs = {"head": git_head(root), "state": work_state(root), "edited": digest, "base": sign_off_base(root, edited)}
+    inputs = {
+        "head": git_head(root),
+        "state": work_state(root),
+        "edited": digest,
+        "base": sign_off_base(root, edited),
+        "handover": handover_state(root, session),
+    }
     return inputs, edited
 
 
@@ -226,7 +250,8 @@ def sign_off_check(root, session):
     # An input that cannot be computed, now or then, never matches.
     current, _ = sign_off_inputs(root, session)
     for key, reason in (("head", "stale: HEAD moved"), ("edited", "stale: edited files changed"),
-                        ("base", "stale: base moved"), ("state", "stale: tree changed")):
+                        ("base", "stale: base moved"), ("state", "stale: tree changed"),
+                        ("handover", "stale: handover changed")):
         if current[key] is None or receipt.get(key) != current[key]:
             return 1, reason
     return 0, receipt
