@@ -36,7 +36,7 @@ def main_checkout():
                               capture_output=True, text=True, timeout=10)
     except (OSError, subprocess.SubprocessError):
         return ROOT
-    return Path(done.stdout.strip()).parent if done.returncode == 0 and done.stdout.strip() else ROOT
+    return Path(done.stdout.strip()).resolve().parent if done.returncode == 0 and done.stdout.strip() else ROOT
 
 
 def local_state(target):
@@ -172,7 +172,9 @@ reads = event.get("tool_name") in {"Read", "Grep", "Glob"}
 if loop:
     allowed = [ROOT]
     if loop == "retro" and reads:
-        allowed.append(Path.home() / ".claude/projects" / re.sub(r"[^A-Za-z0-9-]", "-", str(main_checkout())))
+        projects = Path.home().resolve() / ".claude/projects"
+        for checkout in dict.fromkeys((main_checkout(), ROOT)):
+            allowed.append(projects / re.sub(r"[^A-Za-z0-9-]", "-", str(checkout)))
     if not any(target == a or a in target.parents for a in allowed):
         deny(f"the {loop} loop works inside {ROOT} only")
     # The retro turns comments into proposals a human reviews; a skill or rule it wrote would run in later sessions.

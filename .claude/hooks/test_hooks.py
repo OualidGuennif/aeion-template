@@ -315,6 +315,29 @@ for tool, tool_input, loop in [("Read", {"file_path": str(ROOT / "AGENTS.md")}, 
                                ("Grep", {"pattern": "x", "path": "knowledge"}, "outer"),
                                ("Read", {"file_path": str(transcripts / "s.jsonl")}, "retro")]:
     expect(f"path allow: loop {loop} {tool} {tool_input}", run_loop_path(tool, tool_input, loop), 0)
+with tempfile.TemporaryDirectory() as wt_tmp:
+    wt_base = Path(wt_tmp).resolve()
+    wt_main, wt_link = wt_base / "main-repo", wt_base / "linked-wt"
+    wt_main.mkdir()
+    _g = {"GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@e", "GIT_COMMITTER_NAME": "t", "GIT_COMMITTER_EMAIL": "t@e"}
+    for cmd in (["git", "-C", str(wt_main), "init", "-q"], ["git", "-C", str(wt_main), "commit", "-q", "--allow-empty", "-m", "i"],
+                ["git", "-C", str(wt_main), "worktree", "add", "-q", "--detach", str(wt_link)]):
+        subprocess.run(cmd, check=True, env={**os.environ, **_g})
+    (wt_link / ".claude/hooks").mkdir(parents=True)
+    for fn in ("guard-path.py", "secret_names.py"):
+        shutil.copy2(HOOKS / fn, wt_link / ".claude/hooks" / fn)
+    _slug = lambda p: Path.home().resolve() / ".claude/projects" / "".join(c if c.isalnum() or c == "-" else "-" for c in str(p))
+    _run_wt = lambda t, fp, lp: subprocess.run([sys.executable, str(wt_link / ".claude/hooks/guard-path.py")],
+        input=json.dumps({"tool_name": t, "tool_input": {"file_path": str(fp)}, "cwd": str(wt_link)}),
+        capture_output=True, text=True, cwd=wt_link, env={**os.environ, "AEION_LOOP": lp})
+    for lbl, t, fp, lp, rc in [
+        ("worktree retro reads linked transcript", "Read", _slug(wt_link) / "s.jsonl", "retro", 0),
+        ("worktree retro reads main transcript", "Read", _slug(wt_main) / "s.jsonl", "retro", 0),
+        ("worktree retro denies write transcript", "Write", _slug(wt_link) / "s.jsonl", "retro", 2),
+        ("worktree outer denies linked transcript", "Read", _slug(wt_link) / "s.jsonl", "outer", 2),
+        ("worktree retro denies foreign transcript", "Read", _slug(wt_base / "other") / "s.jsonl", "retro", 2),
+    ]:
+        expect(lbl, _run_wt(t, fp, lp), rc)
 # F14: the retro writes proposals only, never a skill, a hook rule or the knowledge base.
 for path in [".claude/skills/x/SKILL.md", ".claude/hookify.x.local.md", "knowledge/policies/owner-preferences.md",
              "work/current.md", ".aeion/loop-bodies/x.md"]:
