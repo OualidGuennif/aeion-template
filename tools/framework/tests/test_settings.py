@@ -430,11 +430,16 @@ class SettingsTests(unittest.TestCase):
         return repo
 
     def receipt(self, repo, name, **fields):
-        data = {"session": name, "status": "pass", **settings.sign_off_inputs(repo, name)[0],
+        """A receipt as the latest run of session name writes it: its run id is also in the run marker."""
+        run = f"run-{name}-{os.getpid()}"
+        data = {"session": name, "status": "pass", **settings.sign_off_inputs(repo, name)[0], "run": run,
                 "checked_at": "2026-01-01T00:00:00Z", **fields}
         path = repo / settings.sign_off_report(name)
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(json.dumps(data), encoding="utf-8")
+        marker = settings.sign_off_run(name)
+        self.addCleanup(marker.unlink, missing_ok=True)
+        marker.write_text(run + "\n", encoding="utf-8")
 
     def check(self, repo, *args):
         return subprocess.run([sys.executable, str(CLI), "--root", str(repo), "sign-off", *args], capture_output=True,
@@ -536,6 +541,54 @@ class SettingsTests(unittest.TestCase):
         grown = self.check(repo, session, "--json")
         self.assertEqual(grown.returncode, 1)
         self.assertEqual(json.loads(grown.stdout)["reason"], "stale: edited files changed")
+
+    def test_a_receipt_counts_only_for_the_latest_run_of_its_session(self):
+        repo = self.repo()
+        session = f"marker-{os.getpid()}"
+        marker = settings.sign_off_run(session)
+        self.assertEqual(marker, Path(tempfile.gettempdir()) / f"claude-signoff-run-{session}")
+        # Never the path of a session's seen log, whatever the other session's id.
+        self.assertFalse(marker.name.startswith("claude-sign-off-"))
+        self.receipt(repo, session)
+        self.assertEqual(self.check(repo, session).returncode, 0)
+        expected = (1, f"sign-off: not current: stale: not the latest check ({settings.sign_off_report(session)})")
+        # A later run moved the marker: this pass is not its verdict.
+        marker.write_text("another-run\n", encoding="utf-8")
+        other = self.check(repo, session)
+        self.assertEqual((other.returncode, other.stdout.strip()), expected)
+        # No marker, or an empty one, names no run: never a pass.
+        marker.unlink()
+        gone = self.check(repo, session)
+        self.assertEqual((gone.returncode, gone.stdout.strip()), expected)
+        marker.write_text("", encoding="utf-8")
+        self.assertEqual(json.loads(self.check(repo, session, "--json").stdout)["reason"],
+                         "stale: not the latest check")
+        # A receipt without a run id is refused even against an empty marker.
+        self.receipt(repo, session, run=None)
+        marker.write_text("", encoding="utf-8")
+        self.assertEqual(self.check(repo, session).returncode, 1)
+
+    def test_edits_need_a_base_that_git_can_name(self):
+        repo = self.repo()
+        session = f"base-{os.getpid()}"
+        git = ["git", "-c", "user.name=t", "-c", "user.email=t@example.invalid"]
+        # Nothing edited: nothing to compare, with or without a base.
+        self.assertEqual(settings.sign_off_base(repo, set()), "")
+        self.assertEqual(settings.sign_off_base(repo, {"a.py"}), settings.git_head(repo))
+        # No ref of SIGN_OFF_BASES: cannot say, never "nothing changed".
+        subprocess.run(["git", "branch", "-m", "main", "trunk"], cwd=repo, capture_output=True, check=True)
+        self.assertIsNone(settings.sign_off_base(repo, {"a.py"}))
+        self.assertEqual(settings.sign_off_base(repo, set()), "")
+        # main exists but shares no commit with HEAD: git merge-base fails.
+        subprocess.run(["git", "branch", "main"], cwd=repo, capture_output=True, check=True)
+        subprocess.run(git + ["switch", "-q", "--orphan", "lone"], cwd=repo, capture_output=True, check=True)
+        # An orphan branch starts with an empty tree.
+        (repo / "a.py").write_text("a = 1\n")
+        for args in (["add", "a.py"], ["commit", "-qm", "lone"]):
+            subprocess.run(git + args, cwd=repo, capture_output=True, check=True)
+        self.assertIsNone(settings.sign_off_base(repo, {"a.py"}))
+        self.edits(session, "a.py")
+        self.assertIsNone(settings.sign_off_inputs(repo, session)[0]["base"])
 
     def test_the_on_demand_run_is_refused_outside_the_factory_profile(self):
         repo = self.repo()

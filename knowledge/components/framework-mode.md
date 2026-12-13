@@ -66,14 +66,15 @@ The same per-clone settings carry the doc gate's mode. Agents read the settings 
 - `tools/aeion-settings skills [--json]`: prints the active and muted native skills for the active profile.
 - `tools/aeion-settings sign-off <session> [--json]`: read-only check of a factory session's sign-off
   receipt ([build and test](../operations/build-and-test.md)): exit 0 only for this session's `pass`
-  whose inputs, `sign_off_inputs()` (HEAD, edited-files digest, base, `work_state()`), all equal the
-  current ones; exit 1 `missing`, `other session`, `needs_fix`, `stale: HEAD moved`,
+  written by its latest run (its `run` equals the `sign_off_run()` marker) whose inputs,
+  `sign_off_inputs()` (HEAD, edited-files digest, base, `work_state()`), all equal the current ones;
+  exit 1 `missing`, `other session`, `needs_fix`, `stale: not the latest check`, `stale: HEAD moved`,
   `stale: edited files changed`, `stale: base moved` or `stale: tree changed`; exit 2 for an id
   outside `SESSION_ID`, read nothing.
 - `tools/aeion-settings sign-off <session> --run [--json]`: factory profile only. Runs
   `.claude/hooks/sign-off.py` now with a synthesized Stop event (`"on_demand": true`), which writes
-  the receipt as at a stop, prints its findings and marks none as seen; then prints and returns the
-  verdict of the check above. In the human profile: exit 2, one line, nothing written.
+  the receipt as at a stop, prints its findings and marks none as seen; then prints the verdict of
+  the check above and returns it, or 1 whenever this run reported a finding. In the human profile: exit 2, one line, nothing written.
 - `tools/aeion-settings framework [URL]`: without a URL it asks on a terminal, and refuses (exit 2)
   without one. An address is an `http://` or `https://` URL with a host, a numeric port if any, no
   credentials, no query or fragment, at most 2,048 characters. A malformed URL, including an invalid

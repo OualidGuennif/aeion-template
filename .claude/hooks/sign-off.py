@@ -9,15 +9,19 @@ folders in AGENTS.md, interface-file browser evidence and stale handovers. In th
 (AEION_PROFILE=factory or .aeion/settings.json profile="factory"), it runs headlessly on any git
 branch without human-only work/current.md or CHANGELOG.md prompts, writes this session's own
 machine-readable JSON receipt to .aeion/sign-off/<session>.json and blocks once only on verifiable
-findings. The receipt is removed before the checks run and records every input of its verdict (HEAD,
-working-tree state, edited-files log, base), so a receipt left behind by a failed check or write never
-reads as current (tools/aeion-settings sign-off). An event with "on_demand": true is that command's run of
-these checks now: it prints the findings instead of blocking and marks none as seen, so the real Stop
-still blocks once on them.
+findings. Each run first writes a fresh run id to the session's run marker in the temp folder
+(aeion_settings.sign_off_run), then removes the receipt, and the receipt records that id and every input of
+its verdict (HEAD, working-tree state, edited-files log, base), so a receipt left behind by a failed check or
+write never reads as current (tools/aeion-settings sign-off). If the marker and the receipt both fail in one
+run, the older receipt may still read as current; this run still blocks the stop and names the failure.
+When files were edited and git cannot name the base, that is a finding, never an empty change. An event
+with "on_demand": true is that command's run of these checks now: it prints the findings instead of
+blocking and marks none as seen, so the real Stop still blocks once on them.
 """
 import hashlib
 import json
 import os
+import secrets
 import subprocess
 import sys
 import tempfile
@@ -97,6 +101,15 @@ report = aeion_settings.sign_off_report(event.get("session_id")) if is_factory e
 on_demand = is_factory and event.get("on_demand") is True
 findings = []
 if report:
+    # First, a fresh id in the run marker: the reader accepts only the receipt that names it, so an older receipt
+    # that this run cannot replace no longer counts, whatever this run finds.
+    run = secrets.token_hex(16)
+    marker = aeion_settings.sign_off_run(session)
+    try:
+        marker.write_text(run + "\n", encoding="utf-8")
+    except OSError as error:
+        print(f"sign-off: could not write the run marker {marker} ({type(error).__name__})", file=sys.stderr)
+        findings.append(f"{marker}: the run marker could not be written; this check cannot be recorded.")
     # Before any check: a check or write that fails from here on leaves no older receipt standing in for this one.
     if not remove_factory_report(report):
         print(f"sign-off: could not remove the previous {report}", file=sys.stderr)
@@ -104,7 +117,7 @@ if report:
         findings.append(f"{report}: the previous receipt could not be removed; this check cannot be recorded.")
     # Every input of the verdict, so a reader can tell when any has moved on since.
     inputs, edited = aeion_settings.sign_off_inputs(ROOT, session)
-    checked = {**inputs, "checked_at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")}
+    checked = {**inputs, "run": run, "checked_at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")}
 else:
     edited = aeion_settings.edited_files(session)
     checked = {"base": aeion_settings.sign_off_base(ROOT, edited)}
@@ -113,7 +126,8 @@ if edited is None:
     findings.append(f"{aeion_settings.edited_log(session)} could not be read: this check cannot see what was edited.")
     edited = set()
 elif edited and checked["base"] is None:
-    findings.append("git could not name the base this branch is compared against: this check cannot run.")
+    findings.append("git could not name the base this branch is compared against: this check cannot run; "
+                    "fetch the base branch or its history.")
 base = checked["base"] or ""
 # A recovery pointer that describes an older state misleads the next session without a word; say so here.
 moved = handovers.behind(ROOT, handovers.folder(ROOT) / f"{session}.md")

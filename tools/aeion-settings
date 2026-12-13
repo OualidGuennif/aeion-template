@@ -7,20 +7,23 @@
     tools/aeion-settings --profile human|factory  set the execution profile (alias: profile human|factory)
     tools/aeion-settings skills [--json]          list active and muted native skills for the current profile
     tools/aeion-settings sign-off SESSION [--json]
-                                                  read-only: whether SESSION's factory receipt passed for
-                                                  every input as it is now (HEAD, working tree, edits, base)
+                                                  read-only: whether SESSION's factory receipt was written by
+                                                  its latest run (the run marker) and passed for every input
+                                                  as it is now (HEAD, working tree, edits, base)
     tools/aeion-settings sign-off SESSION --run [--json]
                                                   factory profile only: run the Stop hook's checks now,
-                                                  write SESSION's receipt as the hook does (only ignored
-                                                  .aeion/ state), print the findings, then the verdict above;
-                                                  marks no finding as seen, so the real Stop still blocks once
+                                                  write SESSION's receipt and run marker as the hook does,
+                                                  print the findings, then the verdict above; exits 1 when
+                                                  this run reported any finding, even if the receipt reads
+                                                  current; marks no finding as seen, so the real Stop still
+                                                  blocks once
     tools/aeion-settings framework [URL]          connect: asks for the address when none is given,
                                                   checks /health/ready and the version, then saves it
     tools/aeion-settings framework off            framework mode off
 
 Exit 0 when the setting is saved or shown, or the receipt is current; 1 when the service or the address
-is refused, or the receipt is missing, another session's, needs_fix or stale; 2 on usage, and for --run
-outside the factory profile."""
+is refused, or the receipt is missing, another session's, needs_fix or stale (also not the latest run's), or
+--run reported a finding; 2 on usage, and for --run outside the factory profile."""
 import argparse
 import json
 import subprocess
@@ -81,18 +84,20 @@ def check_sign_off(root, session, as_json=False, run=False):
         return 2
     code, detail = settings.sign_off_check(root, session)
     report = settings.sign_off_report(session)
+    # A run that just reported a finding is never a pass, whatever receipt reads current.
+    result = 1 if findings else code
     if as_json:
         print(json.dumps({"session": session, "receipt": report, "current": code == 0,
                           "reason": None if code == 0 else detail,
                           **({"findings": findings} if run else {})}, indent=2))
-        return code
+        return result
     for finding in findings or []:
         print(f"finding: {finding}")
     if code == 0:
         print(f"sign-off: pass, current ({report}, HEAD {detail['head']}, checked {detail.get('checked_at')})")
     else:
         print(f"sign-off: not current: {detail} ({report})")
-    return code
+    return result
 
 
 def run_sign_off(root, session):
@@ -107,13 +112,15 @@ def run_sign_off(root, session):
         done = subprocess.run([sys.executable, str(root / ".claude/hooks/sign-off.py")], cwd=root, capture_output=True,
                               text=True, input=json.dumps(event), timeout=300)
     except (OSError, subprocess.SubprocessError) as error:
-        # The hook removes the receipt before its checks, so the verdict that follows cannot be a pass from before.
+        # A check that did not run may not have moved the run marker: it is a finding, never a quiet pass.
         print(f"sign-off: the check could not run ({type(error).__name__})", file=sys.stderr)
-        return []
+        return [f"the check could not run ({type(error).__name__})"]
     sys.stderr.write(done.stderr)
+    findings = [line for line in done.stdout.splitlines() if line.strip()]
     if done.returncode:
         print(f"sign-off: the check failed (exit {done.returncode})", file=sys.stderr)
-    return [line for line in done.stdout.splitlines() if line.strip()]
+        findings.append(f"the check failed (exit {done.returncode})")
+    return findings
 
 
 def connect(root, url):

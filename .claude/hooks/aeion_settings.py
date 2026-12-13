@@ -134,6 +134,13 @@ def edited_log(session):
     return Path(tempfile.gettempdir()) / f"claude-edited-{session}"
 
 
+def sign_off_run(session):
+    """This session's run marker: the id of its latest factory sign-off run, beside the edited-files log and
+    outside .aeion/sign-off/, so a failure that keeps an older receipt in place cannot also keep the marker.
+    Its own prefix, so no session's seen log (claude-sign-off-<session>) shares its path."""
+    return Path(tempfile.gettempdir()) / f"claude-signoff-run-{session}"
+
+
 def edited_files(session):
     """The paths this session edited: an empty set without a log, None when the log cannot be read."""
     path = edited_log(session)
@@ -145,7 +152,9 @@ def edited_files(session):
 
 def sign_off_base(root, edited):
     """The commit the sign-off compares this session's edits against: where HEAD left the first base ref that
-    exists, "" when nothing was edited or no base ref exists, None when the edits or git cannot say."""
+    exists. "" only when nothing was edited. None when the edits cannot be read, or when files were edited and
+    git cannot name the base: no ref of SIGN_OFF_BASES exists, or git merge-base fails or prints nothing (an
+    orphan branch, a shallow clone without the common commit). No base is "cannot say", never "nothing changed"."""
     if edited is None:
         return None
     if not edited:
@@ -155,11 +164,12 @@ def sign_off_base(root, edited):
             found = subprocess.run(["git", "rev-parse", "--verify", "--quiet", ref], cwd=root, capture_output=True,
                                    text=True, timeout=30)
             if found.returncode == 0:
-                return subprocess.run(["git", "merge-base", "HEAD", ref], cwd=root, capture_output=True, text=True,
-                                      timeout=30).stdout.strip()
+                done = subprocess.run(["git", "merge-base", "HEAD", ref], cwd=root, capture_output=True, text=True,
+                                      timeout=30)
+                return (done.stdout.strip() or None) if done.returncode == 0 else None
     except (OSError, subprocess.SubprocessError):
         return None
-    return ""
+    return None
 
 
 def sign_off_inputs(root, session):
@@ -173,9 +183,10 @@ def sign_off_inputs(root, session):
 
 
 def sign_off_check(root, session):
-    """(0, receipt) when this session's factory receipt passed for every input as it is now, else (1, reason):
-    missing, other session, needs_fix, stale: HEAD moved, stale: edited files changed, stale: base moved or
-    stale: tree changed. session is a valid id."""
+    """(0, receipt) when this session's factory receipt was written by its latest run and passed for every input
+    as it is now, else (1, reason): missing, other session, needs_fix, stale: not the latest check (the run
+    marker is missing, unreadable or names another run), stale: HEAD moved, stale: edited files changed,
+    stale: base moved or stale: tree changed. session is a valid id."""
     path = Path(root) / sign_off_report(session)
     try:
         receipt = json.loads(path.read_text(encoding="utf-8"))
@@ -187,6 +198,13 @@ def sign_off_check(root, session):
         return 1, "other session"
     if receipt.get("status") != "pass":
         return 1, "needs_fix"
+    # A later run that could not replace this receipt still moved the marker: its verdict, not this one, counts.
+    try:
+        run = sign_off_run(session).read_text(encoding="utf-8").strip()
+    except (OSError, ValueError):
+        run = ""
+    if not run or receipt.get("run") != run:
+        return 1, "stale: not the latest check"
     # An input that cannot be computed, now or then, never matches.
     current, _ = sign_off_inputs(root, session)
     for key, reason in (("head", "stale: HEAD moved"), ("edited", "stale: edited files changed"),

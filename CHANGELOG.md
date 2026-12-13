@@ -12,12 +12,15 @@ dates them at release time. Spec: knowledge/policies/engineering.md
   adding `factory-run` and `goldfish-spec` and muting human-only skills) and running `sign-off.py`
   headlessly with a machine-readable receipt per session, `.aeion/sign-off/<session>.json`, bound to
   every input of its verdict (`head`, working-tree `state`, a digest of the session's `edited` files
-  and the `base`) and removed before the checks run, so a failed check or write never leaves an older
-  pass, and a receipt that cannot be removed is a finding. `tools/aeion-settings sign-off <session>` is
-  its one read-only check: exit 0 only for this session's `pass` of the current inputs, else
-  `missing`, `other session`, `needs_fix` or `stale`. `tools/aeion-settings sign-off <session> --run`
+  and the `base`) and to the `run` id of the run that wrote it, removed before the checks run, so a
+  failed check or write never leaves an older pass, and a receipt that cannot be removed is a finding.
+  Edits with no base git can name (no base ref, an orphan branch, a shallow clone) are a finding, never
+  a pass. `tools/aeion-settings sign-off <session>` is its one read-only check: exit 0 only for this
+  session's `pass` from its latest run (the run marker) of the current inputs, else `missing`,
+  `other session`, `needs_fix` or `stale`. `tools/aeion-settings sign-off <session> --run`
   (factory profile only) runs the Stop hook's checks on demand, writes the receipt and prints the
-  findings without marking them seen, so the agent can fix and report before it stops.
+  findings without marking them seen, exiting 1 whenever that run reported one, so the agent can fix
+  and report before it stops.
 
 ## [4.5.2] - 2026-12-11
 
