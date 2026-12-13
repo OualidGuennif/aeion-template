@@ -499,6 +499,43 @@ class SettingsTests(unittest.TestCase):
         os.utime(repo / "f", ns=(tick, tick))
         self.assertNotEqual(settings.work_state(repo), state)
 
+    def test_work_state_sees_executable_mode_symlinks_and_staged_changes(self):
+        repo = self.repo()
+        # 1. Untracked script: flipping executable bit changes the fingerprint even with identical bytes.
+        script = repo / "run.sh"
+        script.write_text("#!/bin/sh\necho ok\n")
+        os.chmod(script, 0o755)
+        s_exec = settings.work_state(repo)
+        os.chmod(script, 0o644)
+        s_nonexec = settings.work_state(repo)
+        self.assertNotEqual(s_exec, s_nonexec)
+        # 2. Replacing an untracked regular file with a symlink whose target string equals the old bytes changes the fingerprint.
+        target = repo / "payload.txt"
+        target.write_text("payload.txt")
+        entry = repo / "link_or_file"
+        entry.write_text("payload.txt")
+        s_reg = settings.work_state(repo)
+        entry.unlink()
+        entry.symlink_to("payload.txt")
+        s_link = settings.work_state(repo)
+        self.assertNotEqual(s_reg, s_link)
+        entry.unlink()
+        target.unlink()
+        script.unlink()
+        # 3. Tracked file mode change is caught even if core.fileMode=false in repo config.
+        if os.name == "posix":
+            subprocess.run(["git", "config", "core.fileMode", "false"], cwd=repo, check=True)
+            s_clean = settings.work_state(repo)
+            os.chmod(repo / "a.py", 0o755)
+            self.assertNotEqual(settings.work_state(repo), s_clean)
+            os.chmod(repo / "a.py", 0o644)
+        # 4. Staged-only change (staged in index, then working tree reverted to HEAD) changes the fingerprint.
+        s_before_stage = settings.work_state(repo)
+        (repo / "a.py").write_text("a = 99\n")
+        subprocess.run(["git", "add", "a.py"], cwd=repo, check=True)
+        (repo / "a.py").write_text("a = 1\n")
+        self.assertNotEqual(settings.work_state(repo), s_before_stage)
+
     def test_sign_off_check_passes_only_a_current_pass_of_this_session(self):
         repo = self.repo()
         self.receipt(repo, "s1")

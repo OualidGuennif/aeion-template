@@ -15,6 +15,7 @@ import json
 import os
 import re
 import shutil
+import stat
 import subprocess
 import tempfile
 import time
@@ -83,12 +84,16 @@ def git_head(root):
 
 
 def work_state(root):
-    """A digest of the working tree relative to HEAD, or None when git cannot say: the tracked changes
-    (git diff HEAD --binary) and every untracked, non-ignored file by path and content hash, sorted.
+    """A digest of the working tree relative to HEAD, or None when git cannot say: tracked working-tree
+    and staged changes (git diff [HEAD / --cached HEAD] --binary, with file mode enforced on POSIX)
+    and every untracked, non-ignored entry by lstat kind (symlink target, regular/executable file bytes,
+    or nested dir), sorted.
     The ignored .aeion/ state is left out, so writing a receipt never changes the state it records.
     Read-only: git diff refreshes the index it reads, so it reads a copy outside .git."""
     root = Path(root)
     scope = ["--", ".", ":(exclude).aeion"]
+    diff_base = ["git", *(["-c", "core.fileMode=true"] if os.name == "posix" else []), "diff"]
+    diff_flags = ["--binary", "--no-color", "--no-ext-diff", "--no-textconv"]
     try:
         where = subprocess.run(["git", "rev-parse", "--path-format=absolute", "--git-path", "index"], cwd=root,
                                capture_output=True, text=True, timeout=30)
@@ -103,30 +108,40 @@ def work_state(root):
                 # No index yet: git reads an empty one, as it would in place.
                 pass
             env = {**os.environ, "GIT_INDEX_FILE": str(index)}
-            diff = subprocess.run(["git", "diff", "HEAD", "--binary", "--no-color", "--no-ext-diff", "--no-textconv",
-                                   *scope], cwd=root, env=env, capture_output=True, timeout=60)
+            diff = subprocess.run([*diff_base, "HEAD", *diff_flags, *scope], cwd=root, env=env,
+                                  capture_output=True, timeout=60)
+            staged = subprocess.run([*diff_base, "--cached", "HEAD", *diff_flags, *scope], cwd=root, env=env,
+                                    capture_output=True, timeout=60)
             others = subprocess.run(["git", "ls-files", "--others", "--exclude-standard", "-z", *scope], cwd=root,
                                     env=env, capture_output=True, timeout=60)
     except (OSError, subprocess.SubprocessError):
         return None
-    if diff.returncode or others.returncode:
+    if diff.returncode or staged.returncode or others.returncode:
         return None
-    digest = hashlib.sha256(b"tracked\0" + diff.stdout)
+    digest = hashlib.sha256(b"tracked\0" + diff.stdout + b"\0staged\0" + staged.stdout)
     for name in sorted(set(others.stdout.split(b"\0")) - {b""}):
         path = root / os.fsdecode(name)
         content = hashlib.sha256()
         try:
-            # A link is its target, a nested repository (listed as "dir/") its name: neither is followed.
-            if path.is_symlink():
+            st = os.lstat(path)
+            # A link is its target, a nested repository (listed as "dir/") its kind, a regular file its
+            # executable bit and bytes; symlinks are never followed, and special files fail closed.
+            if stat.S_ISLNK(st.st_mode):
+                kind = b"symlink"
                 content.update(os.fsencode(os.readlink(path)))
-            elif not name.endswith(b"/"):
+            elif name.endswith(b"/") or stat.S_ISDIR(st.st_mode):
+                kind = b"dir"
+            elif stat.S_ISREG(st.st_mode):
+                kind = b"exec" if (st.st_mode & 0o111) else b"file"
                 with open(path, "rb") as stream:
                     while chunk := stream.read(1_048_576):
                         content.update(chunk)
+            else:
+                return None
         except OSError:
             # A file that cannot be read cannot be vouched for.
             return None
-        digest.update(b"untracked\0" + name + b"\0" + content.digest())
+        digest.update(b"untracked\0" + kind + b"\0" + name + b"\0" + content.digest())
     return digest.hexdigest()
 
 
