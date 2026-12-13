@@ -8,6 +8,7 @@
 AEION_FRAMEWORK_URL overrides the address and AEION_PROFILE overrides the profile for one process
 tree (CI, a container, a sandbox, Orca); AEION_FRAMEWORK_TOKEN, never stored, is sent to a gateway.
 A file that cannot be read fails closed: the gate enforces, framework mode is off, profile is human."""
+import errno
 import hashlib
 import http.client
 import ipaddress
@@ -62,6 +63,49 @@ def req_ids(text):
             ids.append(found.group(1))
             position = found.end()
     return list(dict.fromkeys(ids))
+
+
+# Descriptor-relative calls open each folder of the receipt path without following a link (POSIX).
+RECEIPTS_WITHOUT_LINKS = (hasattr(os, "O_DIRECTORY") and hasattr(os, "O_NOFOLLOW")
+                          and {os.open, os.mkdir, os.unlink} <= os.supports_dir_fd)
+
+
+def open_receipts(root, create=False):
+    """A descriptor of the receipt folder, .aeion/sign-off under root, opened one folder at a time without
+    following a link, so no receipt is written, removed or read outside the repository, whatever .aeion or
+    sign-off points at. create makes a missing folder first. OSError when a folder is missing, a link or not a
+    folder, or on a system without descriptor-relative calls. The caller closes it."""
+    if not RECEIPTS_WITHOUT_LINKS:
+        raise OSError(errno.ENOTSUP, "this system cannot open a folder without following a link")
+    folder = os.open(root, os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        for name in Path(SIGN_OFF_REPORTS).parts:
+            if create:
+                try:
+                    os.mkdir(name, 0o755, dir_fd=folder)
+                except FileExistsError:
+                    pass
+            inner = os.open(name, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=folder)
+            os.close(folder)
+            folder = inner
+    except BaseException:
+        os.close(folder)
+        raise
+    return folder
+
+
+def read_receipt(root, session):
+    """This session's receipt as JSON, read inside the receipt folder without following a link, or None."""
+    try:
+        folder = open_receipts(root)
+        try:
+            handle = os.open(f"{session}.json", os.O_RDONLY | os.O_NOFOLLOW, dir_fd=folder)
+        finally:
+            os.close(folder)
+        with os.fdopen(handle, "r", encoding="utf-8") as stream:
+            return json.loads(stream.read())
+    except (OSError, ValueError):
+        return None
 
 
 def sign_off_report(session):
@@ -237,11 +281,7 @@ def sign_off_check(root, session):
     as it is now, else (1, reason): missing, other session, needs_fix, stale: not the latest check (the run
     marker is missing, unreadable or names another run), stale: HEAD moved, stale: edited files changed,
     stale: base moved, stale: tree changed or stale: handover changed. session is a valid id."""
-    path = Path(root) / sign_off_report(session)
-    try:
-        receipt = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return 1, "missing"
+    receipt = read_receipt(root, session)
     if not isinstance(receipt, dict):
         return 1, "missing"
     if receipt.get("session") != session:
@@ -259,8 +299,8 @@ def sign_off_check(root, session):
                         ("handover", "stale: handover changed")):
         if current[key] is None or receipt.get(key) != current[key]:
             return 1, reason
-    # Re-check the run marker and receipt presence after computing inputs so a concurrent run cannot slip past.
-    if _read_run_marker(session) != run or not path.is_file():
+    # Re-check the run marker and the receipt after computing inputs so a concurrent run cannot slip past.
+    if _read_run_marker(session) != run or read_receipt(root, session) != receipt:
         return 1, "stale: not the latest check"
     return 0, receipt
 

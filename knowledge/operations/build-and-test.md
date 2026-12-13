@@ -131,8 +131,14 @@ non-ignored file by path and content, leaving out `.aeion/`, read through a copy
 keeps its mtime so git's racy-entry check still applies; `edited`, a digest of this session's
 sorted edited-files log, whose path `aeion_settings.edited_log()` builds and the edit hooks write;
 `base`, the merge-base with the first of `origin/develop`, `develop`, `origin/main`, `main` that
-exists, empty only when nothing was edited). Only a session id of 1 to 100 letters, digits, `_` or `-`
-gets a receipt; any other id, or none, gets none. Each run first writes a fresh random id to the
+exists, empty only when nothing was edited; `handover`, `aeion_settings.handover_state()`, a digest of
+what the stale-handover check reads, this session's `work/handovers/<session>.md` and its checkpoint,
+both ignored and so outside `state`, with that check's verdict). Only a session id of 1 to 100 letters, digits, `_` or `-`
+gets a receipt; any other id, or none, gets none. The hook writes and removes the receipt, and the
+check reads it, only inside `.aeion/sign-off` opened one folder at a time without following a link
+(`aeion_settings.open_receipts()`): when `.aeion` or `.aeion/sign-off` is a link, no file it points at is
+written or removed, the stop names the failure and the check reads `missing`. A system without
+descriptor-relative calls (Windows) gets no receipt, so its check reads `missing`. Each run first writes a fresh random id to the
 session's run marker, `aeion_settings.sign_off_run()`, `claude-signoff-run-<session>` in the temp
 folder beside the edited-files log and outside `.aeion/sign-off/`, and records that id in its
 receipt; a marker it cannot write is a finding (`this check cannot be recorded`). The hook then
@@ -150,10 +156,12 @@ of the changes since that base that fails (its tree unreadable, as in a partial 
 the whole list are skipped. Session start names the receipt, its check and the
 on-demand run. The check is the one reader: `tools/aeion-settings sign-off <session> [--json]`,
 read-only, exits 0 only when the receipt exists, names this session, says `pass`, its `run` equals
-the run marker, and its `head`, `edited`, `base` and `state` equal the current ones; otherwise it
+the run marker, its `head`, `edited`, `base`, `state` and `handover` equal the current ones, and the
+marker still names its run and the receipt is still there once they are recomputed (a Stop or `--run`
+that started meanwhile wins); otherwise it
 exits 1 with `missing`, `other session`, `needs_fix`, `stale: not the latest check` (the marker is
 missing, unreadable or names another run), `stale: HEAD moved`, `stale: edited files changed`, `stale: base
-moved` or `stale: tree changed`, and 2 for a malformed id, which it never reads. An idle session
+moved`, `stale: tree changed` or `stale: handover changed`, and 2 for a malformed id, which it never reads. An idle session
 cannot stand in for one that has findings, and no receipt vouches for a state that changed after it.
 
 The Stop hook writes the receipt only as the session stops, too late for the agent to report it, so

@@ -628,6 +628,45 @@ class SettingsTests(unittest.TestCase):
         marker.write_text("", encoding="utf-8")
         self.assertEqual(self.check(repo, session).returncode, 1)
 
+    def test_a_receipt_reached_through_a_link_is_missing(self):
+        repo = self.repo()
+        session = f"linked-{os.getpid()}"
+        self.receipt(repo, session)
+        self.assertEqual(self.check(repo, session).returncode, 0)
+        # The same pass, reached through a link at .aeion or at .aeion/sign-off, is never read.
+        outside = self.root / "outside"
+        shutil.move(str(repo / ".aeion"), str(outside))
+        (repo / ".aeion").symlink_to(outside)
+        self.assertEqual(settings.sign_off_check(repo, session), (1, "missing"))
+        (repo / ".aeion").unlink()
+        (repo / ".aeion").mkdir()
+        (repo / ".aeion/sign-off").symlink_to(outside / "sign-off")
+        self.assertEqual(settings.sign_off_check(repo, session), (1, "missing"))
+
+    def test_a_run_that_starts_during_the_check_wins(self):
+        repo = self.repo()
+        session = f"race-{os.getpid()}"
+        self.receipt(repo, session)
+        self.assertEqual(settings.sign_off_check(repo, session)[0], 0)
+        real = settings.work_state
+
+        def a_stop_starts(root):
+            # A concurrent Stop or --run writes its marker first, while this check recomputes the inputs.
+            settings.sign_off_run(session).write_text("concurrent-run\n", encoding="utf-8")
+            return real(root)
+
+        with patch.object(settings, "work_state", side_effect=a_stop_starts):
+            self.assertEqual(settings.sign_off_check(repo, session), (1, "stale: not the latest check"))
+        # The same when that run has already removed the receipt the check read.
+        self.receipt(repo, session)
+
+        def a_stop_removes_the_receipt(root):
+            (Path(root) / settings.sign_off_report(session)).unlink()
+            return real(root)
+
+        with patch.object(settings, "work_state", side_effect=a_stop_removes_the_receipt):
+            self.assertEqual(settings.sign_off_check(repo, session), (1, "stale: not the latest check"))
+
     def test_edits_need_a_base_that_git_can_name(self):
         repo = self.repo()
         session = f"base-{os.getpid()}"

@@ -8,7 +8,7 @@ generated:
   at: 2026-11-12
 verified:
   - at: 2026-12-13
-    what: "tools/framework/tests/test_settings.py: 38 passed, covering the profile switch, skill_set, factory session-start output, a read-only work_state, the sign-off receipt check with its edited and base inputs, and --run refused in the human profile"
+    what: "tools/framework/tests/test_settings.py: 43 passed; .claude/hooks/test_hooks.py: 1087 passed, covering the profile switch, skill_set, factory session-start output, a read-only work_state, the sign-off receipt check with its edited and base inputs, and --run refused in the human profile"
   - at: 2026-11-13
     what: "tools/framework/tests/test_settings.py: 24 passed, including malformed URL refusals and a connect that clears a stale probe"
   - at: 2026-11-12
@@ -65,11 +65,13 @@ The same per-clone settings carry the doc gate's mode. Agents read the settings 
   switches the execution profile between interactive `human` (default) and headless `factory`.
 - `tools/aeion-settings skills [--json]`: prints the active and muted native skills for the active profile.
 - `tools/aeion-settings sign-off <session> [--json]`: read-only check of a factory session's sign-off
-  receipt ([build and test](../operations/build-and-test.md)): exit 0 only for this session's `pass`
+  receipt ([build and test](../operations/build-and-test.md)), read inside `.aeion/sign-off` without
+  following a link (`open_receipts()`): exit 0 only for this session's `pass`
   written by its latest run (its `run` equals the `sign_off_run()` marker) whose inputs,
-  `sign_off_inputs()` (HEAD, edited-files digest, base, `work_state()`), all equal the current ones;
+  `sign_off_inputs()` (HEAD, edited-files digest, base, `work_state()`, `handover_state()`), all equal the current ones
+  and the marker still names its run, with the receipt still there, after they are recomputed;
   exit 1 `missing`, `other session`, `needs_fix`, `stale: not the latest check`, `stale: HEAD moved`,
-  `stale: edited files changed`, `stale: base moved` or `stale: tree changed`; exit 2 for an id
+  `stale: edited files changed`, `stale: base moved`, `stale: tree changed` or `stale: handover changed`; exit 2 for an id
   outside `SESSION_ID`, read nothing.
 - `tools/aeion-settings sign-off <session> --run [--json]`: factory profile only. Runs
   `.claude/hooks/sign-off.py` now with a synthesized Stop event (`"on_demand": true`), which writes
@@ -97,7 +99,8 @@ The same per-clone settings carry the doc gate's mode. Agents read the settings 
   non-200 answer, an unsupported or missing version.
 - Session start prints `doc gate: <mode>; framework: ...` (plus `; profile: factory` and a one-line factory skill/headless sign-off summary naming this session's receipt `.aeion/sign-off/<session>.json` and its `tools/aeion-settings sign-off <session>` check, and the `--run` form to use before closing, when the `factory` profile is active, or a diagnostic if the profile setting is invalid).
 - The guards refuse an agent's write of `.aeion/settings.json` (Edit, Write, a redirection, a copy, an
-  interpreter) and an agent's `tools/aeion-settings doc-gate|framework|profile|--profile`; reading, showing, `skills` and `sign-off` (with `--run`, which writes only ignored `.aeion/sign-off/` state) stay open.
+  interpreter) and an agent's `tools/aeion-settings doc-gate|framework|profile|--profile`, `--profile` in any
+  prefix argparse would take (`--prof`), though the tool itself takes no abbreviated option; reading, showing, `skills` and `sign-off` (with `--run`, which writes only ignored `.aeion/sign-off/` state) stay open.
 - `axiom-api` prints the service's JSON answer on stdout, exit 0. The paged reads follow `next_cursor`
   up to `--pages` and merge the pages (`items`, `omissions`); a page left over is named on stderr with
   the command that continues it. A problem document prints `CODE (status): detail` on stderr, exit 1;

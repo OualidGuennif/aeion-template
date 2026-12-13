@@ -510,6 +510,8 @@ for command in ["tools/aeion-settings doc-gate off", "./tools/aeion-settings doc
                 "tools/aeion-settings --profile=factory", "./tools/aeion-settings --root . --profile factory",
                 "python3 tools/aeion-settings framework http://127.0.0.1:8787", "tools/aeion-settings framework off",
                 "tools/aeion-settings --root . framework", "sh -c 'tools/aeion-settings doc-gate off'",
+                "tools/aeion-settings --p factory", "tools/aeion-settings --prof factory",
+                "./tools/aeion-settings --pro=factory", "tools/aeion-settings --root . --profil human",
                 "echo '{\"doc_gate\": \"off\"}' > .aeion/settings.json", "printf x >> ./.aeion/settings.json",
                 "tee .aeion/settings.json < f", "cp f .aeion/settings.json", "sed -i '' s/enforce/off/ .aeion/settings.json",
                 "python3 -c \"open('.aeion/settings.json','w').write('{}')\"", "mv f sub/.aeion/settings.json",
@@ -522,6 +524,7 @@ for command in ["tools/aeion-settings", "tools/aeion-settings skills", "tools/ae
                 "tools/aeion-settings sign-off factory-s1 --run", "./tools/aeion-settings sign-off factory-s1 --run --json",
                 "cat .aeion/settings.json", "grep -n doc_gate .aeion/settings.json",
                 "tools/aeion-settings --help", "git grep -n framework tools/aeion-settings",
+                "tools/aeion-settings --root=. skills", "tools/aeion-settings --root . sign-off factory-s1",
                 'git commit -m "tools/aeion-settings doc-gate off is the owner\'s"', "ls .aeion"]:
     expect(f"bash allow settings read: {command}", run_hook("guard-bash.py", {"command": command, "workdir": str(glob_dir)}), 0)
 for tool in ["Edit", "Write", "MultiEdit"]:
@@ -1220,6 +1223,32 @@ for path in (aeion_settings.edited_log(session), aeion_settings.sign_off_run(ses
              Path(tempfile.gettempdir()) / f"claude-sign-off-{session}"):
     path.unlink(missing_ok=True)
 shutil.rmtree(repo)
+
+# The receipt folder is opened without following a link: when .aeion or .aeion/sign-off points elsewhere, no
+# receipt there is removed or overwritten, the stop names the failure, and the reader finds no receipt.
+for linked in (".aeion", ".aeion/sign-off"):
+    repo = base_repo("main")
+    outside = Path(tempfile.mkdtemp())
+    session = f"linked-folder-{RUN}"
+    foreign = outside / "sign-off" / f"{session}.json" if linked == ".aeion" else outside / f"{session}.json"
+    foreign.parent.mkdir(exist_ok=True)
+    foreign.write_text('{"keep": true}\n')
+    (repo / ".aeion").mkdir(exist_ok=linked != ".aeion")
+    if linked == ".aeion":
+        (repo / ".aeion").rmdir()
+        (repo / ".aeion").symlink_to(outside)
+    else:
+        (repo / ".aeion/sign-off").symlink_to(outside)
+    held = base_stop(repo, session)
+    expect(f"sign-off: a linked {linked} blocks", held, 0, "the previous receipt could not be removed")
+    expect(f"sign-off: a linked {linked} says the receipt was not written", held, 0, stderr_has="sign-off: could not write")
+    if foreign.read_text() != '{"keep": true}\n' or len(list(foreign.parent.iterdir())) != 1:
+        failures.append(f"sign-off: wrote or removed a receipt through a linked {linked}: {sorted(foreign.parent.iterdir())}")
+    expect(f"sign-off: a receipt behind a linked {linked} is missing", base_check(repo, session), 1, "not current: missing")
+    for path in (aeion_settings.sign_off_run(session), Path(tempfile.gettempdir()) / f"claude-sign-off-{session}"):
+        path.unlink(missing_ok=True)
+    shutil.rmtree(outside)
+    shutil.rmtree(repo)
 
 # A plain project nested in another repository has no branch to compare: the reminder stays silent.
 parent = Path(tempfile.mkdtemp())

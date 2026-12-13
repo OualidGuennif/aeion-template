@@ -6,6 +6,12 @@ dates them at release time. Spec: knowledge/policies/engineering.md
 
 ## [Unreleased]
 
+- Fixed: the factory sign-off writes, removes and reads its receipt only inside `.aeion/sign-off`
+  opened one folder at a time without following a link, so a link at `.aeion` or `.aeion/sign-off`
+  (one tracked in a cloned repository, say) never overwrites or deletes a file outside the
+  repository; the stop names the failure and `tools/aeion-settings sign-off` reads `missing`.
+  The check also reads the receipt again after recomputing its inputs and refuses one that changed.
+
 ## [4.6.0] - 2026-12-13
 
 - Added: headless `factory` execution profile (`tools/aeion-settings --profile factory` /

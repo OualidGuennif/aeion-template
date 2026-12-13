@@ -9,7 +9,7 @@
     tools/aeion-settings sign-off SESSION [--json]
                                                   read-only: whether SESSION's factory receipt was written by
                                                   its latest run (the run marker) and passed for every input
-                                                  as it is now (HEAD, working tree, edits, base)
+                                                  as it is now (HEAD, working tree, edits, base, handover)
     tools/aeion-settings sign-off SESSION --run [--json]
                                                   factory profile only: run the Stop hook's checks now,
                                                   write SESSION's receipt and run marker as the hook does,

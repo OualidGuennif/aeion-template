@@ -11,7 +11,7 @@ branch without human-only work/current.md or CHANGELOG.md prompts, writes this s
 machine-readable JSON receipt to .aeion/sign-off/<session>.json and blocks once only on verifiable
 findings. Each run first writes a fresh run id to the session's run marker in the temp folder
 (aeion_settings.sign_off_run), then removes the receipt, and the receipt records that id and every input of
-its verdict (HEAD, working-tree state, edited-files log, base), so a receipt left behind by a failed check or
+its verdict (HEAD, working-tree state, edited-files log, base, handover), so a receipt left behind by a failed check or
 write never reads as current (tools/aeion-settings sign-off). If the marker and the receipt both fail in one
 run, the older receipt may still read as current; this run still blocks the stop and names the failure.
 When files were edited and git cannot name the base, or a git listing of the changes since it fails (its tree
@@ -39,12 +39,23 @@ DOC_PREFIXES = ("knowledge/", "work/", ".claude/", "tech-watch/")
 
 
 def remove_factory_report(report):
-    """Remove this session's receipt; whether none is left. A missing receipt is never a pass."""
+    """Remove this session's receipt; whether none is left. A missing receipt is never a pass. Only inside the
+    receipt folder opened without following a link: a link there is "cannot say", never a file removed elsewhere."""
     try:
-        (ROOT / report).unlink(missing_ok=True)
+        folder = aeion_settings.open_receipts(ROOT)
+    except FileNotFoundError:
         return True
     except OSError:
         return False
+    try:
+        os.unlink(Path(report).name, dir_fd=folder)
+        return True
+    except FileNotFoundError:
+        return True
+    except OSError:
+        return False
+    finally:
+        os.close(folder)
 
 
 def write_factory_report(report, payload):
@@ -52,23 +63,32 @@ def write_factory_report(report, payload):
     # An id that cannot name a file gets no receipt: a reader then finds none, which is never a pass.
     if report is None:
         return
-    path = ROOT / report
-    temporary = None
+    path, folder, temporary = Path(report), None, None
     try:
-        path.parent.mkdir(parents=True, exist_ok=True)
+        # Inside the receipt folder opened without following a link: no receipt lands outside the repository.
+        folder = aeion_settings.open_receipts(ROOT, create=True)
         # A leftover temporary file never ends in .json, so it is never read as a receipt.
-        handle, temporary = tempfile.mkstemp(dir=path.parent, prefix=f".{path.stem}-", suffix=".tmp")
+        name = f".{path.stem}-{secrets.token_hex(8)}.tmp"
+        handle = os.open(name, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o644, dir_fd=folder)
+        temporary = name
         with os.fdopen(handle, "w", encoding="utf-8") as stream:
+            # Readable as before, whatever the umask.
+            os.fchmod(stream.fileno(), 0o644)
             json.dump(payload, stream, indent=2, sort_keys=True)
             stream.write("\n")
-        os.chmod(temporary, 0o644)
-        os.replace(temporary, path)
+        os.replace(temporary, path.name, src_dir_fd=folder, dst_dir_fd=folder)
     except OSError as error:
         if temporary:
-            Path(temporary).unlink(missing_ok=True)
+            try:
+                os.unlink(temporary, dir_fd=folder)
+            except OSError:
+                pass
         # The receipt is bound to the state it checked, so one that stays behind reads as stale, never current.
         left = "no receipt is left" if remove_factory_report(report) else "an older receipt may remain"
         print(f"sign-off: could not write {report} ({type(error).__name__}); {left}", file=sys.stderr)
+    finally:
+        if folder is not None:
+            os.close(folder)
 
 
 def git(*args):
