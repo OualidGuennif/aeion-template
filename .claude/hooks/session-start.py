@@ -98,8 +98,12 @@ else:
     # The last commits.
     lines.append("last commits:")
     lines += ["  " + s for s in out("git", "log", "-5", "--oneline")]
-# The owner's settings: what the doc gate does before an edit, and whether the spec comes from aeion-framework.
+# This session's own files, its handover and its factory sign-off receipt, are named by its id.
+session = event.get("session_id") if isinstance(event, dict) else None
+session = session if isinstance(session, str) and aeion_settings.SESSION_ID.fullmatch(session) else None
+# The owner's settings: doc gate, execution profile (human vs factory), and aeion-framework address.
 gate, gate_problem = aeion_settings.doc_gate(ROOT)
+prof, _, prof_problem = aeion_settings.profile(ROOT)
 url, _, framework_problem = aeion_settings.framework(ROOT)
 if framework_problem:
     framework = f"off ({framework_problem})"
@@ -112,14 +116,26 @@ else:
     # Committed @req annotations say this project is specified with aeion-framework; this clone is not connected.
     if aeion_settings.annotated(ROOT):
         framework += "; this code carries @req IDs: the owner connects it with tools/aeion-settings framework"
-lines.append(f"doc gate: {gate}" + (f" ({gate_problem})" if gate_problem else "") + f"; framework: {framework}")
+settings_line = f"doc gate: {gate}" + (f" ({gate_problem})" if gate_problem else "") + f"; framework: {framework}"
+if prof == "factory" or prof_problem:
+    settings_line += f"; profile: {prof}" + (f" ({prof_problem})" if prof_problem else "")
+lines.append(settings_line)
+if prof == "factory":
+    skills = aeion_settings.skill_set(ROOT, "factory")
+    muted = ", ".join(skills["muted"]) or "none"
+    # The agent reads only its own receipt; without a usable id there is none, so it is never signed off.
+    report = aeion_settings.sign_off_report(session)
+    receipt = (f"{report}, this session's receipt only; check: tools/aeion-settings sign-off {session}" if report
+               else "no receipt: this session's id is missing or unusable")
+    run = f"; before closing run the checks now: tools/aeion-settings sign-off {session} --run" if report else ""
+    lines.append(f"factory profile: headless sign-off ({receipt}){run}; "
+                 f"use factory-run/goldfish-spec; skip human skills ({muted})")
 # Handovers: skeletons nobody filled are pruned after a week; this session's own one says when it is behind.
 # Before the task list, so the 25-line cap trims tasks, never a stale recovery pointer.
 pruned = handovers.prune(ROOT)
 if pruned:
     lines.append(f"handovers: removed {pruned} unfilled skeleton(s) older than {handovers.PRUNE_DAYS} days")
-session = event.get("session_id") if isinstance(event, dict) else None
-if isinstance(session, str) and re.fullmatch(r"[A-Za-z0-9_-]{1,100}", session):
+if session:
     moved = handovers.behind(ROOT, handovers.folder(ROOT) / f"{session}.md")
     if moved:
         lines.append(f"handover: work/handovers/{session}.md is behind ({' and '.join(moved)} moved after it was "

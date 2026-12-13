@@ -22,6 +22,8 @@ sources:
     title: "session-start.py, which names this doc as its spec"
   - resource: ../../.claude/hooks/sign-off.py
     title: "sign-off.py, which names this doc as its spec"
+  - resource: ../../tools/aeion-settings
+    title: "aeion-settings sign-off, the factory receipt check"
   - resource: ../../tools/claude-plugins/deno-lsp/scripts/deno-lsp
     title: "deno-lsp, which names this doc as its spec"
   - resource: ../../tools/claude-plugins/native-lsp/scripts/jdtls-launch
@@ -110,11 +112,60 @@ handover is behind ([context safety](context-safety.md)); the Stop sign-off says
 
 The flow mode is a per-clone Git setting, read from the repository's local config only
 (`git config --local`; includes and the global config do not count). Local mode is the default
-(unset, or any value but `team`): commits stay local, the Stop sign-off reminder is silent, pre-push
-lets the user's push through, and the safety guards (secrets, Git hook and force-push bypasses, large
-dumps) stay on. `git config aeion.mode team` turns on the team flow: it works on `develop`, records a
-review before each push of it and reaches `main` only through a reviewed release pull request with
-green CI. `git config --unset aeion.mode` returns to local mode.
+(unset, or any value but `team`): commits stay local, the Stop sign-off reminder is silent in the
+default `human` profile, pre-push lets the user's push through, and the safety guards (secrets, Git
+hook and force-push bypasses, large dumps) stay on. `git config aeion.mode team` turns on the team
+flow: it works on `develop`, records a review before each push of it and reaches `main` only through
+a reviewed release pull request with green CI. `git config --unset aeion.mode` returns to local mode.
+
+In the `factory` execution profile (`tools/aeion-settings --profile factory` or `AEION_PROFILE=factory`),
+the Stop sign-off hook runs headlessly on any active git branch without requiring `aeion.mode team`,
+skips human-only `work/current.md`, `CHANGELOG.md` and interactive browser prompts, still enforces
+stale-handover, `doc-links` and new top-level folder checks, and writes each session's own
+machine-readable JSON receipt to `.aeion/sign-off/<session>.json` (including `session`,
+`ui_files_changed`, `status`, `checked_at`, UTC, for humans only, `run`, the id of the run that
+wrote it, and every input of its verdict,
+from `aeion_settings.sign_off_inputs()`: `head`, the commit `git rev-parse HEAD` named; `state`,
+`aeion_settings.work_state()`, a digest of the tracked changes against HEAD and of every untracked,
+non-ignored file by path and content, leaving out `.aeion/`, read through a copy of the index that
+keeps its mtime so git's racy-entry check still applies; `edited`, a digest of this session's
+sorted edited-files log, whose path `aeion_settings.edited_log()` builds and the edit hooks write;
+`base`, the merge-base with the first of `origin/develop`, `develop`, `origin/main`, `main` that
+exists, empty only when nothing was edited). Only a session id of 1 to 100 letters, digits, `_` or `-`
+gets a receipt; any other id, or none, gets none. Each run first writes a fresh random id to the
+session's run marker, `aeion_settings.sign_off_run()`, `claude-signoff-run-<session>` in the temp
+folder beside the edited-files log and outside `.aeion/sign-off/`, and records that id in its
+receipt; a marker it cannot write is a finding (`this check cannot be recorded`). The hook then
+removes the session's receipt before any check runs, and again if its write fails (saying so in one stderr line), so a failed check or write
+never leaves an older pass standing; a receipt it cannot remove is a finding (`the previous receipt
+could not be removed; this check cannot be recorded`), and one that survives no longer names the
+latest run, so it is never current. If the marker and the receipt both fail in one run, the older
+receipt reads as current while all its inputs are unchanged, and that run still blocks the stop and
+names the failure. An edited-files log it cannot read is a finding too. When the session edited files,
+a base is required: no base ref, or a `git merge-base` that fails or prints nothing (an orphan branch,
+a shallow clone without the common commit), is the finding `git could not name the base ...: fetch the
+base branch or its history`, never an empty change; human team mode is told it once. A git listing
+of the changes since that base that fails (its tree unreadable, as in a partial clone) is the finding
+`git could not list the changes since the base ...`, never an empty change, and the checks that need
+the whole list are skipped. Session start names the receipt, its check and the
+on-demand run. The check is the one reader: `tools/aeion-settings sign-off <session> [--json]`,
+read-only, exits 0 only when the receipt exists, names this session, says `pass`, its `run` equals
+the run marker, and its `head`, `edited`, `base` and `state` equal the current ones; otherwise it
+exits 1 with `missing`, `other session`, `needs_fix`, `stale: not the latest check` (the marker is
+missing, unreadable or names another run), `stale: HEAD moved`, `stale: edited files changed`, `stale: base
+moved` or `stale: tree changed`, and 2 for a malformed id, which it never reads. An idle session
+cannot stand in for one that has findings, and no receipt vouches for a state that changed after it.
+
+The Stop hook writes the receipt only as the session stops, too late for the agent to report it, so
+`tools/aeion-settings sign-off <session> --run [--json]` runs the same hook now, with a synthesized
+Stop event carrying `"on_demand": true`: the hook writes the receipt exactly as at a stop, prints
+every finding (`finding: ...`, or a `findings` list in JSON) instead of blocking, and marks none as
+seen, so the real Stop still blocks once on them. The command then prints the read-only check's
+verdict and returns it, or 1 whenever this run reported a finding (a hook that could not run or
+failed is one), even if the receipt reads current. It writes only ignored `.aeion/` state, never the owner's settings, and the guards
+allow it. In the human profile it refuses with exit 2 and one line, and writes nothing. `factory-run`
+and `goldfish-spec` run it, fix its findings until it exits 0, put its output in the report, then
+stop; the Stop hook re-checks at the stop.
 
 ## Language servers
 
@@ -136,7 +187,7 @@ require Python 3.12+ excluding 3.14.1. `knowledge-check` also validates public r
 
 ## Passive pool checks
 
-The eighteen native skills are checked by `tools/skills/lint`: `name` against its folder, a
+The native skills under `.agents/skills/` are checked by `tools/skills/lint`: `name` against its folder, a
 description of at most 1024 characters that names its trigger, a body of at most 150 lines and no
 duplicate name; `tools/skills/tests/test_lint.py` is in `tools/template-tests`.
 

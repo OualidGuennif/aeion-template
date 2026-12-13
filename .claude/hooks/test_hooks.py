@@ -14,6 +14,8 @@ from pathlib import Path
 
 HOOKS = Path(__file__).resolve().parent
 ROOT = HOOKS.parents[1]
+sys.path.insert(0, str(HOOKS))
+import aeion_settings  # noqa: E402
 RUN = str(abs(hash(tempfile.mkdtemp())))
 failures, passes = [], 0
 
@@ -504,6 +506,8 @@ expect("bash allow: find prunes .git", run_hook("guard-bash.py", {"command": "fi
 expect("path allow: Read of .git/config", run_hook("guard-path.py", {"file_path": "/repo/.git/config"}, tool_name="Read"), 0)
 # The doc gate and the framework address are the owner's: the agent reads them, never writes them.
 for command in ["tools/aeion-settings doc-gate off", "./tools/aeion-settings doc-gate warn",
+                "tools/aeion-settings profile factory", "tools/aeion-settings --profile factory",
+                "tools/aeion-settings --profile=factory", "./tools/aeion-settings --root . --profile factory",
                 "python3 tools/aeion-settings framework http://127.0.0.1:8787", "tools/aeion-settings framework off",
                 "tools/aeion-settings --root . framework", "sh -c 'tools/aeion-settings doc-gate off'",
                 "echo '{\"doc_gate\": \"off\"}' > .aeion/settings.json", "printf x >> ./.aeion/settings.json",
@@ -513,7 +517,10 @@ for command in ["tools/aeion-settings doc-gate off", "./tools/aeion-settings doc
                 "echo x > .AEION/Settings.json"]:
     expect(f"bash deny settings write: {command}", run_hook("guard-bash.py", {"command": command, "workdir": str(glob_dir)}), 2,
            stderr_has="tools/aeion-settings")
-for command in ["tools/aeion-settings", "cat .aeion/settings.json", "grep -n doc_gate .aeion/settings.json",
+for command in ["tools/aeion-settings", "tools/aeion-settings skills", "tools/aeion-settings skills --json",
+                "tools/aeion-settings sign-off factory-s1", "./tools/aeion-settings sign-off factory-s1 --json",
+                "tools/aeion-settings sign-off factory-s1 --run", "./tools/aeion-settings sign-off factory-s1 --run --json",
+                "cat .aeion/settings.json", "grep -n doc_gate .aeion/settings.json",
                 "tools/aeion-settings --help", "git grep -n framework tools/aeion-settings",
                 'git commit -m "tools/aeion-settings doc-gate off is the owner\'s"', "ls .aeion"]:
     expect(f"bash allow settings read: {command}", run_hook("guard-bash.py", {"command": command, "workdir": str(glob_dir)}), 0)
@@ -750,15 +757,20 @@ if uncovered.stdout.strip():
 fake_check(linker, "print('knowledge/a doc.md')\n")
 hint = run_hook("after-edit.py", {"file_path": str(source)}, cwd=after, session_id=after_session)
 expect("after-edit: a spaced doc is one hint", hint, 0, "covered by knowledge/a doc.md")
+# The sign-off reads the edited files where after-edit wrote them: one path, built by aeion_settings.edited_log.
+logged = aeion_settings.edited_log(after_session)
+if not logged.is_file() or "source.py" not in logged.read_text().splitlines():
+    failures.append(f"after-edit did not record its edit where the sign-off reads it: {logged}")
 for prefix in ("claude-edited-", "claude-doc-hint-"):
     (Path(tempfile.gettempdir()) / f"{prefix}{after_session}").unlink(missing_ok=True)
 shutil.rmtree(after)
 
 # sign-off: in a throwaway repo, a code change without its doc blocks once, then passes.
 tmp = Path(tempfile.mkdtemp())
-for rel in (".claude/hooks/sign-off.py", ".claude/hooks/secret_names.py", ".claude/hooks/project_files.py",
-            ".claude/hooks/handovers.py",
-            "tools/knowledge/doc-links"):
+SIGN_OFF_FILES = (".claude/hooks/sign-off.py", ".claude/hooks/secret_names.py", ".claude/hooks/project_files.py",
+                  ".claude/hooks/handovers.py", ".claude/hooks/aeion_settings.py",
+                  "tools/knowledge/doc-links", "tools/aeion-settings")
+for rel in SIGN_OFF_FILES:
     (tmp / rel).parent.mkdir(parents=True, exist_ok=True)
     shutil.copy(ROOT / rel, tmp / rel)
 (tmp / "knowledge/components").mkdir(parents=True)
@@ -844,6 +856,370 @@ local_result = stop("local")
 expect("sign-off: local mode passes", local_result, 0)
 if '"block"' in local_result.stdout:
     failures.append("sign-off blocked in local mode")
+
+# Factory profile: runs headlessly even without aeion.mode team, skips work/current.md and CHANGELOG.md,
+# still checks doc-links and writes this session's own machine-readable .aeion/sign-off/<session>.json receipt.
+with (Path(tempfile.gettempdir()) / f"claude-edited-factory-{RUN}").open("a") as f:
+    f.write("src/a.ts\nsrc/Screen.tsx\n")
+factory_env = {**os.environ, "AEION_PROFILE": "factory"}
+
+
+def factory_stop(session):
+    return subprocess.run([sys.executable, str(tmp / ".claude/hooks/sign-off.py")], cwd=tmp, capture_output=True,
+                          text=True, env=factory_env,
+                          input=json.dumps({"session_id": f"{session}-{RUN}", "stop_hook_active": False}))
+
+
+def receipt(session):
+    path = tmp / f".aeion/sign-off/{session}-{RUN}.json"
+    return json.loads(path.read_text(encoding="utf-8")) if path.is_file() else None
+
+
+factory_result = factory_stop("factory")
+expect("sign-off: factory profile runs headlessly without team mode", factory_result, 0, "Headless factory sign-off")
+expect("sign-off: factory profile still checks doc-links", factory_result, 0, "knowledge/components/x.md")
+expect("sign-off: factory block names this session's receipt", factory_result, 0, f".aeion/sign-off/factory-{RUN}.json")
+if "work/current.md" in factory_result.stdout or "CHANGELOG.md" in factory_result.stdout:
+    failures.append(f"sign-off factory emitted human-only ritual findings: {factory_result.stdout}")
+report = receipt("factory")
+if report is None:
+    failures.append(f"sign-off factory did not write .aeion/sign-off/factory-{RUN}.json")
+else:
+    if report.get("profile") != "factory" or report.get("status") != "needs_fix" or report.get("session") != f"factory-{RUN}":
+        failures.append(f"sign-off factory report unexpected status or session: {report}")
+    if report.get("ui_files_changed") != ["src/Screen.tsx"]:
+        failures.append(f"sign-off factory report missed ui_files_changed: {report}")
+# Second factory stop passes (seen deduplication), and its receipt still says needs_fix.
+if '"block"' in factory_stop("factory").stdout:
+    failures.append("sign-off factory blocked twice on the same findings")
+if (receipt("factory") or {}).get("status") != "needs_fix":
+    failures.append("sign-off factory second stop lost the needs_fix receipt")
+# An idle factory session (no code edited) writes its own status=pass receipt and leaves the other one alone.
+expect("sign-off: idle factory session passes", factory_stop("factory-idle"), 0)
+idle_report = receipt("factory-idle") or {}
+if idle_report.get("status") != "pass" or idle_report.get("session") != f"factory-idle-{RUN}":
+    failures.append(f"sign-off factory idle receipt was not its own status=pass: {idle_report}")
+busy_report = receipt("factory") or {}
+if busy_report.get("status") != "needs_fix" or busy_report.get("session") != f"factory-{RUN}":
+    failures.append(f"sign-off factory idle session overwrote another session's needs_fix receipt: {busy_report}")
+
+
+# The reader: tools/aeion-settings sign-off <session> exits 0 only for this session's pass of the tree as it is.
+def sign_off_check(session):
+    return subprocess.run([sys.executable, str(tmp / "tools/aeion-settings"), "sign-off", f"{session}-{RUN}"], cwd=tmp,
+                          capture_output=True, text=True, env=factory_env)
+
+
+def work_state():
+    return subprocess.run([sys.executable, "-c", "import sys, aeion_settings; print(aeion_settings.work_state(sys.argv[1]))",
+                           str(tmp)], cwd=tmp / ".claude/hooks", capture_output=True, text=True).stdout.strip()
+
+
+if not all(idle_report.get(field) for field in ("head", "state", "checked_at")):
+    failures.append(f"sign-off factory receipt is not bound to HEAD and the tree it checked: {idle_report}")
+# Writing the receipt inside .aeion/ never changes the state it records, here where .aeion/ is not even ignored.
+expect("sign-off: an idle factory pass is current", sign_off_check("factory-idle"), 0, "sign-off: pass, current")
+expect("sign-off: a needs_fix receipt is not current", sign_off_check("factory"), 1, "not current: needs_fix")
+# The previous receipt goes before any check: a blocking stop leaves the new needs_fix one, bound to the new state.
+forged = tmp / f".aeion/sign-off/forged-{RUN}.json"
+forged.write_text(json.dumps({"session": f"forged-{RUN}", "status": "pass", "head": idle_report.get("head"),
+                              "state": "0" * 64}), encoding="utf-8")
+with (Path(tempfile.gettempdir()) / f"claude-edited-forged-{RUN}").open("a") as f:
+    f.write("src/a.ts\n")
+expect("sign-off: a blocking factory stop replaces an older pass", factory_stop("forged"), 0, '"decision": "block"')
+forged_report = receipt("forged") or {}
+if forged_report.get("status") != "needs_fix" or forged_report.get("state") != work_state():
+    failures.append(f"sign-off factory kept an older receipt instead of the one its checks wrote: {forged_report}")
+# Regression: a current pass, then the tree changes and the next write fails. The older pass never reads as current.
+expect("sign-off: a regress session passes first", factory_stop("regress"), 0)
+expect("sign-off: its pass is current", sign_off_check("regress"), 0)
+(tmp / "src/a.ts").write_text("export const a = 3;\n")
+with (Path(tempfile.gettempdir()) / f"claude-edited-regress-{RUN}").open("a") as f:
+    f.write("src/a.ts\n")
+if os.geteuid() == 0:
+    print("skip: sign-off unwritable receipt folder (root writes anyway)")
+else:
+    (tmp / ".aeion/sign-off").chmod(0o555)
+    try:
+        failed_write = factory_stop("regress")
+    finally:
+        (tmp / ".aeion/sign-off").chmod(0o755)
+    expect("sign-off: a failed receipt write says so", failed_write, 0, stderr_has="sign-off: could not")
+    after = sign_off_check("regress")
+    expect("sign-off: an older pass after a failed write is not current", after, 1)
+    if not ("not current: stale" in after.stdout or "not current: missing" in after.stdout):
+        failures.append(f"sign-off reader accepted or misreported an older pass: {after.stdout!r}")
+# A write that fails where removal works (the final rename refused, as on a full disk) leaves no receipt, as root too.
+FAILING_RENAME = ("import errno, os, runpy, sys\n"
+                  "def refuse(*args, **kwargs):\n"
+                  "    raise OSError(errno.ENOSPC, 'No space left on device')\n"
+                  "os.replace = refuse\n"
+                  "runpy.run_path(sys.argv[1], run_name='__main__')\n")
+expect("sign-off: a limited session passes first", factory_stop("limited"), 0)
+expect("sign-off: its pass is current", sign_off_check("limited"), 0)
+(tmp / "src/new.txt").write_text("new\n")
+limited = subprocess.run([sys.executable, "-c", FAILING_RENAME, str(tmp / ".claude/hooks/sign-off.py")], cwd=tmp,
+                         capture_output=True, text=True, env=factory_env,
+                         input=json.dumps({"session_id": f"limited-{RUN}", "stop_hook_active": False}))
+expect("sign-off: a failed write leaves no receipt", limited, 0, stderr_has="no receipt is left")
+expect("sign-off: no receipt is missing, never a pass", sign_off_check("limited"), 1, "not current: missing")
+(tmp / "src/new.txt").unlink()
+# A stop that crashes after its checks, past any cleanup, still leaves no older pass: it went before the checks.
+CRASHING_WRITE = ("import json, runpy, sys\n"
+                  "def crash(*args, **kwargs):\n"
+                  "    raise RuntimeError('crashed while writing')\n"
+                  "json.dump = crash\n"
+                  "runpy.run_path(sys.argv[1], run_name='__main__')\n")
+expect("sign-off: a crashing session passes first", factory_stop("crashing"), 0)
+crashed = subprocess.run([sys.executable, "-c", CRASHING_WRITE, str(tmp / ".claude/hooks/sign-off.py")], cwd=tmp,
+                         capture_output=True, text=True, env=factory_env,
+                         input=json.dumps({"session_id": f"crashing-{RUN}", "stop_hook_active": False}))
+expect("sign-off: the injected crash happened", crashed, 1, stderr_has="crashed while writing")
+expect("sign-off: a crashed stop leaves no receipt", sign_off_check("crashing"), 1, "not current: missing")
+# The crash left its temporary file, which never ends in .json and so is never read as a receipt.
+for leftover in (tmp / ".aeion/sign-off").glob(f".crashing-{RUN}-*.tmp"):
+    leftover.unlink()
+# Regression: a current pass, then the session's edited-files log grows with no tree change, so the check
+# would now fail, and the receipt cannot be removed. The pass that survives names the old log: stale, never current.
+expect("sign-off: a grown session passes first", factory_stop("grown"), 0)
+expect("sign-off: its pass is current", sign_off_check("grown"), 0)
+grown_run = aeion_settings.sign_off_run(f"grown-{RUN}").read_text(encoding="utf-8")
+with aeion_settings.edited_log(f"grown-{RUN}").open("a") as f:
+    f.write("src/a.ts\n")
+if os.geteuid() == 0:
+    print("skip: sign-off receipt that cannot be removed (root removes anyway)")
+else:
+    (tmp / ".aeion/sign-off").chmod(0o555)
+    try:
+        grown = factory_stop("grown")
+    finally:
+        (tmp / ".aeion/sign-off").chmod(0o755)
+    expect("sign-off: a receipt that cannot be removed blocks", grown, 0, '"decision": "block"')
+    expect("sign-off: the block names the removal failure", grown, 0,
+           "the previous receipt could not be removed; this check cannot be recorded")
+    expect("sign-off: a surviving pass is not the latest check", sign_off_check("grown"), 1,
+           "not current: stale: not the latest check")
+    # The documented limit: the marker failed too and still names the old run. The inputs still refuse it.
+    aeion_settings.sign_off_run(f"grown-{RUN}").write_text(grown_run, encoding="utf-8")
+    expect("sign-off: a surviving pass after the edits grew is stale", sign_off_check("grown"), 1,
+           "not current: stale: edited files changed")
+
+
+# On demand: tools/aeion-settings sign-off <session> --run runs the Stop hook's checks now, in the factory profile only.
+def run_check(session, *extra, env=factory_env):
+    return subprocess.run([sys.executable, str(tmp / "tools/aeion-settings"), "sign-off", f"{session}-{RUN}", "--run",
+                           *extra], cwd=tmp, capture_output=True, text=True, env=env)
+
+
+with aeion_settings.edited_log(f"ondemand-{RUN}").open("a") as f:
+    f.write("src/a.ts\n")
+asked = run_check("ondemand")
+expect("sign-off --run: code with a stale doc needs a fix", asked, 1, "not current: needs_fix")
+expect("sign-off --run: prints the findings", asked, 1, "finding: RULE L3 src/a.ts changed")
+if (receipt("ondemand") or {}).get("status") != "needs_fix":
+    failures.append(f"sign-off --run did not write the needs_fix receipt: {receipt('ondemand')}")
+as_json = run_check("ondemand", "--json")
+try:
+    answer = json.loads(as_json.stdout)
+except ValueError:
+    answer = {}
+if as_json.returncode != 1 or answer.get("reason") != "needs_fix" or not any("src/a.ts" in f for f in answer.get("findings", [])):
+    failures.append(f"sign-off --run --json did not report its findings: {as_json.stdout!r}")
+# Nothing marked as seen: the real Stop still blocks once on the same findings, then not again.
+if (Path(tempfile.gettempdir()) / f"claude-sign-off-ondemand-{RUN}").exists():
+    failures.append("sign-off --run marked its findings as seen")
+expect("sign-off: the Stop after --run still blocks", factory_stop("ondemand"), 0, "RULE L3 src/a.ts changed")
+if '"block"' in factory_stop("ondemand").stdout:
+    failures.append("sign-off blocked twice after --run")
+# After the fix it passes, and the read-only check agrees.
+doc = tmp / "knowledge/components/x.md"
+original = doc.read_text()
+doc.write_text(original + "\nThe value is now documented.\n")
+fixed = run_check("ondemand")
+expect("sign-off --run: passes after the fix", fixed, 0, "sign-off: pass, current")
+if "finding:" in fixed.stdout:
+    failures.append(f"sign-off --run printed findings after the fix: {fixed.stdout!r}")
+expect("sign-off: the read-only check agrees after --run", sign_off_check("ondemand"), 0, "sign-off: pass, current")
+doc.write_text(original)
+# Regression: a current pass, then a run that cannot remove it with every input unchanged. That run reported a
+# finding, so the older pass is not its verdict: the reader and --run both refuse it.
+expect("sign-off: a latest session passes first", factory_stop("latest"), 0)
+expect("sign-off: its pass is current", sign_off_check("latest"), 0, "sign-off: pass, current")
+first_run = (receipt("latest") or {}).get("run")
+if not first_run or aeion_settings.sign_off_run(f"latest-{RUN}").read_text(encoding="utf-8").strip() != first_run:
+    failures.append(f"sign-off: the receipt and the run marker do not name the same run: {receipt('latest')}")
+if os.geteuid() == 0:
+    print("skip: sign-off receipt that cannot be removed with unchanged inputs (root removes anyway)")
+else:
+    (tmp / ".aeion/sign-off").chmod(0o555)
+    try:
+        kept = factory_stop("latest")
+        kept_check = sign_off_check("latest")
+        kept_run = run_check("latest")
+    finally:
+        (tmp / ".aeion/sign-off").chmod(0o755)
+    expect("sign-off: the run that cannot remove the pass blocks", kept, 0,
+           "the previous receipt could not be removed; this check cannot be recorded")
+    if (receipt("latest") or {}).get("run") != first_run:
+        failures.append(f"sign-off: the injected failure did not keep the older pass: {receipt('latest')}")
+    expect("sign-off: an older pass that a later run kept is not current", kept_check, 1,
+           "not current: stale: not the latest check")
+    expect("sign-off --run: a run with a finding exits non-zero", kept_run, 1, "finding: ")
+# It writes only this session's receipt in ignored .aeion/ state, never the owner's settings.
+if (tmp / ".aeion/settings.json").exists():
+    failures.append("sign-off --run wrote the owner's settings")
+# The human profile refuses it: exit 2, one line, nothing checked or written.
+with aeion_settings.edited_log(f"humanrun-{RUN}").open("a") as f:
+    f.write("src/a.ts\n")
+refused = run_check("humanrun", env={**os.environ, "AEION_PROFILE": "human"})
+expect("sign-off --run: refused in the human profile", refused, 2, stderr_has="factory profile only")
+if receipt("humanrun") is not None or refused.stdout or len(refused.stderr.strip().splitlines()) != 1:
+    failures.append(f"sign-off --run in the human profile wrote or said too much: {refused.stdout!r} {refused.stderr!r}")
+# Another session's file read under this id is refused; a malformed id is a usage error that reads nothing.
+shutil.copy(tmp / f".aeion/sign-off/factory-idle-{RUN}.json", tmp / f".aeion/sign-off/copied-{RUN}.json")
+expect("sign-off: another session's receipt is not this one's", sign_off_check("copied"), 1, "not current: other session")
+(tmp / f".aeion/sign-off/copied-{RUN}.json").unlink()
+expect("sign-off: a malformed id is a usage error", sign_off_check("../x"), 2)
+# An id that cannot name a file, or none at all, gets no receipt: never a path built from it, never a shared one.
+receipts = sorted((tmp / ".aeion/sign-off").iterdir())
+for label, event in (("a slash", {"session_id": "a/b"}), ("a parent step", {"session_id": ".."}),
+                     ("a space", {"session_id": "a b"}), ("over 100 chars", {"session_id": "x" * 101}),
+                     ("no id", {})):
+    result = subprocess.run([sys.executable, str(tmp / ".claude/hooks/sign-off.py")], cwd=tmp, capture_output=True,
+                            text=True, env=factory_env, input=json.dumps({**event, "stop_hook_active": False}))
+    expect(f"sign-off: factory session id with {label} exits 0", result, 0)
+    if sorted((tmp / ".aeion/sign-off").iterdir()) != receipts or (tmp / ".aeion/sign-off.json").exists():
+        failures.append(f"sign-off factory wrote a receipt for a session id with {label}")
+# No shared receipt and no leftover temporary file: only one <session>.json per session.
+stray = sorted(str(p.relative_to(tmp)) for p in (tmp / ".aeion").rglob("*")
+               if p.is_file() and (p.parent != tmp / ".aeion/sign-off" or p.suffix != ".json"))
+if stray:
+    failures.append(f"sign-off factory wrote files besides the per-session receipts: {stray}")
+for marker in Path(tempfile.gettempdir()).glob(f"claude-signoff-run-*-{RUN}"):
+    marker.unlink()
+for name in (f"claude-edited-factory-{RUN}", f"claude-sign-off-factory-{RUN}", f"claude-edited-forged-{RUN}",
+             f"claude-sign-off-forged-{RUN}", f"claude-edited-regress-{RUN}", f"claude-sign-off-regress-{RUN}",
+             f"claude-edited-grown-{RUN}", f"claude-sign-off-grown-{RUN}", f"claude-edited-ondemand-{RUN}",
+             f"claude-sign-off-ondemand-{RUN}", f"claude-edited-humanrun-{RUN}", f"claude-sign-off-latest-{RUN}"):
+    (Path(tempfile.gettempdir()) / name).unlink(missing_ok=True)
+
+
+# Edits need a base git can name: none is "cannot say", a needs_fix with its finding, never an empty pass.
+def base_repo(branch, orphan=False):
+    """A throwaway repository with the sign-off files, its only branch named branch; orphan: HEAD shares no commit."""
+    repo = Path(tempfile.mkdtemp())
+    for rel in SIGN_OFF_FILES:
+        (repo / rel).parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy(ROOT / rel, repo / rel)
+    (repo / "src").mkdir()
+    (repo / "src/a.ts").write_text("export const a = 1;\n")
+    steps = [["init", "-q", "-b", branch], ["add", "."], ["commit", "-qm", "base"]]
+    if orphan:
+        # checkout --orphan keeps the index, so the same files start a history of their own.
+        steps += [["checkout", "-q", "--orphan", "lone"], ["commit", "-qm", "lone"]]
+    for args in steps:
+        subprocess.run(git + args, cwd=repo, capture_output=True, check=True)
+    # A new size: an edit in the same timestamp tick as the commit is still seen by size alone.
+    (repo / "src/a.ts").write_text("export const a = 22;\n")
+    return repo
+
+
+def base_stop(repo, session, env=factory_env):
+    return subprocess.run([sys.executable, str(repo / ".claude/hooks/sign-off.py")], cwd=repo, capture_output=True,
+                          text=True, env=env, input=json.dumps({"session_id": session}))
+
+
+def base_check(repo, session):
+    return subprocess.run([sys.executable, str(repo / "tools/aeion-settings"), "sign-off", session], cwd=repo,
+                          capture_output=True, text=True, env=factory_env)
+
+
+BASE_FINDING = "git could not name the base this branch is compared against: this check cannot run; fetch the base"
+for label, orphan in (("no base ref", False), ("an orphan branch", True)):
+    repo = base_repo("main" if orphan else "trunk", orphan=orphan)
+    session = f"nobase-{RUN}"
+    aeion_settings.edited_log(session).write_text("src/a.ts\n")
+    expect(f"sign-off: {label} with edits blocks", base_stop(repo, session), 0, BASE_FINDING)
+    held = json.loads((repo / f".aeion/sign-off/{session}.json").read_text(encoding="utf-8"))
+    if held.get("status") != "needs_fix" or not any(BASE_FINDING in f for f in held.get("findings", [])):
+        failures.append(f"sign-off: {label} with edits wrote no needs_fix with the base finding: {held}")
+    expect(f"sign-off: {label} with edits is not current", base_check(repo, session), 1, "not current: needs_fix")
+    for path in (aeion_settings.edited_log(session), aeion_settings.sign_off_run(session),
+                 Path(tempfile.gettempdir()) / f"claude-sign-off-{session}"):
+        path.unlink(missing_ok=True)
+    if not orphan:
+        # With no edits there is nothing to compare: a repository without a base still passes.
+        idle = f"nobase-idle-{RUN}"
+        expect("sign-off: no base ref and no edits passes", base_stop(repo, idle), 0)
+        expect("sign-off: no base ref and no edits is current", base_check(repo, idle), 0, "sign-off: pass, current")
+        aeion_settings.sign_off_run(idle).unlink(missing_ok=True)
+        # Human team mode is told too, once, as a reminder.
+        subprocess.run(git + ["config", "aeion.mode", "team"], cwd=repo, capture_output=True, check=True)
+        human = f"nobase-human-{RUN}"
+        aeion_settings.edited_log(human).write_text("src/a.ts\n")
+        human_env = {**os.environ, "AEION_PROFILE": "human"}
+        expect("sign-off: team mode with edits and no base is told", base_stop(repo, human, human_env), 0,
+               BASE_FINDING)
+        if '"block"' in base_stop(repo, human, human_env).stdout:
+            failures.append("sign-off: team mode was told twice about the missing base")
+        for path in (aeion_settings.edited_log(human), Path(tempfile.gettempdir()) / f"claude-sign-off-{human}"):
+            path.unlink(missing_ok=True)
+    shutil.rmtree(repo)
+
+# A git listing that fails is "cannot say", never "no change": a needs_fix with its finding, never an empty pass.
+LISTING_FINDING = "git could not list the changes since the base: this check cannot run; fetch the base"
+repo = base_repo("main")
+(repo / "src/a.ts").write_text("export const a = 1;\n")
+(repo / "knowledge/components").mkdir(parents=True)
+(repo / "knowledge/components/x.md").write_text("---\ntype: Component\nsources:\n  - id: c\n    resource: ../../src/a.ts\n---\n")
+# Loose objects only: the base tree is one file that can go missing while its commit stays readable.
+for args in (["config", "gc.auto", "0"], ["add", "."], ["commit", "-qm", "doc"], ["checkout", "-qb", "feature"]):
+    subprocess.run(git + args, cwd=repo, capture_output=True, check=True)
+(repo / "src/a.ts").write_text("export const a = 22;\n")
+subprocess.run(git + ["commit", "-qam", "code"], cwd=repo, capture_output=True, check=True)
+session = f"unlisted-{RUN}"
+aeion_settings.edited_log(session).write_text("src/a.ts\n")
+# Readable, the committed code change without its doc is a needs_fix.
+expect("sign-off: a committed code change without its doc blocks", base_stop(repo, session), 0, '"decision": "block"')
+expect("sign-off: its needs_fix is not current", base_check(repo, session), 1, "not current: needs_fix")
+Path(tempfile.gettempdir(), f"claude-sign-off-{session}").unlink(missing_ok=True)
+tree = subprocess.run(git + ["rev-parse", "main^{tree}"], cwd=repo, capture_output=True, text=True, check=True).stdout.strip()
+(repo / ".git/objects" / tree[:2] / tree[2:]).unlink()
+named = [subprocess.run(git + args, cwd=repo, capture_output=True).returncode
+         for args in (["rev-parse", "--verify", "main"], ["merge-base", "HEAD", "main"])]
+if named != [0, 0]:
+    failures.append(f"sign-off: the base must stay named while its tree is missing: {named}")
+expect("sign-off: an unreadable base tree blocks", base_stop(repo, session), 0, LISTING_FINDING)
+held = json.loads((repo / f".aeion/sign-off/{session}.json").read_text(encoding="utf-8"))
+if held.get("status") != "needs_fix" or not any(LISTING_FINDING in f for f in held.get("findings", [])):
+    failures.append(f"sign-off: an unreadable base tree wrote no needs_fix with the listing finding: {held}")
+expect("sign-off: an unreadable base tree is not current", base_check(repo, session), 1, "not current: needs_fix")
+for path in (aeion_settings.edited_log(session), aeion_settings.sign_off_run(session),
+             Path(tempfile.gettempdir()) / f"claude-sign-off-{session}"):
+    path.unlink(missing_ok=True)
+shutil.rmtree(repo)
+# A failed ls-tree alone: the listing finding, never "every top-level folder is new".
+FAILING_LS_TREE = ("import runpy, subprocess, sys\n"
+                   "real = subprocess.run\n"
+                   "def run(args, *rest, **kwargs):\n"
+                   "    if list(args[:2]) == ['git', 'ls-tree']:\n"
+                   "        return subprocess.CompletedProcess(args, 128, '', 'fatal: not a tree object')\n"
+                   "    return real(args, *rest, **kwargs)\n"
+                   "subprocess.run = run\n"
+                   "runpy.run_path(sys.argv[1], run_name='__main__')\n")
+repo = base_repo("main")
+session = f"unlisted-tree-{RUN}"
+aeion_settings.edited_log(session).write_text("src/a.ts\n")
+no_tree = subprocess.run([sys.executable, "-c", FAILING_LS_TREE, str(repo / ".claude/hooks/sign-off.py")], cwd=repo,
+                         capture_output=True, text=True, env=factory_env, input=json.dumps({"session_id": session}))
+expect("sign-off: a failed ls-tree blocks with the listing finding", no_tree, 0, LISTING_FINDING)
+held = json.loads((repo / f".aeion/sign-off/{session}.json").read_text(encoding="utf-8"))
+if held.get("status") != "needs_fix" or any("new top-level" in f for f in held.get("findings", [])):
+    failures.append(f"sign-off: a failed ls-tree made every top-level folder new: {held}")
+for path in (aeion_settings.edited_log(session), aeion_settings.sign_off_run(session),
+             Path(tempfile.gettempdir()) / f"claude-sign-off-{session}"):
+    path.unlink(missing_ok=True)
+shutil.rmtree(repo)
 
 # A plain project nested in another repository has no branch to compare: the reminder stays silent.
 parent = Path(tempfile.mkdtemp())
