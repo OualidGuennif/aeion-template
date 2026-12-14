@@ -1237,6 +1237,12 @@ expect("sign-off: documented shell changes pass", base_stop(repo, shell), 0)
 expect("sign-off: their pass is current", base_check(repo, shell), 0, "sign-off: pass, current")
 (repo / "src/later.py").write_text("later = 1\n")
 expect("sign-off: a later shell file makes the pass stale", base_check(repo, shell), 1, "not current: stale: tree changed")
+# A doc the shell changed is examined too: a source it now names that does not exist is a finding, never a pass.
+(repo / "knowledge/components/x.md").write_text(
+    (repo / "knowledge/components/x.md").read_text().replace("resource: ../../src/a.ts",
+                                                             "resource: ../../src/a.ts\n  - id: g\n    resource: ../../src/gone.ts"))
+expect("sign-off: a doc the shell broke blocks", base_stop(repo, shell), 0, "RULE L2 knowledge/components/x.md:")
+expect("sign-off: its broken source is not current", base_check(repo, shell), 1, "not current: needs_fix")
 for path in (aeion_settings.sign_off_run(shell), Path(tempfile.gettempdir()) / f"claude-sign-off-{shell}"):
     path.unlink(missing_ok=True)
 # A session on the per-clone key of a harness without a native id or nonce (tools/agents/hook.py) is shared by every

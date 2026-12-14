@@ -193,10 +193,11 @@ if not code and not findings:
 if code:
     links = subprocess.run([sys.executable, str(ROOT / "tools/knowledge/doc-links"), "--diff", base, "--worktree"],
                            cwd=ROOT, capture_output=True, text=True, check=False)
-    # L1 names path:line, L2 the doc, L3 the changed file: keep the ones about this session's files.
+    # L1 names path:line, L2 the doc, L3 the changed file: keep the ones about the examined files, docs included
+    # (in the factory profile a doc the shell changed; in the human one, examined is within edited).
     findings += [line for line in links.stdout.splitlines() if any(
         line.startswith((f"RULE L1 {path}:", f"RULE L2 {path}:", f"RULE L3 {path} changed,"))
-        for path in set(code) | edited)]
+        for path in examined | edited)]
     if links.returncode and not any(line.startswith("RULE L") for line in links.stdout.splitlines()):
         findings.append("doc-links could not verify this change: run it directly and resolve the check error.")
     if not is_factory and complete:
