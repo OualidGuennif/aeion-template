@@ -22,9 +22,12 @@ dates them at release time. Spec: knowledge/policies/engineering.md
   another session may have replaced: a resumed session never reads or replaces another session's
   receipt. In the human profile its sign-off reminder sees only edits made after the resume (AEI-19).
 - Fixed: the factory sign-off keeps every `RULE` line `doc-links` prints (L1 to L4, any path), as CI
-  does, so a deleted source of an unchanged doc or a new L4 is a finding; a partly staged path (its
-  index version differs from the checked working tree) is a finding; and `doc-links --worktree` reads
-  the `Spec:` headers of untracked, non-ignored files too (AEI-19).
+  does, so a deleted source of an unchanged doc or a new L4 is a finding; when something is staged,
+  every path where the index tree differs from the working tree's (written by `git add -A` into a
+  temporary index, leaving out `.aeion/`) is a partly staged finding, so a doc removed from the index
+  but left untracked, a staged rename whose old path is back, a staged file deleted since or a mode
+  change is caught too; and `doc-links --worktree` reads the `Spec:` headers of untracked, non-ignored
+  files too (AEI-19).
 
 ## [4.6.1] - 2026-12-13
 

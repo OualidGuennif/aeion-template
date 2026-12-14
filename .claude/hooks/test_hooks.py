@@ -1153,6 +1153,8 @@ def base_repo(branch, orphan=False):
     (repo / "src").mkdir()
     (repo / "src/a.ts").write_text("export const a = 1;\n")
     (repo / ".gitattributes").write_text("/.claude export-ignore\n/tools export-ignore\n")
+    # As in the template: the hooks' bytecode is never part of a change.
+    (repo / ".gitignore").write_text("__pycache__/\n")
     steps = [["init", "-q", "-b", branch], ["add", "."], ["commit", "-qm", "base"]]
     if orphan:
         # checkout --orphan keeps the index, so the same files start a history of their own.
@@ -1172,6 +1174,12 @@ def base_stop(repo, session, env=factory_env):
 def base_check(repo, session):
     return subprocess.run([sys.executable, str(repo / "tools/aeion-settings"), "sign-off", session], cwd=repo,
                           capture_output=True, text=True, env=factory_env)
+
+
+def staged_findings(repo, session):
+    """The partly staged findings of this session's receipt."""
+    held = json.loads((repo / f".aeion/sign-off/{session}.json").read_text(encoding="utf-8"))
+    return [f for f in held.get("findings", []) if "is partly staged" in f]
 
 
 BASE_FINDING = "git could not name the base this branch is compared against: this check cannot run; fetch the base"
@@ -1236,8 +1244,12 @@ if held.get("status") != "needs_fix" or held.get("edited_code") != [
 if held.get("ui_files_changed") != ["src/View.tsx"]:
     failures.append(f"sign-off: an interface file written by the shell is missing from ui_files_changed: {held}")
 expect("sign-off: shell-only changes are not current", base_check(repo, shell), 1, "not current: needs_fix")
-# Documented, the same tree passes; a file the shell adds afterwards makes that receipt stale, never current.
+# With src/staged.py staged, a commit would leave out the unstaged and untracked shell files the checks read.
+if [f.split(" ")[0] for f in staged_findings(repo, shell)] != ["src/View.tsx", "src/a.ts"]:
+    failures.append(f"sign-off: shell files left out of a staged commit were not named: {staged_findings(repo, shell)}")
+# Documented and staged fully, the same tree passes; a file the shell adds afterwards makes that receipt stale.
 (repo / "knowledge/components/x.md").write_text((repo / "knowledge/components/x.md").read_text() + "\nDocumented.\n")
+subprocess.run(git + ["add", "-A"], cwd=repo, capture_output=True, check=True)
 expect("sign-off: documented shell changes pass", base_stop(repo, shell), 0)
 expect("sign-off: their pass is current", base_check(repo, shell), 0, "sign-off: pass, current")
 (repo / "src/later.py").write_text("later = 1\n")
@@ -1348,6 +1360,60 @@ expect("sign-off: a partly staged doc is not current", base_check(repo, session)
 subprocess.run(git + ["add", "knowledge/components/x.md"], cwd=repo, capture_output=True, check=True)
 expect("sign-off: a fully staged doc passes", base_stop(repo, session), 0)
 expect("sign-off: its pass is current", base_check(repo, session), 0, "sign-off: pass, current")
+forget_session(session)
+shutil.rmtree(repo)
+
+# The index tree is compared with the working tree's exactly, not through git diff, which never lists an untracked
+# path: a doc removed from the index and left untracked is checked in the working tree but missing from a commit.
+repo = doc_repo(["src/a.ts"])
+subprocess.run(git + ["rm", "-q", "--cached", "knowledge/components/x.md"], cwd=repo, capture_output=True, check=True)
+session = f"unindexed-doc-{RUN}"
+forget_session(session)
+expect("sign-off: a doc removed from the index but left untracked blocks", base_stop(repo, session), 0,
+       "knowledge/components/x.md is partly staged")
+if any(not f.startswith("knowledge/components/x.md ") for f in staged_findings(repo, session)):
+    failures.append(f"sign-off: an unindexed doc named another path: {staged_findings(repo, session)}")
+expect("sign-off: an unindexed doc is not current", base_check(repo, session), 1, "not current: needs_fix")
+# Staged fully, the index is HEAD again: the same session passes and its receipt is current.
+subprocess.run(git + ["add", "-A"], cwd=repo, capture_output=True, check=True)
+expect("sign-off: an unindexed doc staged again passes", base_stop(repo, session), 0)
+expect("sign-off: its pass after git add -A is current", base_check(repo, session), 0, "sign-off: pass, current")
+forget_session(session)
+shutil.rmtree(repo)
+# A staged rename whose old path is recreated: rename detection lists only the new path.
+repo = doc_repo(["src/a.ts"])
+subprocess.run(git + ["mv", "knowledge/components/x.md", "knowledge/components/y.md"], cwd=repo, capture_output=True,
+               check=True)
+shutil.copy(repo / "knowledge/components/y.md", repo / "knowledge/components/x.md")
+session = f"renamed-back-{RUN}"
+forget_session(session)
+expect("sign-off: a staged rename with its old path recreated blocks", base_stop(repo, session), 0,
+       "knowledge/components/x.md is partly staged")
+if any("knowledge/components/y.md" in f for f in staged_findings(repo, session)):
+    failures.append(f"sign-off: the renamed path matches in both trees: {staged_findings(repo, session)}")
+forget_session(session)
+shutil.rmtree(repo)
+# A path staged as added, then deleted from the working tree: a commit would add what the checks never read.
+repo = doc_repo(["src/a.ts"])
+(repo / "src/n.py").write_text("n = 1\n")
+subprocess.run(git + ["add", "src/n.py"], cwd=repo, capture_output=True, check=True)
+(repo / "src/n.py").unlink()
+session = f"added-then-deleted-{RUN}"
+forget_session(session)
+expect("sign-off: a staged addition deleted since blocks", base_stop(repo, session), 0, "src/n.py is partly staged")
+forget_session(session)
+shutil.rmtree(repo)
+# Nothing staged: the checked tree is what a later git add -A takes, so working-tree changes alone are no finding.
+repo = doc_repo(["src/a.ts"])
+doc = repo / "knowledge/components/x.md"
+doc.write_text(doc.read_text() + "\nChanged.\n")
+(repo / "knowledge/components/z.md").write_text("---\ntype: Component\nsources:\n  - id: a\n    resource: ../../src/a.ts\n---\n")
+(repo / "src/a.ts").unlink()
+session = f"nothing-staged-{RUN}"
+forget_session(session)
+nothing = base_stop(repo, session)
+if "partly staged" in nothing.stdout or staged_findings(repo, session):
+    failures.append(f"sign-off: working-tree changes with nothing staged were called partly staged: {nothing.stdout!r}")
 forget_session(session)
 shutil.rmtree(repo)
 

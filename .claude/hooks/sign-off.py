@@ -11,8 +11,10 @@ branch without human-only work/current.md or CHANGELOG.md prompts, writes this s
 machine-readable JSON receipt to .aeion/sign-off/<session>.json and blocks once only on verifiable
 findings. The factory profile examines every file changed since the base (committed since the
 merge-base, staged, unstaged, untracked), whether a hook logged it or a shell command, a generator or
-a script wrote it, so it always needs the base. It keeps every doc-links RULE line, as CI fails on any,
-and a path partly staged (its index version differs from the checked working tree) is a finding. A
+a script wrote it, so it always needs the base. It keeps every doc-links RULE line, as CI fails on any.
+When something is staged (the index tree differs from HEAD's), each path where the index tree differs
+from the working tree's (git add -A in a temporary index, leaving out .aeion/) is a partly staged
+finding: a commit would take what was not checked. A
 session on the per-clone key of a harness without a native session id or nonce
 (aeion_settings.unbound_session) gets no receipt and a finding, never a pass. Each run first writes a fresh run id to the session's run marker in the temp folder
 (aeion_settings.sign_off_run), then removes the receipt, and the receipt records that id and every input of
@@ -29,6 +31,7 @@ import hashlib
 import json
 import os
 import secrets
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -79,8 +82,8 @@ def write_factory_report(report, payload):
         print(f"sign-off: could not write {report} ({type(error).__name__}); {left}", file=sys.stderr)
 
 
-def git(*args):
-    return subprocess.run(["git", *args], cwd=ROOT, capture_output=True, text=True, check=False)
+def git(*args, env=None):
+    return subprocess.run(["git", *args], cwd=ROOT, env=env, capture_output=True, text=True, check=False)
 
 
 def listed(*args):
@@ -94,6 +97,40 @@ def listed(*args):
 
 LISTING_FAILED = ("git could not list the changes since the base: this check cannot run; "
                   "fetch the base branch or its history.")
+
+
+def unstaged_in_commit():
+    """The paths where a commit of the index would differ from the checked working tree, when something is staged;
+    an empty set when nothing is; None when git cannot say. Both trees are written from copies of the real index,
+    so neither the index nor the working tree changes (git write-tree would refresh the real index's cache tree)."""
+    where = git("rev-parse", "--path-format=absolute", "--git-path", "index")
+    head = git("rev-parse", "--verify", "-q", "HEAD^{tree}")
+    if where.returncode or head.returncode:
+        return None
+    with tempfile.TemporaryDirectory(prefix="aeion-sign-off-") as scratch:
+        trees = []
+        for name, add in (("staged", False), ("worktree", True)):
+            index = Path(scratch) / name
+            try:
+                # copy2 keeps the index mtime, which git's racy-entry check compares with each file's.
+                shutil.copy2(where.stdout.strip(), index)
+            except FileNotFoundError:
+                # No index yet: git reads an empty one, as a commit would.
+                pass
+            env = {**os.environ, "GIT_INDEX_FILE": str(index)}
+            # git add -A stages what a later full add would take: tracked and untracked, never ignored files, and a
+            # symlink as a link, never its target.
+            if add and git("add", "-A", *SCOPE, env=env).returncode:
+                return None
+            written = git("write-tree", env=env)
+            if written.returncode:
+                return None
+            trees.append(written.stdout.strip())
+    staged, worktree = trees
+    if staged == head.stdout.strip() or staged == worktree:
+        return set()
+    return listed("diff", "--name-only", "--no-renames", "-z", staged, worktree, *SCOPE)
+
 
 
 # A reminder, not a guard: unreadable input or an unusable session id has nothing recorded to check.
@@ -182,16 +219,20 @@ if base:
         findings.append(LISTING_FAILED)
     changed = set().union(*(names for names in lists if names is not None))
     if is_factory:
-        # The checks read the working tree, but a commit takes the index: a path staged in one version and changed
-        # again after it would be committed unchecked.
-        unstaged = listed("diff", "--name-only", "-z", *SCOPE)
-        if unstaged is None or lists[2] is None:
+        # The checks read the working tree, but a commit takes the index: once something is staged, every path where
+        # the index tree differs from the working tree's would be committed unchecked (a later edit, an untracked
+        # copy of a path removed from the index, a staged file deleted since, a mode change).
+        try:
+            partly = unstaged_in_commit()
+        except (OSError, subprocess.SubprocessError):
+            partly = None
+        if partly is None:
             if LISTING_FAILED not in findings:
                 findings.append(LISTING_FAILED)
         else:
             findings += [f"{path} is partly staged: the index holds another version than the checked working tree, "
-                         "so a commit would take what was not checked. Stage it fully (git add) or unstage it "
-                         "(git restore --staged)." for path in sorted(lists[2] & unstaged)]
+                         "so a commit would take what was not checked. Stage it fully (git add -A) or unstage it "
+                         "(git restore --staged)." for path in sorted(partly)]
 # Factory: every changed file, however it was written (a shell edit reaches no edit hook). Human: this session's edits.
 examined = changed if is_factory else changed & edited
 code = sorted(p for p in examined if not p.startswith(DOC_PREFIXES) and not p.endswith(".md"))

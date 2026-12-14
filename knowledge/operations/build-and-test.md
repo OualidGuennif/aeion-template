@@ -139,9 +139,15 @@ changed by any means, and it runs `doc-links --worktree` whenever anything chang
 keeping every `RULE` line it prints (L1 to L4, about any path), because CI fails on any: an unchanged doc
 whose source the change deleted, or an L4 the change introduced, is a finding. With `--worktree`,
 `doc-links` reads the `Spec:` headers of untracked, non-ignored files too, so a new file's broken header
-fails before it is added. The checks read the working tree but a commit takes the index, so a path
-partly staged (`git diff --cached` and `git diff` both name it) is a finding that says to stage it
-fully or unstage it; a listing that fails is the listing finding below. That set is a function of
+fails before it is added. The checks read the working tree but a commit takes the index, so when
+something is staged (`git write-tree` of the index differs from HEAD's tree), the index tree is
+compared with the working tree's, written by `git add -A` into a temporary copy of the index (leaving
+out `.aeion/`, never an ignored file, the real index and the working tree untouched): each path
+`git diff --no-renames` names between them (an edit made after staging, a doc removed from the index
+but left untracked, a staged rename whose old path is back, a staged file deleted since, a mode
+change) is a partly staged finding that says to stage it fully or unstage it. With nothing staged the
+checked tree is what a later `git add -A` takes, so there is no such finding; a git call that fails is
+the listing finding below. That set is a function of
 `base`, `head` and `state`, so a receipt goes stale whenever it changes. The human team-flow reminder
 still looks only at the files this session's edit hooks logged, and keeps only the L1 to L3 lines
 about them. Only a session id of 1 to 100 letters, digits, `_` or `-` gets a receipt; any other
