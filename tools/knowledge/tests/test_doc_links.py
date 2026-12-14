@@ -259,6 +259,130 @@ check("an untracked file its spec omits fails with --worktree", t, ["--diff", "H
 (t / "build/out.ts").write_text(f"// {TAG} knowledge/components/missing.md\n")
 check("an ignored file's header is not read", t, ["--diff", "HEAD", "--worktree"], 0, "PASS")
 
+# --worktree judges the working tree as a commit of it would be judged against the merge base (AEI-22): a union
+# of the committed, staged and unstaged diffs kept a doc reverted since its commit, or code reverted since, changed.
+APP_V2 = f"// {TAG} knowledge/components/example.md\nexport const a = 2;\n"
+
+
+def branch(*writes, message="change"):
+    """A repo whose feature branch commits these writes on top of main."""
+    tmp = repo()
+    sh(tmp, "git", "checkout", "-qb", "feature")
+    for rel, text in writes:
+        (tmp / rel).write_text(text)
+    commit(tmp, message)
+    return tmp
+
+
+def rule_lines(tmp, args):
+    r = subprocess.run([sys.executable, str(TOOL), "--root", str(tmp), *args], capture_output=True, text=True)
+    return sorted(line for line in r.stdout.splitlines() if line.startswith("RULE "))
+
+
+def reverted_doc(staged):
+    tmp = branch(("src/app.ts", APP_V2), ("knowledge/components/example.md", DOC + "\nUpdated.\n"))
+    (tmp / "knowledge/components/example.md").write_text(DOC)
+    if staged:
+        sh(tmp, "git", "add", "knowledge/components/example.md")
+    return tmp
+
+
+def reverted_code():
+    tmp = branch(("src/app.ts", APP_V2))
+    (tmp / "src/app.ts").write_text(f"// {TAG} knowledge/components/example.md\nexport const a = 1;\n")
+    return tmp
+
+
+def untracked_code():
+    tmp = branch(("src/other.ts", "export const b = 3;\n"))
+    (tmp / "src/new.ts").write_text(f"// {TAG} knowledge/components/example.md\nexport const n = 1;\n")
+    return tmp
+
+
+check("a doc reverted in the working tree no longer counts as changed", reverted_doc(staged=False),
+      ["--diff", "main", "--worktree"], 1, "RULE L3 src/app.ts")
+check("a doc reverted in the index no longer counts as changed", reverted_doc(staged=True),
+      ["--diff", "main", "--worktree"], 1, "RULE L3 src/app.ts")
+check("code reverted in the working tree no longer counts as changed", reverted_code(),
+      ["--diff", "main", "--worktree"], 0, "PASS")
+t = branch(("src/app.ts", APP_V2), message="change app\n\nDocs-Checked: knowledge/components/example.md -- no fact moved")
+(t / "src/app.ts").write_text(f"// {TAG} knowledge/components/example.md\nexport const a = 3;\n")
+check("a Docs-Checked trailer still covers the working tree", t, ["--diff", "main", "--worktree"], 0, "PASS")
+
+# git commit takes the index, so when something is staged --worktree compares the index, not the working tree,
+# and leaves untracked files out: they are not in that commit.
+APP_V1 = f"// {TAG} knowledge/components/example.md\nexport const a = 1;\n"
+
+
+def staged_code_reverted():
+    tmp = branch(("src/other.ts", "export const b = 3;\n"))
+    (tmp / "src/app.ts").write_text(APP_V2)
+    sh(tmp, "git", "add", "src/app.ts")
+    (tmp / "src/app.ts").write_text(APP_V1)
+    return tmp
+
+
+def staged_doc_reverted():
+    tmp = branch(("src/other.ts", "export const b = 3;\n"))
+    (tmp / "src/app.ts").write_text(APP_V2)
+    (tmp / "knowledge/components/example.md").write_text(DOC + "\nUpdated.\n")
+    sh(tmp, "git", "add", "src/app.ts", "knowledge/components/example.md")
+    (tmp / "knowledge/components/example.md").write_text(DOC)
+    # Untracked covered code outside the index commit asks for no doc.
+    (tmp / "src/new.ts").write_text(f"// {TAG} knowledge/components/example.md\nexport const n = 1;\n")
+    return tmp
+
+
+check("code staged, then reverted in the working tree, still asks for its doc", staged_code_reverted(),
+      ["--diff", "main", "--worktree"], 1, "RULE L3 src/app.ts")
+check("a doc staged with its code counts, though reverted in the working tree", staged_doc_reverted(),
+      ["--diff", "main", "--worktree"], 0, "PASS")
+
+# With nothing staged the tree is what `git add -A` would stage: a spec a commit deleted and the working tree restored
+# unchanged is unchanged, though `git diff <merge-base>` calls it deleted and `ls-files --others` untracked; a file
+# moved without git is a rename, as CI's diff sees it once committed.
+def restored_spec():
+    tmp = repo()
+    sh(tmp, "git", "checkout", "-qb", "feature")
+    (tmp / "src/app.ts").write_text(APP_V2)
+    sh(tmp, "git", "rm", "-q", "knowledge/components/example.md")
+    commit(tmp, "change app, drop its spec")
+    # git rm took the emptied folder with it.
+    (tmp / "knowledge/components").mkdir(parents=True, exist_ok=True)
+    (tmp / "knowledge/components/example.md").write_text(DOC)
+    return tmp
+
+
+def moved_code():
+    tmp = branch(("src/other.ts", "export const b = 3;\n"))
+    (tmp / "src/app.ts").rename(tmp / "src/moved.ts")
+    return tmp
+
+
+check("a spec deleted, then restored unchanged and unstaged, is unchanged", restored_spec(),
+      ["--diff", "main", "--worktree"], 1, "RULE L3 src/app.ts")
+# Parity: what --worktree prints before the commit is what CI's form prints after it. With nothing staged the
+# commit is `git add -A && git commit`; with something staged it is a plain `git commit` of the index.
+for name, build, index_only in (("doc reverted, unstaged", lambda: reverted_doc(staged=False), False),
+                                ("doc reverted, staged", lambda: reverted_doc(staged=True), False),
+                                ("code reverted", reverted_code, False), ("untracked code", untracked_code, False),
+                                ("spec deleted, then restored unstaged", restored_spec, False),
+                                ("code moved without git", moved_code, False),
+                                ("code staged, then reverted", staged_code_reverted, True),
+                                ("doc staged, then reverted", staged_doc_reverted, True)):
+    t = build()
+    before = rule_lines(t, ["--diff", "main", "--worktree"])
+    if index_only:
+        sh(t, "git", "-c", "user.name=t", "-c", "user.email=t@example.invalid", "commit", "-qm", "commit the index")
+    else:
+        sh(t, "git", "add", "-A")
+        commit(t, "commit the checked tree")
+    after = rule_lines(t, ["--diff", "main"])
+    if before == after:
+        passes += 1
+    else:
+        failures.append(f"worktree parity with CI, {name}: before commit {before}, after {after}")
+
 for f in failures:
     print("FAIL:", f)
 print(f"{passes} passed, {len(failures)} failed")

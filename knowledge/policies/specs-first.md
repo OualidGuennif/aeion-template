@@ -74,6 +74,16 @@ that run both ways between docs and code (below).
   sources omit the file that names it, and with
   `--diff origin/develop` (or `origin/main` without develop) when a file changed while a doc covering it did not. Updating the doc, or a
   commit trailer `Docs-Checked: knowledge/<doc>.md -- <why no documented fact changed>`, passes.
+  With `--worktree` the change is the tree a commit would take, against the merge base (the same
+  rename settings as CI's `base...HEAD`), never a union of the committed, staged and unstaged diffs.
+  `git commit` takes the index, so when something is staged (`git diff --cached HEAD` is not empty)
+  that tree is the index, `git diff --cached <merge-base>`, without untracked files. With nothing
+  staged it is what a later `git add -A` stages, built in a copy of the index and compared the same
+  way: untracked, non-ignored files count, a file a commit deleted and the working tree restored
+  unchanged is unchanged, and a file moved without git is a rename, as CI sees it. A doc reverted
+  since its commit is unchanged, so its L3 fails before the commit, as it does in CI after. Code
+  reverted since its commit asks for nothing; code staged and then reverted in the working tree still
+  does, since the index commit carries it. L1, L2 and L4 still read the files in the working tree.
 - A link is a pointer, never copied content.
 - The same links decide what an agent reads first: the [doc gate](../components/doc-gate.md) refuses
   an edit of a covered file until each covering doc was read in the session (the owner can set it to

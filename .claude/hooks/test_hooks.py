@@ -1239,7 +1239,9 @@ subprocess.run(git + ["add", "src/staged.py"], cwd=repo, capture_output=True, ch
 shell = f"shell-{RUN}"
 aeion_settings.edited_log(shell).unlink(missing_ok=True)
 shell_stop = base_stop(repo, shell)
-expect("sign-off: shell-only factory changes block", shell_stop, 0, "RULE L3 src/a.ts changed")
+# With src/staged.py staged, doc-links compares the index a commit would take (AEI-22), which leaves the unstaged
+# src/a.ts out: the block names it as partly staged; once staged, it is the L3 below.
+expect("sign-off: shell-only factory changes block", shell_stop, 0, "src/a.ts is partly staged")
 expect("sign-off: shell-only changes are counted", shell_stop, 0, "4 code file(s) changed since base")
 held = json.loads((repo / f".aeion/sign-off/{shell}.json").read_text(encoding="utf-8"))
 if held.get("status") != "needs_fix" or held.get("edited_code") != [
@@ -1251,6 +1253,11 @@ expect("sign-off: shell-only changes are not current", base_check(repo, shell), 
 # With src/staged.py staged, a commit would leave out the unstaged and untracked shell files the checks read.
 if [f.split(" ")[0] for f in staged_findings(repo, shell)] != ["src/View.tsx", "src/a.ts"]:
     failures.append(f"sign-off: shell files left out of a staged commit were not named: {staged_findings(repo, shell)}")
+# Staged fully without its doc, the index carries the shell's src/a.ts: its L3, and no partly staged finding.
+subprocess.run(git + ["add", "-A"], cwd=repo, capture_output=True, check=True)
+expect("sign-off: a shell change staged without its doc blocks", base_stop(repo, shell), 0, "RULE L3 src/a.ts changed")
+if staged_findings(repo, shell):
+    failures.append(f"sign-off: a fully staged tree was named partly staged: {staged_findings(repo, shell)}")
 # Documented and staged fully, the same tree passes; a file the shell adds afterwards makes that receipt stale.
 (repo / "knowledge/components/x.md").write_text((repo / "knowledge/components/x.md").read_text() + "\nDocumented.\n")
 subprocess.run(git + ["add", "-A"], cwd=repo, capture_output=True, check=True)
@@ -1364,6 +1371,23 @@ expect("sign-off: a partly staged doc is not current", base_check(repo, session)
 subprocess.run(git + ["add", "knowledge/components/x.md"], cwd=repo, capture_output=True, check=True)
 expect("sign-off: a fully staged doc passes", base_stop(repo, session), 0)
 expect("sign-off: its pass is current", base_check(repo, session), 0, "sign-off: pass, current")
+forget_session(session)
+shutil.rmtree(repo)
+
+# AEI-22: a doc committed with its code, then reverted in the working tree, is unchanged in the commit CI checks.
+repo = doc_repo(["src/a.ts"])
+doc = repo / "knowledge/components/x.md"
+base_doc = doc.read_text()
+(repo / "src/a.ts").write_text("x = 2\n")
+doc.write_text(base_doc + "\nChanged.\n")
+subprocess.run(git + ["commit", "-qam", "code and doc"], cwd=repo, capture_output=True, check=True)
+doc.write_text(base_doc)
+session = f"reverted-doc-{RUN}"
+forget_session(session)
+expect("sign-off: a doc reverted since its commit blocks", base_stop(repo, session), 0, "RULE L3 src/a.ts changed")
+held = json.loads((repo / f".aeion/sign-off/{session}.json").read_text(encoding="utf-8"))
+if held.get("status") != "needs_fix" or not any(f.startswith("RULE L3 src/a.ts ") for f in held["findings"]):
+    failures.append(f"sign-off: a reverted doc with changed code was not a needs_fix naming the L3: {held}")
 forget_session(session)
 shutil.rmtree(repo)
 

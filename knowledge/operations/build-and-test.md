@@ -142,8 +142,12 @@ an edit hook logged it or a shell command, a generator or a script wrote it: the
 changed by any means, and it runs `doc-links --worktree` whenever anything changed, docs alone included,
 keeping every `RULE` line it prints (L1 to L4, about any path), because CI fails on any: an unchanged doc
 whose source the change deleted, or an L4 the change introduced, is a finding. With `--worktree`,
-`doc-links` reads the `Spec:` headers of untracked, non-ignored files too, so a new file's broken header
-fails before it is added. The checks read the working tree but a commit takes the index, so when
+`doc-links` compares the tree a commit would take with the merge base: the index when something is
+staged, otherwise the tree `git add -A` would stage, built in a copy of the index; with
+something staged the partly staged check below makes the two the same. So the `RULE` lines it prints are the ones
+CI's `doc-links --diff` prints once that tree is committed: a doc reverted after its commit is an L3
+here as in CI ([specs first](../policies/specs-first.md)). It reads the `Spec:` headers of untracked,
+non-ignored files too, so a new file's broken header fails before it is added. The checks read the working tree but a commit takes the index, so when
 something is staged (`git write-tree` of the index differs from HEAD's tree), the index tree is
 compared with the working tree's, written by `git add -A` over the whole tree into a temporary copy
 of the index (never an ignored file, the real index and the working tree untouched; git refuses a
@@ -192,7 +196,8 @@ every finding (`finding: ...`, or a `findings` list in JSON) instead of blocking
 seen, so the real Stop still blocks once on them. The command then prints the read-only check's
 verdict and returns it, or 1 whenever this run reported a finding (a hook that could not run or
 failed is one), even if the receipt reads current. It writes only ignored `.aeion/` state, never the owner's settings, and the guards
-allow it. In the human profile it refuses with exit 2 and one line, and writes nothing. `factory-run`
+allow it. In the human profile it refuses with exit 2 and one line, and writes nothing; the hook
+itself exits 0 on an `on_demand` event outside the factory, checking and marking nothing. `factory-run`
 and `goldfish-spec` run it, fix its findings until it exits 0, put its output in the report, then
 stop; the Stop hook re-checks at the stop.
 
