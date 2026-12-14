@@ -6,6 +6,8 @@ dates them at release time. Spec: knowledge/policies/engineering.md
 
 ## [Unreleased]
 
+## [4.6.5] - 2026-12-14
+
 - Fixed: `doc-links --diff BASE --worktree` compares the tree a commit would take with the merge base,
   not a union of the committed, staged and unstaged diffs: the index when something is staged
   (`git diff --cached <merge-base>`, untracked files left out), otherwise the tree `git add -A` would
