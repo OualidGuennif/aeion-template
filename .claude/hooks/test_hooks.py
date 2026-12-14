@@ -917,7 +917,19 @@ if '"block"' in factory_stop("factory").stdout:
     failures.append("sign-off factory blocked twice on the same findings")
 if (receipt("factory") or {}).get("status") != "needs_fix":
     failures.append("sign-off factory second stop lost the needs_fix receipt")
-# An idle factory session (no code edited) writes its own status=pass receipt and leaves the other one alone.
+# The factory sign-off examines every change since the base, logged or not: a session passes only once the
+# tree's code changes are documented. documented(False) brings back the stale doc for the sessions that must fail.
+doc = tmp / "knowledge/components/x.md"
+original = doc.read_text()
+
+
+def documented(on=True):
+    doc.write_text(original + "\nThe value is now documented.\n" if on else original)
+
+
+documented()
+# A factory session that logged no edit, in a documented tree, writes its own status=pass receipt and leaves the
+# other one alone.
 expect("sign-off: idle factory session passes", factory_stop("factory-idle"), 0)
 idle_report = receipt("factory-idle") or {}
 if idle_report.get("status") != "pass" or idle_report.get("session") != f"factory-idle-{RUN}":
@@ -949,10 +961,12 @@ forged.write_text(json.dumps({"session": f"forged-{RUN}", "status": "pass", "hea
                               "state": "0" * 64}), encoding="utf-8")
 with (Path(tempfile.gettempdir()) / f"claude-edited-forged-{RUN}").open("a") as f:
     f.write("src/a.ts\n")
+documented(False)
 expect("sign-off: a blocking factory stop replaces an older pass", factory_stop("forged"), 0, '"decision": "block"')
 forged_report = receipt("forged") or {}
 if forged_report.get("status") != "needs_fix" or forged_report.get("state") != work_state():
     failures.append(f"sign-off factory kept an older receipt instead of the one its checks wrote: {forged_report}")
+documented()
 # Regression: a current pass, then the tree changes and the next write fails. The older pass never reads as current.
 expect("sign-off: a regress session passes first", factory_stop("regress"), 0)
 expect("sign-off: its pass is current", sign_off_check("regress"), 0)
@@ -1036,6 +1050,7 @@ def run_check(session, *extra, env=factory_env):
 
 with aeion_settings.edited_log(f"ondemand-{RUN}").open("a") as f:
     f.write("src/a.ts\n")
+documented(False)
 asked = run_check("ondemand")
 expect("sign-off --run: code with a stale doc needs a fix", asked, 1, "not current: needs_fix")
 expect("sign-off --run: prints the findings", asked, 1, "finding: RULE L3 src/a.ts changed")
@@ -1055,15 +1070,12 @@ expect("sign-off: the Stop after --run still blocks", factory_stop("ondemand"), 
 if '"block"' in factory_stop("ondemand").stdout:
     failures.append("sign-off blocked twice after --run")
 # After the fix it passes, and the read-only check agrees.
-doc = tmp / "knowledge/components/x.md"
-original = doc.read_text()
-doc.write_text(original + "\nThe value is now documented.\n")
+documented()
 fixed = run_check("ondemand")
 expect("sign-off --run: passes after the fix", fixed, 0, "sign-off: pass, current")
 if "finding:" in fixed.stdout:
     failures.append(f"sign-off --run printed findings after the fix: {fixed.stdout!r}")
 expect("sign-off: the read-only check agrees after --run", sign_off_check("ondemand"), 0, "sign-off: pass, current")
-doc.write_text(original)
 # Regression: a current pass, then a run that cannot remove it with every input unchanged. That run reported a
 # finding, so the older pass is not its verdict: the reader and --run both refuse it.
 expect("sign-off: a latest session passes first", factory_stop("latest"), 0)
@@ -1171,11 +1183,14 @@ for label, orphan in (("no base ref", False), ("an orphan branch", True)):
                  Path(tempfile.gettempdir()) / f"claude-sign-off-{session}"):
         path.unlink(missing_ok=True)
     if not orphan:
-        # With no edits there is nothing to compare: a repository without a base still passes.
+        # The factory sign-off examines every change since the base, so it needs one even when no edit was logged:
+        # a session that changed files only through the shell is never an empty pass (AEI-19).
         idle = f"nobase-idle-{RUN}"
-        expect("sign-off: no base ref and no edits passes", base_stop(repo, idle), 0)
-        expect("sign-off: no base ref and no edits is current", base_check(repo, idle), 0, "sign-off: pass, current")
-        aeion_settings.sign_off_run(idle).unlink(missing_ok=True)
+        expect("sign-off: no base ref and no logged edits blocks in factory", base_stop(repo, idle), 0, BASE_FINDING)
+        expect("sign-off: no base ref and no logged edits is not current", base_check(repo, idle), 1,
+               "not current: needs_fix")
+        for path in (aeion_settings.sign_off_run(idle), Path(tempfile.gettempdir()) / f"claude-sign-off-{idle}"):
+            path.unlink(missing_ok=True)
         # Human team mode is told too, once, as a reminder.
         subprocess.run(git + ["config", "aeion.mode", "team"], cwd=repo, capture_output=True, check=True)
         human = f"nobase-human-{RUN}"
@@ -1188,6 +1203,59 @@ for label, orphan in (("no base ref", False), ("an orphan branch", True)):
         for path in (aeion_settings.edited_log(human), Path(tempfile.gettempdir()) / f"claude-sign-off-{human}"):
             path.unlink(missing_ok=True)
     shutil.rmtree(repo)
+
+# AEI-19: a factory session that changes code only through the shell (a generator, sed, a script) logs no edit, yet
+# its sign-off examines every file changed since the base: committed, staged, unstaged and untracked.
+repo = base_repo("main")
+(repo / "src/a.ts").write_text("export const a = 1;\n")
+(repo / "knowledge/components").mkdir(parents=True)
+(repo / "knowledge/components/x.md").write_text("---\ntype: Component\nsources:\n  - id: c\n    resource: ../../src/a.ts\n---\n")
+for args in (["add", "."], ["commit", "-qm", "doc"], ["checkout", "-qb", "feature"]):
+    subprocess.run(git + args, cwd=repo, capture_output=True, check=True)
+(repo / "src/committed.py").write_text("c = 1\n")
+for args in (["add", "src/committed.py"], ["commit", "-qm", "generated"]):
+    subprocess.run(git + args, cwd=repo, capture_output=True, check=True)
+(repo / "src/staged.py").write_text("s = 1\n")
+subprocess.run(git + ["add", "src/staged.py"], cwd=repo, capture_output=True, check=True)
+(repo / "src/a.ts").write_text("export const a = 22;\n")
+(repo / "src/View.tsx").write_text("export const View = () => null;\n")
+shell = f"shell-{RUN}"
+aeion_settings.edited_log(shell).unlink(missing_ok=True)
+shell_stop = base_stop(repo, shell)
+expect("sign-off: shell-only factory changes block", shell_stop, 0, "RULE L3 src/a.ts changed")
+expect("sign-off: shell-only changes are counted", shell_stop, 0, "4 code file(s) changed since base")
+held = json.loads((repo / f".aeion/sign-off/{shell}.json").read_text(encoding="utf-8"))
+if held.get("status") != "needs_fix" or held.get("edited_code") != [
+        "src/View.tsx", "src/a.ts", "src/committed.py", "src/staged.py"]:
+    failures.append(f"sign-off: a shell-only factory session was not examined: {held}")
+if held.get("ui_files_changed") != ["src/View.tsx"]:
+    failures.append(f"sign-off: an interface file written by the shell is missing from ui_files_changed: {held}")
+expect("sign-off: shell-only changes are not current", base_check(repo, shell), 1, "not current: needs_fix")
+# Documented, the same tree passes; a file the shell adds afterwards makes that receipt stale, never current.
+(repo / "knowledge/components/x.md").write_text((repo / "knowledge/components/x.md").read_text() + "\nDocumented.\n")
+expect("sign-off: documented shell changes pass", base_stop(repo, shell), 0)
+expect("sign-off: their pass is current", base_check(repo, shell), 0, "sign-off: pass, current")
+(repo / "src/later.py").write_text("later = 1\n")
+expect("sign-off: a later shell file makes the pass stale", base_check(repo, shell), 1, "not current: stale: tree changed")
+for path in (aeion_settings.sign_off_run(shell), Path(tempfile.gettempdir()) / f"claude-sign-off-{shell}"):
+    path.unlink(missing_ok=True)
+# A session on the per-clone key of a harness without a native id or nonce (tools/agents/hook.py) is shared by every
+# such session: it gets a finding and no receipt, and the reader refuses even a passing file planted under its key.
+unbound = "devin-local-0123456789abcdef"
+planted = repo / f".aeion/sign-off/{unbound}.json"
+planted_text = json.dumps({**held, "session": unbound, "status": "pass", "findings": []})
+planted.write_text(planted_text, encoding="utf-8")
+# The key is fixed, so an older run (another clone, an older version) may have left its marker in the temp folder.
+aeion_settings.sign_off_run(unbound).unlink(missing_ok=True)
+unbound_stop = base_stop(repo, unbound)
+expect("sign-off: an unbound factory session blocks", unbound_stop, 0, "is shared by every session of this clone")
+expect("sign-off: an unbound session names no receipt", unbound_stop, 0, "no receipt: this session's id is unusable")
+if planted.read_text(encoding="utf-8") != planted_text or aeion_settings.sign_off_run(unbound).exists():
+    failures.append("sign-off wrote a receipt or run marker for an unbound session")
+expect("sign-off: an unbound session is never current", base_check(repo, unbound), 1,
+       "not current: unbound session (no receipt)")
+(Path(tempfile.gettempdir()) / f"claude-sign-off-{unbound}").unlink(missing_ok=True)
+shutil.rmtree(repo)
 
 # A git listing that fails is "cannot say", never "no change": a needs_fix with its finding, never an empty pass.
 LISTING_FINDING = "git could not list the changes since the base: this check cannot run; fetch the base"

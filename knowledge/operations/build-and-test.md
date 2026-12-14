@@ -131,8 +131,18 @@ non-ignored file by path and content, leaving out `.aeion/`, read through a copy
 keeps its mtime so git's racy-entry check still applies; `edited`, a digest of this session's
 sorted edited-files log, whose path `aeion_settings.edited_log()` builds and the edit hooks write;
 `base`, the merge-base with the first of `origin/develop`, `develop`, `origin/main`, `main` that
-exists, empty only when nothing was edited). Only a session id of 1 to 100 letters, digits, `_` or `-`
-gets a receipt; any other id, or none, gets none. Each run first writes a fresh random id to the
+exists, always resolved in this profile). The factory sign-off examines every file changed since that
+base (committed since the merge-base, staged, unstaged and untracked, leaving out `.aeion/`), whether
+an edit hook logged it or a shell command, a generator or a script wrote it: the receipt's
+`edited_code` lists the code files examined and `ui_files_changed` the interface files among them,
+changed by any means. That set is a function of `base`, `head` and `state`, so a receipt goes stale
+whenever it changes. The human team-flow reminder still looks only at the files this session's edit
+hooks logged. Only a session id of 1 to 100 letters, digits, `_` or `-` gets a receipt; any other
+id, or none, gets none, and neither does the per-clone key a Devin, Droid or Antigravity session
+falls back to without a native session id or a session nonce
+(`aeion_settings.unbound_session()`, [compatibility](agent-compatibility.md)): every such session
+shares it, so its sign-off is the finding `... is shared by every session of this clone`, never a
+pass. Each run first writes a fresh random id to the
 session's run marker, `aeion_settings.sign_off_run()`, `claude-signoff-run-<session>` in the temp
 folder beside the edited-files log and outside `.aeion/sign-off/`, and records that id in its
 receipt; a marker it cannot write is a finding (`this check cannot be recorded`). The hook then
@@ -141,8 +151,8 @@ never leaves an older pass standing; a receipt it cannot remove is a finding (`t
 could not be removed; this check cannot be recorded`), and one that survives no longer names the
 latest run, so it is never current. If the marker and the receipt both fail in one run, the older
 receipt reads as current while all its inputs are unchanged, and that run still blocks the stop and
-names the failure. An edited-files log it cannot read is a finding too. When the session edited files,
-a base is required: no base ref, or a `git merge-base` that fails or prints nothing (an orphan branch,
+names the failure. An edited-files log it cannot read is a finding too. A base is required, always
+in the factory profile and in human team mode when the session edited files: no base ref, or a `git merge-base` that fails or prints nothing (an orphan branch,
 a shallow clone without the common commit), is the finding `git could not name the base ...: fetch the
 base branch or its history`, never an empty change; human team mode is told it once. A git listing
 of the changes since that base that fails (its tree unreadable, as in a partial clone) is the finding
@@ -153,7 +163,8 @@ read-only, exits 0 only when the receipt exists, names this session, says `pass`
 the run marker, and its `head`, `edited`, `base` and `state` equal the current ones; otherwise it
 exits 1 with `missing`, `other session`, `needs_fix`, `stale: not the latest check` (the marker is
 missing, unreadable or names another run), `stale: HEAD moved`, `stale: edited files changed`, `stale: base
-moved` or `stale: tree changed`, and 2 for a malformed id, which it never reads. An idle session
+moved` or `stale: tree changed`, `unbound session` for the shared per-clone key (whatever file it
+names), and 2 for a malformed id, which it never reads. An idle session
 cannot stand in for one that has findings, and no receipt vouches for a state that changed after it.
 
 The Stop hook writes the receipt only as the session stops, too late for the agent to report it, so

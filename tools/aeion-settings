@@ -22,8 +22,9 @@
     tools/aeion-settings framework off            framework mode off
 
 Exit 0 when the setting is saved or shown, or the receipt is current; 1 when the service or the address
-is refused, or the receipt is missing, another session's, needs_fix or stale (also not the latest run's), or
---run reported a finding; 2 on usage, and for --run outside the factory profile."""
+is refused, or the receipt is missing, another session's, needs_fix or stale (also not the latest run's), the
+session is unbound (a per-clone key without a native session id or nonce), or --run reported a finding; 2 on
+usage, and for --run outside the factory profile."""
 import argparse
 import json
 import subprocess
@@ -83,7 +84,8 @@ def check_sign_off(root, session, as_json=False, run=False):
     if findings is False:
         return 2
     code, detail = settings.sign_off_check(root, session)
-    report = settings.sign_off_report(session)
+    # An unbound id (a per-clone key without a native session id or nonce) names no receipt.
+    report = settings.sign_off_report(session) or "no receipt"
     # A run that just reported a finding is never a pass, whatever receipt reads current.
     result = 1 if findings else code
     if as_json:

@@ -14,7 +14,7 @@ Use this workflow inside headless workers (Orca worktrees, Autopilot, CI agents)
 5. **Ship the smallest coherent change on a feature branch.** Never push to `main` or `master`. Run the project's actual tests, type checks, linters and `doc-links` before concluding; never claim a check passed unless you ran it.
 6. **Close headlessly.** With `<session>` the id session start printed beside the receipt path `.aeion/sign-off/<session>.json`:
    1. run `tools/aeion-settings sign-off <session> --run`, the Stop hook's own checks now; it writes this session's receipt and prints its findings, then the verdict;
-   2. fix the findings until it exits 0: only this session's `pass` for the current HEAD, working tree, edited files and base; `missing`, `other session`, `needs_fix` or `stale` (exit 1) is not a pass;
+   2. fix the findings until it exits 0: only this session's `pass` for the current HEAD, working tree, edited files and base; `missing`, `other session`, `needs_fix`, `stale` or `unbound session` (exit 1) is not a pass; it examines every file changed since the base, shell edits included;
    3. put its output in the PR or ship-report evidence;
    4. then stop. The Stop hook re-checks at the stop and blocks once on any finding still open.
 

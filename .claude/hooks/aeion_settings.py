@@ -34,6 +34,9 @@ SIGN_OFF_REPORTS = ".aeion/sign-off"
 SIGN_OFF_BASES = ("origin/develop", "develop", "origin/main", "main")
 # A session id safe to name a file with; any other id gets no per-session file.
 SESSION_ID = re.compile(r"[A-Za-z0-9_-]{1,100}")
+# The key tools/agents/hook.py falls back to for a Devin, Droid or Antigravity session with neither a native id nor
+# a session nonce: one per clone, shared by every such session, so it can name no receipt of its own.
+UNBOUND_SESSION = re.compile(r"(devin|droid|antigravity)-local-[0-9a-f]{16}")
 GATES = ("enforce", "warn", "off")
 PROFILES = ("human", "factory")
 HUMAN_ONLY_SKILLS = ("adopt", "pr-taste", "retro", "tech-watch", "template-update")
@@ -64,9 +67,15 @@ def req_ids(text):
     return list(dict.fromkeys(ids))
 
 
+def unbound_session(session):
+    """Whether session is the per-clone key shared by sessions without a native id or nonce (tools/agents/hook.py)."""
+    return isinstance(session, str) and UNBOUND_SESSION.fullmatch(session) is not None
+
+
 def sign_off_report(session):
-    """The factory sign-off receipt of this session, relative to the root, or None for an unusable session id."""
-    if not isinstance(session, str) or not SESSION_ID.fullmatch(session):
+    """The factory sign-off receipt of this session, relative to the root, or None for an unusable session id or
+    an unbound one, which another session of the clone shares."""
+    if not isinstance(session, str) or not SESSION_ID.fullmatch(session) or unbound_session(session):
         return None
     return f"{SIGN_OFF_REPORTS}/{session}.json"
 
@@ -167,14 +176,19 @@ def edited_files(session):
 
 
 def sign_off_base(root, edited):
-    """The commit the sign-off compares this session's edits against: where HEAD left the first base ref that
-    exists. "" only when nothing was edited. None when the edits cannot be read, or when files were edited and
-    git cannot name the base: no ref of SIGN_OFF_BASES exists, or git merge-base fails or prints nothing (an
-    orphan branch, a shallow clone without the common commit). No base is "cannot say", never "nothing changed"."""
+    """The commit the human sign-off compares this session's edits against (resolve_base). "" only when nothing
+    was edited. None when the edits cannot be read, or when files were edited and git cannot name the base."""
     if edited is None:
         return None
     if not edited:
         return ""
+    return resolve_base(root)
+
+
+def resolve_base(root):
+    """Where HEAD left the first ref of SIGN_OFF_BASES that exists, or None when git cannot name it: no such ref,
+    or git merge-base fails or prints nothing (an orphan branch, a shallow clone without the common commit).
+    The factory sign-off always needs it. No base is "cannot say", never "nothing changed"."""
     try:
         for ref in SIGN_OFF_BASES:
             found = subprocess.run(["git", "rev-parse", "--verify", "--quiet", ref], cwd=root, capture_output=True,
@@ -209,14 +223,16 @@ def handover_state(root, session):
 def sign_off_inputs(root, session):
     """({head, state, edited, base, handover}, this session's edited files or None): everything a factory
     sign-off verdict depends on, recorded by the Stop hook and recomputed by the reader. edited is a digest
-    of the sorted edited-files log. A value that cannot be computed is None, which never matches."""
+    of the sorted edited-files log. base is always resolved, edits or none: the factory sign-off examines every
+    file changed since it, by any tool, and that set is a function of base, head and state, so a receipt goes
+    stale whenever it moves. A value that cannot be computed is None, which never matches."""
     edited = edited_files(session)
     digest = None if edited is None else hashlib.sha256("\n".join(sorted(edited)).encode()).hexdigest()
     inputs = {
         "head": git_head(root),
         "state": work_state(root),
         "edited": digest,
-        "base": sign_off_base(root, edited),
+        "base": resolve_base(root),
         "handover": handover_state(root, session),
     }
     return inputs, edited
@@ -236,7 +252,10 @@ def sign_off_check(root, session):
     """(0, receipt) when this session's factory receipt was written by its latest run and passed for every input
     as it is now, else (1, reason): missing, other session, needs_fix, stale: not the latest check (the run
     marker is missing, unreadable or names another run), stale: HEAD moved, stale: edited files changed,
-    stale: base moved, stale: tree changed or stale: handover changed. session is a valid id."""
+    stale: base moved, stale: tree changed or stale: handover changed; unbound session for the per-clone key
+    of a session without a native id or nonce, whatever file it names. session is a valid id."""
+    if unbound_session(session):
+        return 1, "unbound session"
     path = Path(root) / sign_off_report(session)
     try:
         receipt = json.loads(path.read_text(encoding="utf-8"))

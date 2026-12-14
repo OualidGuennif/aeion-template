@@ -59,12 +59,12 @@ generated:
   by: aeion-template/1.6
   at: 2026-12-08
 verified:
+  - at: 2026-12-14
+    what: "tools/agents/tests/test_hooks.py: 81 passed; successive Devin/Droid sessions without session_id get distinct nonce keys, logs and receipts; compact and resume keep the key; a bad nonce fails factory sign-off closed. Before, both shared one key"
   - at: 2026-12-11
     what: "test_hooks.py: 78 passed; the three open-input tests hung on the previous run. Live with an input held open, through run: pi -p, codex exec and opencode run fail fast on a bad model; agy -p, grok -p and dsh headless never waited; a real Pi run wrote its session within the 1 s limit"
   - at: 2026-12-08
     what: "Live, Pi 1.8.0: a `run pi -p` review stopped at a 30 s deadline kept 7 reads in its session, and `run pi --session <id> -p` finished its answer in 10 s; test_hooks.py: 75 passed"
-  - at: 2026-12-07
-    what: "tools/agents/tests/test_hooks.py: 75 passed; headless Pi stops at its deadline with exit 124 and its child gone, and the test hangs on the previous run; a Droid manual /compact runs with the closure owed"
 ---
 
 # Agent compatibility
@@ -207,8 +207,15 @@ with one line naming a missing agent binary and the setup link, exit 1.
   shell guard, and through the path guard too if it names a file. A refused tool call gets
   Devin's `{"decision": "block", "reason": ...}`; a failed Stop or SessionStart gets
   `continue: false`, because Devin's block on Stop means "keep going".
-  A payload without `session_id` uses one key per clone, so sign-off reminders are shared across
-  that clone's Devin sessions. Each registration also passes its event name (`hook.py devin
+  A payload without `session_id` is keyed by a session nonce: a fresh SessionStart (any `source` but
+  `compact` or `resume`, which continue the session) writes a random one atomically to
+  `.aeion/sessions/devin.nonce`, and every later hook keys on it (`devin-session-<digest>`), so two
+  successive sessions never share an edited-files log, a sign-off run marker or a receipt. A nonce
+  that is missing, a symlink or malformed falls back to the per-clone key `devin-local-<digest>`,
+  which keeps the guards on but is shared, so the factory sign-off refuses it: a finding, no
+  receipt, and `tools/aeion-settings sign-off` answers `unbound session`. Concurrent sessions in one
+  clone without a native id stay unsupported: the second SessionStart replaces the nonce the first
+  keys on. Each registration also passes its event name (`hook.py devin
   PreToolUse`), used when a payload names none, so such a payload is judged as that event instead
   of stopping the session. Devin has no Æion Template compaction checkpoint or token stop.
 - Droid, the CLI of Factory (factory.ai, a product separate from Æion Template), reads `AGENTS.md`,
@@ -219,8 +226,10 @@ with one line naming a missing agent binary and the setup link, exit 1.
   `command`, `patchText`, `patch` or `input`) to the shared guards; a tool outside the known
   names carrying a `command` string goes through the shell guard (and the path guard for a
   file). It refuses with `permissionDecision: deny`. As for Devin, each registration passes its
-  event name and a payload without `session_id` uses one key per clone, so a missing field refuses
-  nothing by itself. Droid's context size is `lastCallTokenUsage` (input, cache read, cache creation
+  event name, and a payload without `session_id` is keyed by a session nonce
+  (`.aeion/sessions/droid.nonce`, minted on a fresh SessionStart, kept on `compact` and `resume`),
+  so a missing field refuses nothing by itself; without a readable nonce the per-clone fallback key
+  fails the factory sign-off closed, and concurrent sessions in one clone stay unsupported. Droid's context size is `lastCallTokenUsage` (input, cache read, cache creation
   and output tokens) in `<session_id>.settings.json` beside the hook's `transcript_path`
   (`~/.factory/sessions/<project>/<session_id>.jsonl`, live 2026-11-23). That file is Droid's own
   session record, not a documented API: another session's file or a symlink is refused, and a missing
@@ -246,7 +255,9 @@ with one line naming a missing agent binary and the setup link, exit 1.
   workspace hooks from `.agents/hooks.json` once the folder is trusted. One `aeion-template` group
   sends PreToolUse and PostToolUse (matcher `.*`) and Stop to `tools/agents/hook.py antigravity
   <event>`: the payload names no hook event or session, so the event is an argument and the
-  session key is per clone, as for Devin. The adapter reads `toolCall {name, args}`, maps
+  session key is per clone. Antigravity registers no SessionStart (none is documented for its hooks),
+  so it mints no session nonce: its sessions share that key, the guards stay on, and the factory
+  sign-off fails closed for it (a finding, no receipt, `unbound session`). The adapter reads `toolCall {name, args}`, maps
   `run_command` (`CommandLine`) to Bash, `view_file` and `read_file` to Read, `write_to_file` and
   `write_file` to Write, `replace_file_content`/`multi_replace_file_content`/`edit_file` to Edit and
   `grep_search` to Grep. For any
