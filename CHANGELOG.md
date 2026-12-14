@@ -6,6 +6,8 @@ dates them at release time. Spec: knowledge/policies/engineering.md
 
 ## [Unreleased]
 
+## [4.6.6] - 2026-12-14
+
 - Security: Antigravity's two system messages carry only text the adapter owns, never repository data
   (AEI-24). The SessionStart `injectSteps` no longer holds the `session-start.py` context (branch name,
   `git status` paths, commit subjects, `work/current.md` titles, repo-health output). It holds the
