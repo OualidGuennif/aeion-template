@@ -11,9 +11,10 @@ branch without human-only work/current.md or CHANGELOG.md prompts, writes this s
 machine-readable JSON receipt to .aeion/sign-off/<session>.json and blocks once only on verifiable
 findings. The factory profile examines every file changed since the base (committed since the
 merge-base, staged, unstaged, untracked), whether a hook logged it or a shell command, a generator or
-a script wrote it, so it always needs the base. A session on the per-clone key of a harness without a
-native session id or nonce (aeion_settings.unbound_session) gets no receipt and a finding, never a
-pass. Each run first writes a fresh run id to the session's run marker in the temp folder
+a script wrote it, so it always needs the base. It keeps every doc-links RULE line, as CI fails on any,
+and a path partly staged (its index version differs from the checked working tree) is a finding. A
+session on the per-clone key of a harness without a native session id or nonce
+(aeion_settings.unbound_session) gets no receipt and a finding, never a pass. Each run first writes a fresh run id to the session's run marker in the temp folder
 (aeion_settings.sign_off_run), then removes the receipt, and the receipt records that id and every input of
 its verdict (HEAD, working-tree state, edited-files log, base), so a receipt left behind by a failed check or
 write never reads as current (tools/aeion-settings sign-off). If the marker and the receipt both fail in one
@@ -180,6 +181,17 @@ if base:
     if not complete:
         findings.append(LISTING_FAILED)
     changed = set().union(*(names for names in lists if names is not None))
+    if is_factory:
+        # The checks read the working tree, but a commit takes the index: a path staged in one version and changed
+        # again after it would be committed unchecked.
+        unstaged = listed("diff", "--name-only", "-z", *SCOPE)
+        if unstaged is None or lists[2] is None:
+            if LISTING_FAILED not in findings:
+                findings.append(LISTING_FAILED)
+        else:
+            findings += [f"{path} is partly staged: the index holds another version than the checked working tree, "
+                         "so a commit would take what was not checked. Stage it fully (git add) or unstage it "
+                         "(git restore --staged)." for path in sorted(lists[2] & unstaged)]
 # Factory: every changed file, however it was written (a shell edit reaches no edit hook). Human: this session's edits.
 examined = changed if is_factory else changed & edited
 code = sorted(p for p in examined if not p.startswith(DOC_PREFIXES) and not p.endswith(".md"))
@@ -195,12 +207,16 @@ if not check_links and not findings:
 if check_links:
     links = subprocess.run([sys.executable, str(ROOT / "tools/knowledge/doc-links"), "--diff", base, "--worktree"],
                            cwd=ROOT, capture_output=True, text=True, check=False)
-    # L1 names path:line, L2 the doc, L3 the changed file: keep the ones about the examined files, docs included
-    # (in the factory profile a doc the shell changed; in the human one, examined is within edited).
-    findings += [line for line in links.stdout.splitlines() if any(
-        line.startswith((f"RULE L1 {path}:", f"RULE L2 {path}:", f"RULE L3 {path} changed,"))
-        for path in examined | edited)]
-    if links.returncode and not any(line.startswith("RULE L") for line in links.stdout.splitlines()):
+    rules = [line for line in links.stdout.splitlines() if line.startswith("RULE L")]
+    if is_factory:
+        # CI fails on any RULE line anywhere in the tree (an unchanged doc whose source the change deleted, an L4), so
+        # the receipt keeps them all and never passes a tree CI rejects.
+        findings += rules
+    else:
+        # The reminder is about this session's edits: L1 names path:line, L2 the doc, L3 the changed file.
+        findings += [line for line in rules if any(
+            line.startswith((f"RULE L1 {path}:", f"RULE L2 {path}:", f"RULE L3 {path} changed,")) for path in edited)]
+    if links.returncode and not rules:
         findings.append("doc-links could not verify this change: run it directly and resolve the check error.")
 if code:
     if not is_factory and complete:

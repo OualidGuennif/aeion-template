@@ -799,9 +799,13 @@ for rel in SIGN_OFF_FILES:
 (tmp / "knowledge/components").mkdir(parents=True)
 (tmp / "work").mkdir()
 (tmp / "src").mkdir()
-(tmp / "knowledge/components/x.md").write_text("---\ntype: Component\nsources:\n  - id: c\n    resource: ../../src/a.ts\n---\n")
+(tmp / "knowledge/components/x.md").write_text("---\ntype: Component\nsources:\n  - id: c\n    resource: ../../src/a.ts\n"
+                                               "  - id: s\n    resource: ../../src/café file.py\n---\n")
 (tmp / "src/a.ts").write_text("export const a = 1;\n")
+(tmp / "src/café file.py").write_text("# Spec: knowledge/components/x.md\nvalue = 0\n")
 (tmp / "work/current.md").write_text("# Current work\n")
+# The copied tooling keeps Spec: pointers to docs this fixture lacks; a folder releases leave out keeps its own.
+(tmp / ".gitattributes").write_text("/.claude export-ignore\n/tools export-ignore\n")
 (tmp / "CHANGELOG.md").write_text("# Changelog\n\n## [Unreleased]\n")
 git = ["git", "-c", "user.name=t", "-c", "user.email=t@example.invalid"]
 # The sign-off runs in the team flow only, so this repository opts in.
@@ -1148,6 +1152,7 @@ def base_repo(branch, orphan=False):
         shutil.copy(ROOT / rel, repo / rel)
     (repo / "src").mkdir()
     (repo / "src/a.ts").write_text("export const a = 1;\n")
+    (repo / ".gitattributes").write_text("/.claude export-ignore\n/tools export-ignore\n")
     steps = [["init", "-q", "-b", branch], ["add", "."], ["commit", "-qm", "base"]]
     if orphan:
         # checkout --orphan keeps the index, so the same files start a history of their own.
@@ -1275,6 +1280,75 @@ if planted.read_text(encoding="utf-8") != planted_text or aeion_settings.sign_of
 expect("sign-off: an unbound session is never current", base_check(repo, unbound), 1,
        "not current: unbound session (no receipt)")
 (Path(tempfile.gettempdir()) / f"claude-sign-off-{unbound}").unlink(missing_ok=True)
+shutil.rmtree(repo)
+
+# AEI-19 pass 2: the factory receipt never passes a tree that CI or the commit would reject.
+def doc_repo(sources):
+    """A feature branch off main whose doc lists sources; returns the repository."""
+    repo = base_repo("main")
+    for rel in sources:
+        (repo / rel).write_text("x = 1\n")
+    (repo / "knowledge/components").mkdir(parents=True)
+    (repo / "knowledge/components/x.md").write_text(
+        "---\ntype: Component\nsources:\n" + "".join(f"  - id: s{i}\n    resource: ../../{rel}\n"
+                                                    for i, rel in enumerate(sources)) + "---\n")
+    for args in (["add", "."], ["commit", "-qm", "doc"], ["checkout", "-qb", "feature"]):
+        subprocess.run(git + args, cwd=repo, capture_output=True, check=True)
+    return repo
+
+
+def forget_session(session):
+    for path in (aeion_settings.edited_log(session), aeion_settings.sign_off_run(session),
+                 Path(tempfile.gettempdir()) / f"claude-sign-off-{session}"):
+        path.unlink(missing_ok=True)
+
+
+# CI's doc-links fails on any RULE line, so a doc left unchanged whose source the change deleted is a finding.
+repo = doc_repo(["src/a.ts", "src/b.ts"])
+(repo / "src/b.ts").unlink()
+session = f"deleted-source-{RUN}"
+forget_session(session)
+expect("sign-off: a deleted source of an unchanged doc blocks", base_stop(repo, session), 0,
+       "RULE L2 knowledge/components/x.md:")
+held = json.loads((repo / f".aeion/sign-off/{session}.json").read_text(encoding="utf-8"))
+if held.get("status") != "needs_fix" or not any(f.startswith("RULE L2 knowledge/components/x.md:") for f in held["findings"]):
+    failures.append(f"sign-off: a deleted source of an unchanged doc was not a needs_fix: {held}")
+forget_session(session)
+shutil.rmtree(repo)
+# An L4 the change introduces is kept: a new file names the doc as its spec, the doc changed but does not list it.
+repo = doc_repo(["src/a.ts"])
+(repo / "src/c.py").write_text(f"# {'Sp' + 'ec:'} knowledge/components/x.md\nc = 1\n")
+subprocess.run(git + ["add", "src/c.py"], cwd=repo, capture_output=True, check=True)
+(repo / "knowledge/components/x.md").write_text((repo / "knowledge/components/x.md").read_text() + "\nChanged.\n")
+session = f"l4-{RUN}"
+forget_session(session)
+expect("sign-off: an L4 the change introduces blocks", base_stop(repo, session), 0, "RULE L4 src/c.py:1")
+expect("sign-off: an L4 is not current", base_check(repo, session), 1, "not current: needs_fix")
+forget_session(session)
+# The same new file, never added: its broken header is checked before it is committed.
+subprocess.run(git + ["rm", "-q", "--cached", "src/c.py"], cwd=repo, capture_output=True, check=True)
+(repo / "src/c.py").write_text(f"# {'Sp' + 'ec:'} knowledge/components/gone.md\nc = 1\n")
+session = f"untracked-spec-{RUN}"
+forget_session(session)
+expect("sign-off: an untracked file's broken header blocks", base_stop(repo, session), 0, "RULE L1 src/c.py:1")
+forget_session(session)
+shutil.rmtree(repo)
+# A doc staged with a broken source and fixed only in the working tree: the commit would take the broken one.
+repo = doc_repo(["src/a.ts"])
+doc = repo / "knowledge/components/x.md"
+good = doc.read_text() + "\nChanged.\n"
+doc.write_text(good.replace("---\n\n", "  - id: g\n    resource: ../../src/gone.ts\n---\n\n"))
+subprocess.run(git + ["add", "knowledge/components/x.md"], cwd=repo, capture_output=True, check=True)
+doc.write_text(good)
+session = f"partly-staged-{RUN}"
+forget_session(session)
+expect("sign-off: a partly staged doc blocks", base_stop(repo, session), 0, "knowledge/components/x.md is partly staged")
+expect("sign-off: a partly staged doc is not current", base_check(repo, session), 1, "not current: needs_fix")
+# Staged fully, the checked tree is the committed one, and it passes.
+subprocess.run(git + ["add", "knowledge/components/x.md"], cwd=repo, capture_output=True, check=True)
+expect("sign-off: a fully staged doc passes", base_stop(repo, session), 0)
+expect("sign-off: its pass is current", base_check(repo, session), 0, "sign-off: pass, current")
+forget_session(session)
 shutil.rmtree(repo)
 
 # A git listing that fails is "cannot say", never "no change": a needs_fix with its finding, never an empty pass.

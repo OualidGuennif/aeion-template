@@ -4,7 +4,7 @@
     tools/knowledge/doc-links                      every link resolves (L1, L2)
     tools/knowledge/doc-links --for FILE           the docs that cover FILE, one per line
     tools/knowledge/doc-links --diff BASE          also L3: code changed since BASE whose doc did not
-    tools/knowledge/doc-links --diff BASE --worktree   the same, counting uncommitted changes too
+    tools/knowledge/doc-links --diff BASE --worktree   the same, counting uncommitted changes and untracked files too
 
 Doc to code: a concept's frontmatter `sources: - resource: ../../path`. Code to doc: one header line
 `Spec: knowledge/<doc>.md`, whose doc must list the file (or a folder holding it) in its sources (L4). L3 passes when the doc changed too, or when a commit since BASE says
@@ -71,10 +71,11 @@ def doc_sources(doc: Path):
     return out
 
 
-def tracked_headers():
+def tracked_headers(untracked=False):
     """Yield bounded leading metadata, without reading known secrets or following file symlinks."""
     try:
-        files = project_files(ROOT)
+        # --worktree checks the tree about to be committed, so a new file's Spec: header counts before it is added.
+        files = project_files(ROOT, untracked=untracked)
     except (OSError, subprocess.SubprocessError) as error:
         print(f"FAIL Git file listing failed: {error}", file=sys.stderr)
         sys.exit(1)
@@ -137,7 +138,7 @@ def base_coverage(base, changed):
     return coverage
 
 
-def collect():
+def collect(untracked=False):
     """The broken links, coverage (file -> the docs that list it exactly) and folders (directory -> the docs that
     list it), which only --for reads."""
     problems, coverage, declared, folders = [], {}, {}, {}
@@ -154,7 +155,7 @@ def collect():
                 coverage.setdefault(rel, set()).add(rel_doc)
             elif target.is_dir() and rel not in {".", "knowledge"} and not rel.startswith("knowledge/"):
                 folders.setdefault(rel, set()).add(rel_doc)
-    for path, text in tracked_headers():
+    for path, text in tracked_headers(untracked):
         for m in SPEC_RE.finditer(text):
             line = text[:m.start()].count("\n") + 1
             if not (ROOT / m.group(1)).is_file():
@@ -198,7 +199,7 @@ def main(argv):
     global ROOT
     if args.root:
         ROOT = Path(args.root).resolve()
-    problems, coverage, folders = collect()
+    problems, coverage, folders = collect(untracked=args.worktree)
 
     # The docs covering one file, for the edit hook. A folder source covers what it holds: an adopter listed
     # `../../app` and edited every file under it without the gate naming the doc.

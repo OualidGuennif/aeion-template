@@ -135,12 +135,18 @@ exists, always resolved in this profile). The factory sign-off examines every fi
 base (committed since the merge-base, staged, unstaged and untracked, leaving out `.aeion/`), whether
 an edit hook logged it or a shell command, a generator or a script wrote it: the receipt's
 `edited_code` lists the code files examined and `ui_files_changed` the interface files among them,
-changed by any means, and it runs `doc-links` whenever anything changed, docs alone included, keeping
-its findings about every file examined. That set is a function of `base`, `head` and `state`, so a receipt goes stale
-whenever it changes. The human team-flow reminder still looks only at the files this session's edit
-hooks logged. Only a session id of 1 to 100 letters, digits, `_` or `-` gets a receipt; any other
+changed by any means, and it runs `doc-links --worktree` whenever anything changed, docs alone included,
+keeping every `RULE` line it prints (L1 to L4, about any path), because CI fails on any: an unchanged doc
+whose source the change deleted, or an L4 the change introduced, is a finding. With `--worktree`,
+`doc-links` reads the `Spec:` headers of untracked, non-ignored files too, so a new file's broken header
+fails before it is added. The checks read the working tree but a commit takes the index, so a path
+partly staged (`git diff --cached` and `git diff` both name it) is a finding that says to stage it
+fully or unstage it; a listing that fails is the listing finding below. That set is a function of
+`base`, `head` and `state`, so a receipt goes stale whenever it changes. The human team-flow reminder
+still looks only at the files this session's edit hooks logged, and keeps only the L1 to L3 lines
+about them. Only a session id of 1 to 100 letters, digits, `_` or `-` gets a receipt; any other
 id, or none, gets none, and neither does the per-clone key a Devin, Droid or Antigravity session
-falls back to without a native session id or a session nonce
+falls back to without a native session id (Antigravity's `conversationId`) or a session nonce
 (`aeion_settings.unbound_session()`, [compatibility](agent-compatibility.md)): every such session
 shares it, so its sign-off is the finding `... is shared by every session of this clone`, never a
 pass. Each run first writes a fresh random id to the

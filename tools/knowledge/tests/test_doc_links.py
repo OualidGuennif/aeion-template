@@ -236,6 +236,29 @@ check("a list-first resource is a source", t, [], 0, "PASS")
 (t / "tools/unlisted.py").write_text(f"# {TAG} knowledge/components/tool.md\n")
 check("a Spec line whose doc omits the file", t, [], 1, "RULE L4 tools/unlisted.py:1")
 
+# --worktree checks the tree about to be committed: an untracked file's header counts before it is added, an
+# ignored one never does, and without --worktree only tracked files are read.
+t = repo()
+(t / ".gitignore").write_text("build/\n")
+commit_all = ["git", "-c", "user.name=t", "-c", "user.email=t@example.invalid"]
+sh(t, *commit_all, "add", ".gitignore")
+sh(t, *commit_all, "commit", "-qm", "ignore build")
+(t / "src/new.ts").write_text(f"// {TAG} knowledge/components/missing.md\nexport const n = 1;\n")
+check("an untracked file's broken header fails with --worktree", t, ["--diff", "HEAD", "--worktree"], 1,
+      "RULE L1 src/new.ts:1")
+check("without --worktree only tracked headers are read", t, ["--diff", "HEAD"], 0, "PASS")
+(t / "src/new.ts").write_text(f"// {TAG} knowledge/components/example.md\nexport const n = 1;\n")
+(t / "knowledge/other.md").write_text("---\ntype: Component\ntitle: Other\nsources: []\n---\n\nBody.\n")
+(t / "tools").mkdir()
+(t / "tools/unlisted.py").write_text(f"# {TAG} knowledge/other.md\n")
+check("an untracked file its spec omits fails with --worktree", t, ["--diff", "HEAD", "--worktree"], 1,
+      "RULE L4 tools/unlisted.py:1")
+(t / "tools/unlisted.py").unlink()
+(t / "src/new.ts").unlink()
+(t / "build").mkdir()
+(t / "build/out.ts").write_text(f"// {TAG} knowledge/components/missing.md\n")
+check("an ignored file's header is not read", t, ["--diff", "HEAD", "--worktree"], 0, "PASS")
+
 for f in failures:
     print("FAIL:", f)
 print(f"{passes} passed, {len(failures)} failed")

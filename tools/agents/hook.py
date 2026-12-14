@@ -59,8 +59,9 @@ class GuardRefusal(ValueError):
 # nonce here, and every later hook of that session keys on it. One clone runs one such session at a time.
 NONCE_PROVIDERS = {'devin', 'droid'}
 NONCE = re.compile(r'[0-9a-f]{32}')
-# A compaction or a resume continues the same session, so it keeps the nonce; any other SessionStart is a new session.
-CONTINUED = {'compact', 'resume'}
+# Only a compaction continues the same session. A resume may follow another session that replaced the nonce, so it
+# mints its own: keeping the nonce would key the resumed session on that other session's log and receipt.
+CONTINUED = {'compact'}
 
 
 def nonce_path(root, provider):
@@ -94,12 +95,19 @@ def read_nonce(root, provider):
 
 def key(provider, event, root=ROOT):
     value = event.get('session_id')
+    # Antigravity names its conversation in conversationId on every hook (Hooks 2.0 common input fields). Not
+    # rootConversationId: the factory sign-off examines every change since the base, so a subagent loses nothing.
+    if provider == 'antigravity' and value is None and 'conversationId' in event:
+        value = event['conversationId']
+        # Present but null is malformed, never absent: it must not fall back to the shared per-clone key.
+        if value is None:
+            raise ValueError('a bounded native session identifier is required')
     if provider in {'devin', 'droid', 'antigravity'} and value is None:
         nonce = read_nonce(root, provider) if provider in NONCE_PROVIDERS else None
         if nonce:
             return provider + '-session-' + hashlib.sha256(nonce.encode()).hexdigest()[:40]
-        # Without a nonce (Antigravity sends no SessionStart) one key per clone keeps the guards on instead of refusing
-        # everything; every such session shares it, so the factory sign-off refuses it (aeion_settings.unbound_session).
+        # Without a native id or a nonce one key per clone keeps the guards on instead of refusing everything; every
+        # such session shares it, so the factory sign-off refuses it (aeion_settings.unbound_session).
         return provider + '-local-' + hashlib.sha256(str(ROOT).encode()).hexdigest()[:16]
     if not isinstance(value, str) or not value or len(value) > 200:
         raise ValueError('a bounded native session identifier is required')

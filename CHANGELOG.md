@@ -10,12 +10,21 @@ dates them at release time. Spec: knowledge/policies/engineering.md
   unstaged, untracked), not only those an edit hook logged, so code changed through the shell (a
   generator, `sed`, a script) is checked and listed in `edited_code` and `ui_files_changed`; the base
   is always required in the factory profile, and none is a finding, never a pass; `doc-links` runs
-  for a change of docs alone too, and its findings about any examined file are kept. Devin and Droid
-  sessions without a native `session_id` are keyed by a random nonce minted on each fresh
-  SessionStart (kept on `compact` and `resume`) under `.aeion/sessions/`, so successive sessions no
-  longer share an edited-files log, run marker or receipt; the per-clone fallback key (no nonce, and
-  always for Antigravity, which has no SessionStart) gets a finding and no receipt, and
-  `tools/aeion-settings sign-off` answers `unbound session` (AEI-19).
+  for a change of docs alone too. Devin and Droid sessions without a native `session_id` are keyed by
+  a random nonce minted on each SessionStart but `compact` under `.aeion/sessions/`, so successive
+  sessions no longer share an edited-files log, run marker or receipt; the per-clone fallback key (no
+  native id and no nonce) gets a finding and no receipt, and `tools/aeion-settings sign-off` answers
+  `unbound session` (AEI-19).
+- Fixed: Antigravity sessions are keyed on the `conversationId` every hook sends, so each
+  conversation gets its own edited-files log and factory receipt instead of the shared per-clone key;
+  a present but unusable `conversationId` is refused (AEI-19).
+- Fixed: a Devin or Droid `resume` mints a fresh session nonce instead of keeping the last one, which
+  another session may have replaced: a resumed session never reads or replaces another session's
+  receipt. In the human profile its sign-off reminder sees only edits made after the resume (AEI-19).
+- Fixed: the factory sign-off keeps every `RULE` line `doc-links` prints (L1 to L4, any path), as CI
+  does, so a deleted source of an unchanged doc or a new L4 is a finding; a partly staged path (its
+  index version differs from the checked working tree) is a finding; and `doc-links --worktree` reads
+  the `Spec:` headers of untracked, non-ignored files too (AEI-19).
 
 ## [4.6.1] - 2026-12-13
 
