@@ -13,7 +13,7 @@ findings. The factory profile examines every file changed since the base (commit
 merge-base, staged, unstaged, untracked), whether a hook logged it or a shell command, a generator or
 a script wrote it, so it always needs the base. It keeps every doc-links RULE line, as CI fails on any.
 When something is staged (the index tree differs from HEAD's), each path where the index tree differs
-from the working tree's (git add -A in a temporary index, leaving out .aeion/) is a partly staged
+from the working tree's (git add -A in a temporary index, the diff leaving out .aeion/) is a partly staged
 finding: a commit would take what was not checked. A
 session on the per-clone key of a harness without a native session id or nonce
 (aeion_settings.unbound_session) gets no receipt and a finding, never a pass. Each run first writes a fresh run id to the session's run marker in the temp folder
@@ -109,7 +109,7 @@ def unstaged_in_commit():
         return None
     with tempfile.TemporaryDirectory(prefix="aeion-sign-off-") as scratch:
         trees = []
-        for name, add in (("staged", False), ("worktree", True)):
+        for name in ("staged", "worktree"):
             index = Path(scratch) / name
             try:
                 # copy2 keeps the index mtime, which git's racy-entry check compares with each file's.
@@ -119,15 +119,19 @@ def unstaged_in_commit():
                 pass
             env = {**os.environ, "GIT_INDEX_FILE": str(index)}
             # git add -A stages what a later full add would take: tracked and untracked, never ignored files, and a
-            # symlink as a link, never its target.
-            if add and git("add", "-A", *SCOPE, env=env).returncode:
+            # symlink as a link, never its target. Over the whole tree: git add refuses any pathspec, an exclude
+            # one too, that names the ignored .aeion/; the diff below leaves .aeion/ out.
+            if name == "worktree" and git("add", "-A", "--", ".", env=env).returncode:
                 return None
             written = git("write-tree", env=env)
             if written.returncode:
                 return None
             trees.append(written.stdout.strip())
+            # Nothing staged: the checked tree is what a later git add -A takes, so there is nothing to compare.
+            if trees[0] == head.stdout.strip():
+                return set()
     staged, worktree = trees
-    if staged == head.stdout.strip() or staged == worktree:
+    if staged == worktree:
         return set()
     return listed("diff", "--name-only", "--no-renames", "-z", staged, worktree, *SCOPE)
 

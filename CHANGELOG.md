@@ -6,6 +6,11 @@ dates them at release time. Spec: knowledge/policies/engineering.md
 
 ## [Unreleased]
 
+- Fixed: the factory sign-off's working-tree index no longer names the ignored `.aeion/` in a
+  `git add` pathspec, which git refuses, so a factory sign-off no longer always gets the listing
+  finding in a repository that ignores `.aeion/` (a regression in 4.6.2). The test fixture now ignores
+  `.aeion/`, as the template does (AEI-19).
+
 ## [4.6.2] - 2026-12-14
 
 - Fixed: the factory sign-off examines every file changed since the base (committed, staged,

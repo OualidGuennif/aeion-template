@@ -6,7 +6,7 @@ status: stable
 review_after: 2027-01-29
 generated:
   by: aeion-template/1.0
-  at: 2026-12-08
+  at: 2026-12-14
 sources:
   - id: ci
     resource: ../../.github/workflows/ci.yml
@@ -141,8 +141,9 @@ whose source the change deleted, or an L4 the change introduced, is a finding. W
 `doc-links` reads the `Spec:` headers of untracked, non-ignored files too, so a new file's broken header
 fails before it is added. The checks read the working tree but a commit takes the index, so when
 something is staged (`git write-tree` of the index differs from HEAD's tree), the index tree is
-compared with the working tree's, written by `git add -A` into a temporary copy of the index (leaving
-out `.aeion/`, never an ignored file, the real index and the working tree untouched): each path
+compared with the working tree's, written by `git add -A` over the whole tree into a temporary copy
+of the index (never an ignored file, the real index and the working tree untouched; git refuses a
+pathspec that names the ignored `.aeion/`, so the diff leaves it out): each path
 `git diff --no-renames` names between them (an edit made after staging, a doc removed from the index
 but left untracked, a staged rename whose old path is back, a staged file deleted since, a mode
 change) is a partly staged finding that says to stage it fully or unstage it. With nothing staged the
