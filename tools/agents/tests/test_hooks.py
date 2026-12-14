@@ -1734,6 +1734,15 @@ class HookTests(unittest.TestCase):
             for store in stores:
                 with self.subTest(provider=provider, store=store), self.assertRaisesRegex(hook.GuardRefusal, 'secret'):
                     self.call(provider, **read(store))
+        # A relative name read from the store's own folder, as each harness names the shell's folder.
+        (home / '.kube').mkdir(parents=True)
+        kube = str(home / '.kube')
+        for provider, change in (('codex', {'tool_input': {'command': 'cat config', 'workdir': kube}}),
+                                 ('droid', {'tool_name': 'Execute', 'tool_input': {'command': 'cat config'}, 'cwd': kube}),
+                                 ('antigravity', {'session_id': None, 'toolCall': {'name': 'run_command',
+                                                                                   'args': {'CommandLine': 'cat config', 'Cwd': kube}}})):
+            with self.subTest(provider=provider, folder=kube), self.assertRaisesRegex(hook.GuardRefusal, 'secret'):
+                self.call(provider, **change)
 
     def test_grok_tools_reach_the_shared_guards(self):
         path = str(self.root / '.env')

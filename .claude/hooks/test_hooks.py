@@ -339,6 +339,23 @@ with tempfile.TemporaryDirectory() as home:
         expect(f"bash deny store: {command}", run_hook("guard-bash.py", {"command": command}), 2, stderr_has="secret file")
     for command in ["ls ~/.kube/config", "kubectl --kubeconfig ~/.kube/config get pods"]:
         expect(f"bash ask: {command}", run_hook("guard-bash.py", {"command": command}), 0, '"ask"')
+    # A relative name read from the store's own folder: the event's cwd, a harness's workdir, or a link to the folder.
+    (Path(home) / ".kube").mkdir()
+    (Path(home) / ".kube/config").write_text("fake: true\n")
+    (Path(home) / "k").symlink_to(Path(home) / ".kube")
+
+    def bash_in(folder, command, field="cwd"):
+        event = {"tool_input": {"command": command, **({field: folder} if field == "workdir" else {})},
+                 **({"cwd": folder} if field == "cwd" else {})}
+        return subprocess.run([sys.executable, str(HOOKS / "guard-bash.py")], input=json.dumps(event),
+                              capture_output=True, text=True, cwd=ROOT)
+    for folder, command, field in [(".kube", "cat config", "cwd"), (".kube", "head -n 3 ./config", "cwd"),
+                                   (".docker", "cat config.json", "cwd"), (".docker", "cat config.json", "workdir"),
+                                   ("k", "cat config", "cwd"), ("", "cat k/config", "cwd"), ("", "cd .kube && cat config", "cwd")]:
+        expect(f"bash deny store from {folder or 'home'}: {command} ({field})",
+               bash_in(str(Path(home) / folder), command, field), 2, stderr_has="secret file")
+    for folder, command in [("", "cat config"), (".kube", "head -n 3 README.md")]:
+        expect(f"bash allow from {folder or 'home'}: {command}", bash_in(str(Path(home) / folder), command), 0)
 for command in ["cat inventory/hosts.yml", "cat config.json", "jq . docker/config.json", "cat k8s/config", "ls ~/.kube",
                 "cat ~/.docker/daemon.json", "head -n 5 */config", "grep -n config.json README.md", "cat ~/.config/gh/config.yml",
                 "ls ~/.config && cat hosts.yml"]:
@@ -349,6 +366,8 @@ for command in ["cat inventory/hosts.yml", "cat config.json", "jq . docker/confi
 # A credential helper prints what it keeps, behind the same wrappers as an environment dump.
 for command in ["gh auth token", "gh auth token -h github.com", "gh auth token --hostname github.com -u me",
                 "gh auth status --show-token", "gh auth status -t", "gh auth status -at", "gh auth status --show-token=true",
+                # gh's flag parser takes =value on a boolean letter that ends its cluster.
+                "gh auth status -t=true", "gh auth status -at=true", "gh auth status -t=1", "gh auth status -ta=false",
                 "printf 'host=github.com\\n' | gh auth git-credential get", "printf 'protocol=https\\nhost=github.com\\n' | git credential fill",
                 "git -C repo credential fill", "git credential-store get", "git-credential-libsecret get",
                 "docker-credential-desktop get", "secret-tool lookup service gh", "secret-tool search --all service gh",
@@ -363,6 +382,7 @@ for command in ["gh auth token", "gh auth token -h github.com", "gh auth token -
     expect(f"bash deny credential: {command}", run_hook("guard-bash.py", {"command": command}), 2,
            stderr_has="prints a stored credential")
 for command in ["gh auth status", "gh auth status -h github.com", "gh auth status -ht", "gh auth status --show-token=false",
+                "gh auth status -t=false", "gh auth status -at=false", "gh auth status -t=0",
                 "gh auth login --web", "gh auth setup-git", "gh pr list", "git credential approve", "git credential-cache exit",
                 "docker-credential-desktop list", "secret-tool store --label x service y", "security find-generic-password -s gh",
                 "gcloud auth list", "gcloud config list", "kubectl config view", "kubectl config view --minify",

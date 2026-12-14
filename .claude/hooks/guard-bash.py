@@ -107,6 +107,15 @@ def mentioned_secrets(tokens, shell_tokens, bases, unquoted_globs):
     name the guard knows, without the word at fault, left a 12-line command to guess."""
     words = {t for t in tokens if is_secret(PurePosixPath(t).name) or secret_store(t)}
     names = {secret_store(t) or PurePosixPath(t).name for t in words}
+    # A relative word names a store from the folder it is read in, the command's own or one a cd moves to, a linked
+    # folder by its target: cat config in ~/.kube.
+    for base in bases:
+        for t in tokens:
+            path = os.path.join(os.path.expanduser(base), t)
+            store = secret_store(os.path.abspath(path)) or secret_store(os.path.realpath(path))
+            if store:
+                names.add(store)
+                words.add(t)
     # A credential store with an ordinary name is reached by its folder and its name, in one word or two.
     for store, reaching in joined_stores(tokens).items():
         names.add(store)
@@ -495,14 +504,18 @@ GCLOUD_PRINTS = {"print-access-token", "print-identity-token", "config-helper"}
 
 
 def sets_letter(args, letters, values=""):
-    """Whether a short option cluster sets one of letters before a letter that takes a value (-at, never -ht)."""
+    """Whether a short option cluster sets one of letters before a letter that takes a value (-at, never -ht). A
+    boolean letter that ends the cluster may take =value, as gh's flag parser reads it: -t=true sets it, -t=false not."""
     for arg in args:
         if arg == "--":
             break
-        for letter in arg[1:] if re.fullmatch(r"-[A-Za-z]+", arg) else "":
+        match = re.fullmatch(r"-([A-Za-z]+)(=(.*))?", arg)
+        cluster, value = (match.group(1), match.group(3)) if match else ("", None)
+        for index, letter in enumerate(cluster):
             if letter in letters:
-                return True
-            if letter in values:
+                if index < len(cluster) - 1 or value is None or value.lower() not in ("false", "0", "f"):
+                    return True
+            elif letter in values:
                 break
     return False
 

@@ -98,11 +98,14 @@ Requirements for a change, not claims about what production already satisfies.
   judges a word ending in a store (`~/.kube/config`, `$HOME/.kube/config`), a glob whose last parts
   match one (`~/.kube/c*`, `~/.*/config`; a dot folder only through a pattern starting with a dot,
   as the shell expands it, so `*/config` is ordinary), a store's folder and what lies under it in
-  two words (`cd ~/.config/gh && cat hosts.yml`, `D=~/.kube; cat $D/config`), and a glob that
-  expands to one here. A folder held only by a variable set outside the command stays out of sight.
+  two words (`cd ~/.config/gh && cat hosts.yml`, `D=~/.kube; cat $D/config`), a relative word
+  read from the command's folder or one a `cd` moves to (`cat config` in `~/.kube`; a linked folder
+  by its target), and a glob that expands to one here. A folder held only by a variable set
+  outside the command stays out of sight.
 - A command that prints a stored credential is refused like an environment dump, through the same
   unwrapping (`sudo`, `env`, `xargs`, `sh -c`, `ssh`, `docker exec`): `gh auth token`, `gh auth
-  status` with `-t` or `--show-token`, `gh auth git-credential get`, `git credential fill`, a
+  status` with `-t` or `--show-token` (also `-t=true` or in a cluster, never `=false`), `gh auth
+  git-credential get`, `git credential fill`, a
   `git credential-<helper>`, `git-credential-*` or `docker-credential-*` helper with `get`,
   `secret-tool lookup` and `search`, `security find-generic-password` or `find-internet-password`
   with `-w` or `-g`, `security dump-keychain -d`, gcloud's `print-access-token`,
