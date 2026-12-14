@@ -9,7 +9,8 @@ import re
 import subprocess
 import sys
 from pathlib import Path, PurePosixPath
-from secret_names import brace_variants, inside_git, is_secret, named_secrets, secret_under, shell_pattern
+from secret_names import (brace_variants, inside_git, is_secret, named_secrets, named_stores, secret_store,
+                          secret_under, shell_pattern)
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -152,8 +153,10 @@ except (OSError, RuntimeError):
     deny("the path could not be resolved; name the file itself")
 for candidate in paths:
     name = PurePosixPath(candidate).name
-    if is_secret(name):
-        print(f"Blocked by .claude/hooks/guard-path.py: {name} holds secrets and is never opened "
+    # A credential store with an ordinary name (.kube/config) is told by the folders above it.
+    held = name if is_secret(name) else secret_store(candidate)
+    if held:
+        print(f"Blocked by .claude/hooks/guard-path.py: {held} holds secrets and is never opened "
               f"(knowledge/policies/security.md).", file=sys.stderr)
         sys.exit(2)
     # Writing the git config file sets aeion.mode or core.hooksPath without guard-bash's git config checks.
@@ -197,11 +200,13 @@ if event.get("tool_name") == "Grep" and tool_input.get("glob") is not None:
     if not isinstance(tool_input["glob"], str):
         deny("the Grep glob must be a string")
     try:
-        names = [PurePosixPath(p).name for p in brace_variants(tool_input["glob"])]
+        variants = brace_variants(tool_input["glob"])
     except ValueError:
         deny("the Grep glob could not be verified; name the files explicitly")
+    names = [PurePosixPath(p).name for p in variants]
     # A negated glob (!.env) leaves a file out, so it names nothing that is read.
-    if any(is_secret(n) or named_secrets(n) for n in names if not n.startswith("!")):
+    if any(is_secret(n) or named_secrets(n) for n in names if not n.startswith("!")) or any(
+            named_stores(v) for v in variants if not v.startswith("!")):
         deny("the Grep glob names a secret file, which is never opened")
 # Outside a git work tree Grep honours no .gitignore and reads every file under its folder.
 if event.get("tool_name") == "Grep" and target.is_dir() and not inside_git(target):

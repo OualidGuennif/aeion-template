@@ -1703,6 +1703,47 @@ class HookTests(unittest.TestCase):
                 else:
                     self.assertEqual(entry['matcher'],'.*')
 
+    def test_credential_stores_and_helpers_are_refused_on_every_harness(self):
+        # AEI-27: the login files of gh, Gemini, Docker, kube and gcloud, and the commands that print a stored
+        # credential, reached each harness's Read and shell untouched. The paths are fake and never exist.
+        home = self.root / 'fake-home'
+        stores = [str(home / name) for name in ('.config/gh/hosts.yml', '.gemini/oauth_creds.json', '.docker/config.json',
+                                                '.kube/config', '.config/gcloud/application_default_credentials.json')]
+        commands = [f'cat {store}' for store in stores] + ['gh auth token', 'gh auth status --show-token',
+                                                           'git credential fill', 'secret-tool lookup service gh']
+        shells = {'codex': lambda c: {'tool_input': {'command': c}}, 'opencode': lambda c: {'tool_input': {'command': c}},
+                  'pi': lambda c: {'tool_input': {'command': c}}, 'dsh': lambda c: {'tool_input': {'command': c}},
+                  'devin': lambda c: {'tool_name': 'exec', 'tool_input': {'command': c}},
+                  'droid': lambda c: {'tool_name': 'Execute', 'tool_input': {'command': c}},
+                  'grok': lambda c: {'tool_name': 'run_terminal_command', 'tool_input': {'command': c}},
+                  'antigravity': lambda c: {'session_id': None, 'toolCall': {'name': 'run_command', 'args': {'CommandLine': c}}}}
+        reads = {'opencode': lambda f: {'tool_name': 'Read', 'tool_input': {'filePath': f}},
+                 'pi': lambda f: {'tool_name': 'Read', 'tool_input': {'path': f}},
+                 'dsh': lambda f: {'tool_name': 'Read', 'tool_input': {'file_path': f}},
+                 'devin': lambda f: {'tool_name': 'read', 'tool_input': {'file_path': f}},
+                 'droid': lambda f: {'tool_name': 'Read', 'tool_input': {'file_path': f}},
+                 'grok': lambda f: {'tool_name': 'read_file', 'tool_input': {'target_file': f}},
+                 'antigravity': lambda f: {'session_id': None, 'toolCall': {'name': 'view_file', 'args': {'AbsolutePath': f}}}}
+        for provider, shell in shells.items():
+            for command in commands:
+                with self.subTest(provider=provider, command=command), self.assertRaisesRegex(hook.GuardRefusal, 'secret'):
+                    self.call(provider, **shell(command))
+            # An Ansible inventory and a project's config.json keep their ordinary names.
+            self.assertEqual(self.call(provider, **shell('head -n 5 inventory/hosts.yml config.json')), {}, provider)
+        for provider, read in reads.items():
+            for store in stores:
+                with self.subTest(provider=provider, store=store), self.assertRaisesRegex(hook.GuardRefusal, 'secret'):
+                    self.call(provider, **read(store))
+        # A relative name read from the store's own folder, as each harness names the shell's folder.
+        (home / '.kube').mkdir(parents=True)
+        kube = str(home / '.kube')
+        for provider, change in (('codex', {'tool_input': {'command': 'cat config', 'workdir': kube}}),
+                                 ('droid', {'tool_name': 'Execute', 'tool_input': {'command': 'cat config'}, 'cwd': kube}),
+                                 ('antigravity', {'session_id': None, 'toolCall': {'name': 'run_command',
+                                                                                   'args': {'CommandLine': 'cat config', 'Cwd': kube}}})):
+            with self.subTest(provider=provider, folder=kube), self.assertRaisesRegex(hook.GuardRefusal, 'secret'):
+                self.call(provider, **change)
+
     def test_grok_tools_reach_the_shared_guards(self):
         path = str(self.root / '.env')
         with self.assertRaisesRegex(hook.GuardRefusal, 'secret'):

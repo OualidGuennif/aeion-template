@@ -296,6 +296,108 @@ with tempfile.TemporaryDirectory() as plain:
            run_hook("guard-path.py", {"pattern": "x", "path": plain}, tool_name="Grep"), 2, stderr_has="too many files")
 
 
+# Credential stores outside the project: the CLIs' login files, some with an ordinary name only their folders make
+# secret, and the commands that print what a credential helper keeps. Every path is fake; none is read.
+STORES = ["/h/.config/gh/hosts.yml", "/h/.gemini/oauth_creds.json", "/h/.qwen/oauth_creds.json", "/h/.docker/config.json",
+          "/h/.kube/config", "/h/.config/gcloud/application_default_credentials.json", "/h/.config/gcloud/credentials.db",
+          "/h/.config/gcloud/access_tokens.db", "/h/.KUBE/Config", "/h/.kube//config", "/h/.kube/x/../config"]
+for path in STORES + ["/h/.ssh/id_ed25519", "/h/.codex/auth.json", "/h/.claude/.credentials.json"]:
+    for tool in ("Read", "Edit", "Write"):
+        expect(f"path deny store: {tool} {path}", run_hook("guard-path.py", {"file_path": path}, tool_name=tool), 2,
+               stderr_has="holds secrets")
+# An ordinary file under an ordinary folder keeps its name: an Ansible inventory, a project's config.json.
+for path in ["/repo/inventory/hosts.yml", "/repo/config.json", "/repo/docker/config.json", "/repo/k8s/config",
+             "/h/.config/gh/config.yml", "/h/.docker/daemon.json", "/repo/.kube-config/config"]:
+    expect(f"path allow: Read {path}", run_hook("guard-path.py", {"file_path": path}, tool_name="Read"), 0)
+for pattern in [".kube/*", "**/.config/gh/hosts.yml", ".docker/c*.json", "**/.*/config", "oauth_creds.json",
+                "{.kube,x}/config"]:
+    expect(f"path deny: Grep glob {pattern}",
+           run_hook("guard-path.py", {"pattern": "x", "glob": pattern, "path": "/h"}, tool_name="Grep"), 2)
+for pattern in ["*/config", "config", "*.json", "hosts.yml", "!.kube/config"]:
+    expect(f"path allow: Grep glob {pattern}",
+           run_hook("guard-path.py", {"pattern": "x", "glob": pattern, "path": "/repo"}, tool_name="Grep"), 0)
+with tempfile.TemporaryDirectory() as home:
+    (Path(home) / ".docker").mkdir()
+    (Path(home) / ".docker/config.json").write_text('{"auths": {}}\n')
+    (Path(home) / "link.yml").symlink_to(Path(home) / ".docker/config.json")
+    expect("path deny: Grep over a folder holding a store",
+           run_hook("guard-path.py", {"pattern": "auths", "path": home}, tool_name="Grep"), 2, stderr_has=".docker/config.json")
+    expect("path deny: Read of a link to a store",
+           run_hook("guard-path.py", {"file_path": str(Path(home) / "link.yml")}, tool_name="Read"), 2)
+    expect("path deny: Read of a store named from its folder",
+           subprocess.run([sys.executable, str(HOOKS / "guard-path.py")], capture_output=True, text=True, cwd=ROOT,
+                          input=json.dumps({"tool_name": "Read", "tool_input": {"file_path": "config.json"},
+                                            "cwd": str(Path(home) / ".docker")})), 2)
+    # Bash: a store is named by a word, by a glob, by its folder and its name in two words, or by a glob here.
+    for command in [f"cat {path}" for path in STORES] + [
+            "cat ~/.config/gh/hosts.yml", "cat $HOME/.kube/config", "cat ${HOME}/.docker/config.json", "head -5 ~/.kube/c*",
+            "cat ~/.config/g?/hosts.yml", "cat ~/.*/config", "cat ~/.docker/*", "less ~/.config/gcloud/*credentials*",
+            "cd ~/.config/gh && cat hosts.yml", "cd ~/.config && cat gh/hosts.yml", "D=~/.kube; cat $D/config",
+            "find ~/.docker -name config.json -exec cat {} +", "cat ~/.kube/{config,x}", "cat \"$HOME\"/.kube/config",
+            "python3 -c 'print(open(\"/h/.kube/config\").read())'", "base64 ~/.config/gh/hosts.yml", "cat ~/.gemini/oauth*",
+            f"cd {home} && cat .docker/*"]:
+        expect(f"bash deny store: {command}", run_hook("guard-bash.py", {"command": command}), 2, stderr_has="secret file")
+    for command in ["ls ~/.kube/config", "kubectl --kubeconfig ~/.kube/config get pods"]:
+        expect(f"bash ask: {command}", run_hook("guard-bash.py", {"command": command}), 0, '"ask"')
+    # A relative name read from the store's own folder: the event's cwd, a harness's workdir, or a link to the folder.
+    (Path(home) / ".kube").mkdir()
+    (Path(home) / ".kube/config").write_text("fake: true\n")
+    (Path(home) / "k").symlink_to(Path(home) / ".kube")
+
+    def bash_in(folder, command, field="cwd"):
+        event = {"tool_input": {"command": command, **({field: folder} if field == "workdir" else {})},
+                 **({"cwd": folder} if field == "cwd" else {})}
+        return subprocess.run([sys.executable, str(HOOKS / "guard-bash.py")], input=json.dumps(event),
+                              capture_output=True, text=True, cwd=ROOT)
+    for folder, command, field in [(".kube", "cat config", "cwd"), (".kube", "head -n 3 ./config", "cwd"),
+                                   (".docker", "cat config.json", "cwd"), (".docker", "cat config.json", "workdir"),
+                                   ("k", "cat config", "cwd"), ("", "cat k/config", "cwd"), ("", "cd .kube && cat config", "cwd")]:
+        expect(f"bash deny store from {folder or 'home'}: {command} ({field})",
+               bash_in(str(Path(home) / folder), command, field), 2, stderr_has="secret file")
+    for folder, command in [("", "cat config"), (".kube", "head -n 3 README.md")]:
+        expect(f"bash allow from {folder or 'home'}: {command}", bash_in(str(Path(home) / folder), command), 0)
+for command in ["cat inventory/hosts.yml", "cat config.json", "jq . docker/config.json", "cat k8s/config", "ls ~/.kube",
+                "cat ~/.docker/daemon.json", "head -n 5 */config", "grep -n config.json README.md", "cat ~/.config/gh/config.yml",
+                "ls ~/.config && cat hosts.yml"]:
+    result = run_hook("guard-bash.py", {"command": command})
+    expect(f"bash allow: {command}", result, 0)
+    if '"ask"' in result.stdout:
+        failures.append(f"bash allow asked instead: {command}")
+# A credential helper prints what it keeps, behind the same wrappers as an environment dump.
+for command in ["gh auth token", "gh auth token -h github.com", "gh auth token --hostname github.com -u me",
+                "gh auth status --show-token", "gh auth status -t", "gh auth status -at", "gh auth status --show-token=true",
+                # gh's flag parser takes =value on a boolean letter that ends its cluster.
+                "gh auth status -t=true", "gh auth status -at=true", "gh auth status -t=1", "gh auth status -ta=false",
+                # A letter that takes a value takes the rest of its cluster, a dotted host included: -t is still set.
+                "gh auth status -thgithub.com", "gh auth status -athgithub.com", "gh auth status -th=github.com",
+                "security find-generic-password -wsgh.example", "security find-internet-password -gsgithub.com",
+                "printf 'host=github.com\\n' | gh auth git-credential get", "printf 'protocol=https\\nhost=github.com\\n' | git credential fill",
+                "git -C repo credential fill", "git credential-store get", "git-credential-libsecret get",
+                "docker-credential-desktop get", "secret-tool lookup service gh", "secret-tool search --all service gh",
+                "security find-generic-password -s gh -w", "security find-generic-password -ws gh",
+                "security find-internet-password -g -s github.com", "security dump-keychain -d",
+                "gcloud auth print-access-token", "gcloud --project p auth application-default print-access-token",
+                "gcloud auth print-identity-token", "gcloud config config-helper --format=json", "kubectl config view --raw",
+                "kubectl --context c config view --flatten", "sudo -u root gh auth token", "sh -c 'gh auth token'",
+                "bash -lc 'git credential fill'", "echo x | xargs gh auth token", "env GH_HOST=x gh auth token",
+                "ssh host gh auth token", "command gh auth token", "TOKEN=$(gh auth token) make deploy",
+                "gh auth token | pbcopy", "docker exec c gh auth token", "time secret-tool lookup a b"]:
+    expect(f"bash deny credential: {command}", run_hook("guard-bash.py", {"command": command}), 2,
+           stderr_has="prints a stored credential")
+for command in ["gh auth status", "gh auth status -h github.com", "gh auth status -ht", "gh auth status --show-token=false",
+                "gh auth status -t=false", "gh auth status -at=false", "gh auth status -t=0",
+                "gh auth status -hgithub.com", "gh auth status -ahgithub.com", "gh auth status -h=github.com",
+                "gh auth status -htgithub.com", "security find-generic-password -sgh.example",
+                "security find-generic-password -swgh.example",
+                "gh auth login --web", "gh auth setup-git", "gh pr list", "git credential approve", "git credential-cache exit",
+                "docker-credential-desktop list", "secret-tool store --label x service y", "security find-generic-password -s gh",
+                "gcloud auth list", "gcloud config list", "kubectl config view", "kubectl config view --minify",
+                "kubectl config view --raw=false", "kubectl get --raw /healthz", "git commit -m 'refuse gh auth token'"]:
+    result = run_hook("guard-bash.py", {"command": command})
+    expect(f"bash allow: {command}", result, 0)
+    if '"ask"' in result.stdout:
+        failures.append(f"bash allow asked instead: {command}")
+
 # A loop reads and writes its own project only; the retro also reads this project's session transcripts.
 def run_loop_path(tool, tool_input, loop="outer", cwd=ROOT):
     event = json.dumps({"tool_name": tool, "tool_input": tool_input, "cwd": str(cwd)})
@@ -305,7 +407,7 @@ def run_loop_path(tool, tool_input, loop="outer", cwd=ROOT):
 
 transcripts = Path.home() / ".claude/projects" / "".join(c if c.isalnum() or c == "-" else "-" for c in str(ROOT))
 for tool, tool_input, loop in [("Read", {"file_path": "/etc/hosts"}, "outer"),
-                               ("Read", {"file_path": str(Path.home() / ".config/gh/hosts.yml")}, "watch"),
+                               ("Read", {"file_path": str(Path.home() / ".config/gh/config.yml")}, "watch"),
                                ("Read", {"file_path": str(ROOT / ".." / "outside.md")}, "inner"),
                                ("Grep", {"pattern": "x"}, "outer"),
                                ("Grep", {"pattern": "x", "path": "/etc"}, "security"),

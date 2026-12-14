@@ -6,6 +6,16 @@ dates them at release time. Spec: knowledge/policies/engineering.md
 
 ## [Unreleased]
 
+- Security: the shared guards refuse the CLIs' credential stores and the commands that print a stored
+  credential, in every harness (AEI-27). The secret names add `oauth_creds.json` (Gemini CLI, Qwen Code)
+  and gcloud's `application_default_credentials.json`, `credentials.db` and `access_tokens.db`;
+  `.config/gh/hosts.yml`, `.docker/config.json` and `.kube/config`, ordinary names only their folders make
+  secret, are matched as the end of a path, so `inventory/hosts.yml` and a project's `config.json` stay
+  readable. Bash also refuses `gh auth token`, `gh auth status --show-token`, `git credential fill`,
+  credential helpers' `get`, `secret-tool lookup`, `security find-*-password -w`, gcloud's token printers
+  and `kubectl config view --raw`. `security.md` says the `.claude/settings.json` Read deny covers
+  Claude Code's Read tool only.
+
 ## [4.6.6] - 2026-12-14
 
 - Security: Antigravity's two system messages carry only text the adapter owns, never repository data
