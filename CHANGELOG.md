@@ -6,6 +6,8 @@ dates them at release time. Spec: knowledge/policies/engineering.md
 
 ## [Unreleased]
 
+## [4.6.2] - 2026-12-14
+
 - Fixed: the factory sign-off examines every file changed since the base (committed, staged,
   unstaged, untracked), not only those an edit hook logged, so code changed through the shell (a
   generator, `sed`, a script) is checked and listed in `edited_code` and `ui_files_changed`; the base
