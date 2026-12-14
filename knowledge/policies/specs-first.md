@@ -74,6 +74,13 @@ that run both ways between docs and code (below).
   sources omit the file that names it, and with
   `--diff origin/develop` (or `origin/main` without develop) when a file changed while a doc covering it did not. Updating the doc, or a
   commit trailer `Docs-Checked: knowledge/<doc>.md -- <why no documented fact changed>`, passes.
+  With `--worktree` the change is the working tree as a commit of it would be: `git diff <merge-base>`
+  (the same rename settings as CI's `base...HEAD`) plus untracked, non-ignored files, never a union of
+  the committed, staged and unstaged diffs. A doc reverted since its commit is unchanged, so its L3
+  fails before the commit, as it does in CI after. Code reverted since its commit asks for nothing.
+  One known difference: a covered file moved without git (the old path deleted, the new one
+  untracked) gets an L3 at both paths, where CI's rename detection names only the new one. The verdict
+  is the same.
 - A link is a pointer, never copied content.
 - The same links decide what an agent reads first: the [doc gate](../components/doc-gate.md) refuses
   an edit of a covered file until each covering doc was read in the session (the owner can set it to

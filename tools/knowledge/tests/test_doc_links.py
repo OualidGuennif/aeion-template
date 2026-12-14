@@ -259,6 +259,70 @@ check("an untracked file its spec omits fails with --worktree", t, ["--diff", "H
 (t / "build/out.ts").write_text(f"// {TAG} knowledge/components/missing.md\n")
 check("an ignored file's header is not read", t, ["--diff", "HEAD", "--worktree"], 0, "PASS")
 
+# --worktree judges the working tree as a commit of it would be judged against the merge base (AEI-22): a union
+# of the committed, staged and unstaged diffs kept a doc reverted since its commit, or code reverted since, changed.
+APP_V2 = f"// {TAG} knowledge/components/example.md\nexport const a = 2;\n"
+
+
+def branch(*writes, message="change"):
+    """A repo whose feature branch commits these writes on top of main."""
+    tmp = repo()
+    sh(tmp, "git", "checkout", "-qb", "feature")
+    for rel, text in writes:
+        (tmp / rel).write_text(text)
+    commit(tmp, message)
+    return tmp
+
+
+def rule_lines(tmp, args):
+    r = subprocess.run([sys.executable, str(TOOL), "--root", str(tmp), *args], capture_output=True, text=True)
+    return sorted(line for line in r.stdout.splitlines() if line.startswith("RULE "))
+
+
+def reverted_doc(staged):
+    tmp = branch(("src/app.ts", APP_V2), ("knowledge/components/example.md", DOC + "\nUpdated.\n"))
+    (tmp / "knowledge/components/example.md").write_text(DOC)
+    if staged:
+        sh(tmp, "git", "add", "knowledge/components/example.md")
+    return tmp
+
+
+def reverted_code():
+    tmp = branch(("src/app.ts", APP_V2))
+    (tmp / "src/app.ts").write_text(f"// {TAG} knowledge/components/example.md\nexport const a = 1;\n")
+    return tmp
+
+
+def untracked_code():
+    tmp = branch(("src/other.ts", "export const b = 3;\n"))
+    (tmp / "src/new.ts").write_text(f"// {TAG} knowledge/components/example.md\nexport const n = 1;\n")
+    return tmp
+
+
+check("a doc reverted in the working tree no longer counts as changed", reverted_doc(staged=False),
+      ["--diff", "main", "--worktree"], 1, "RULE L3 src/app.ts")
+check("a doc reverted in the index no longer counts as changed", reverted_doc(staged=True),
+      ["--diff", "main", "--worktree"], 1, "RULE L3 src/app.ts")
+check("code reverted in the working tree no longer counts as changed", reverted_code(),
+      ["--diff", "main", "--worktree"], 0, "PASS")
+t = branch(("src/app.ts", APP_V2), message="change app\n\nDocs-Checked: knowledge/components/example.md -- no fact moved")
+(t / "src/app.ts").write_text(f"// {TAG} knowledge/components/example.md\nexport const a = 3;\n")
+check("a Docs-Checked trailer still covers the working tree", t, ["--diff", "main", "--worktree"], 0, "PASS")
+
+# Parity: what --worktree prints before `git add -A && git commit` is what CI's form prints after it.
+for name, build in (("doc reverted, unstaged", lambda: reverted_doc(staged=False)),
+                    ("doc reverted, staged", lambda: reverted_doc(staged=True)),
+                    ("code reverted", reverted_code), ("untracked code", untracked_code)):
+    t = build()
+    before = rule_lines(t, ["--diff", "main", "--worktree"])
+    sh(t, "git", "add", "-A")
+    commit(t, "commit the checked tree")
+    after = rule_lines(t, ["--diff", "main"])
+    if before == after:
+        passes += 1
+    else:
+        failures.append(f"worktree parity with CI, {name}: before commit {before}, after {after}")
+
 for f in failures:
     print("FAIL:", f)
 print(f"{passes} passed, {len(failures)} failed")

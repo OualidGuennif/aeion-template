@@ -4,7 +4,8 @@
     tools/knowledge/doc-links                      every link resolves (L1, L2)
     tools/knowledge/doc-links --for FILE           the docs that cover FILE, one per line
     tools/knowledge/doc-links --diff BASE          also L3: code changed since BASE whose doc did not
-    tools/knowledge/doc-links --diff BASE --worktree   the same, counting uncommitted changes and untracked files too
+    tools/knowledge/doc-links --diff BASE --worktree   the same for the working tree as a commit of it would be
+                                                       (untracked files included), against the merge base
 
 Doc to code: a concept's frontmatter `sources: - resource: ../../path`. Code to doc: one header line
 `Spec: knowledge/<doc>.md`, whose doc must list the file (or a folder holding it) in its sources (L4). L3 passes when the doc changed too, or when a commit since BASE says
@@ -169,11 +170,16 @@ def collect(untracked=False):
     return problems, coverage, folders
 
 
+def compared(base: str, worktree: bool):
+    """What the change is compared against: CI's `base...HEAD`, or with --worktree the merge base alone, so git
+    compares the working tree with it as a commit of that tree would (same rename settings, no union of diffs)."""
+    return git("merge-base", base, "HEAD").strip() if worktree else f"{base}...HEAD"
+
+
 def changed_since(base: str, worktree: bool):
-    files = set(git("diff", "--name-only", "-z", f"{base}...HEAD").split("\0")) - {""}
+    files = set(git("diff", "--name-only", "-z", compared(base, worktree)).split("\0")) - {""}
     if worktree:
-        files |= set(git("diff", "--name-only", "-z", "HEAD").split("\0")) - {""}
-        files |= set(git("diff", "--name-only", "-z", "--cached", "HEAD").split("\0")) - {""}
+        # The untracked, non-ignored files a `git add -A` would commit.
         files |= set(git("ls-files", "--others", "--exclude-standard", "-z").split("\0")) - {""}
     messages = git("log", "--format=%B", f"{base}..HEAD")
     return files, set(CHECKED_RE.findall(messages))
@@ -181,10 +187,7 @@ def changed_since(base: str, worktree: bool):
 
 def only_link_lines(path: str, base: str, worktree: bool) -> bool:
     """True when the change to `path` only adds or removes Spec: lines and blank lines: no fact moved."""
-    diff = git("diff", "-U0", f"{base}...HEAD", "--", path)
-    if worktree:
-        diff += git("diff", "-U0", "HEAD", "--", path)
-        diff += git("diff", "-U0", "--cached", "HEAD", "--", path)
+    diff = git("diff", "-U0", compared(base, worktree), "--", path)
     changed = [l[1:] for l in diff.splitlines() if l[:1] in "+-" and not l.startswith(("+++", "---"))]
     return bool(changed) and all(not l.strip() or SPEC_LINE_RE.fullmatch(l) for l in changed)
 

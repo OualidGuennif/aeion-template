@@ -142,8 +142,11 @@ an edit hook logged it or a shell command, a generator or a script wrote it: the
 changed by any means, and it runs `doc-links --worktree` whenever anything changed, docs alone included,
 keeping every `RULE` line it prints (L1 to L4, about any path), because CI fails on any: an unchanged doc
 whose source the change deleted, or an L4 the change introduced, is a finding. With `--worktree`,
-`doc-links` reads the `Spec:` headers of untracked, non-ignored files too, so a new file's broken header
-fails before it is added. The checks read the working tree but a commit takes the index, so when
+`doc-links` compares the working tree with the merge base, as a commit of it would be compared
+(`git diff <merge-base>` plus untracked, non-ignored files), so the `RULE` lines it prints are the ones
+CI's `doc-links --diff` prints once that tree is committed: a doc reverted after its commit is an L3
+here as in CI ([specs first](../policies/specs-first.md)). It reads the `Spec:` headers of untracked,
+non-ignored files too, so a new file's broken header fails before it is added. The checks read the working tree but a commit takes the index, so when
 something is staged (`git write-tree` of the index differs from HEAD's tree), the index tree is
 compared with the working tree's, written by `git add -A` over the whole tree into a temporary copy
 of the index (never an ignored file, the real index and the working tree untouched; git refuses a

@@ -547,6 +547,20 @@ def alert(result, measured):
     return result
 
 
+def antigravity_stop(root, event):
+    """The sign-off for an Antigravity Stop: a finding keeps the agent working only through decision continue."""
+    # Only a normal finish is continued, and only once (continuationActive is Claude's stop_hook_active): never
+    # after a cancel, an error or a limit.
+    if event.get('terminationReason') != 'NO_TOOL_CALL' or event.get('continuationActive'):
+        # The receipt is still written; on_demand marks no finding as seen, so a later finish still asks.
+        script(root, 'sign-off.py', {**event, 'on_demand': True})
+        return {}
+    result = script(root, 'sign-off.py', event)
+    if result.get('decision') == 'block':
+        return {'decision': 'continue', 'reason': result['reason']}
+    return {}
+
+
 def handle(root, provider, event):
     if provider not in {'codex', 'opencode', 'pi', 'dsh', 'devin', 'droid', 'antigravity', 'grok'} or not isinstance(event, dict):
         raise ValueError('invalid provider or event')
@@ -557,6 +571,9 @@ def handle(root, provider, event):
             event = {**event, 'hook_event_name': 'SessionStart', 'source': 'compact'}
     if provider == 'antigravity':
         event = antigravity_event(event)
+        # Its SessionStart fires once, when a conversation starts; the doc gate keeps a startup's read set.
+        if event.get('hook_event_name') == 'SessionStart':
+            event = {**event, 'source': 'startup'}
     if provider == 'devin':
         tool = str(event.get('tool_name', '')).lower()
         data = event.get('tool_input')
@@ -764,6 +781,9 @@ def handle(root, provider, event):
         # SessionStart only delivers a top-level systemMessage; additionalContext is not read.
         if provider == 'grok':
             result['systemMessage'] = context
+        # Antigravity reads a SessionStart answer only as steps to inject (Hooks 2.0).
+        if provider == 'antigravity':
+            return {'injectSteps': [{'systemMessage': {'systemMessage': context}}]}
         return result
     if name == 'PreToolUse':
         if event.get('tool_name') == 'Bash':
@@ -828,6 +848,8 @@ def handle(root, provider, event):
         return alert({'hookSpecificOutput': {'hookEventName': name, 'additionalContext': '\n'.join(messages)}} if messages else {}, measured)
     if name == 'Stop':
         advisory(root, normalized)
+        if provider == 'antigravity':
+            return antigravity_stop(root, normalized)
         return alert(script(root, 'sign-off.py', normalized), measured)
     return {}
 

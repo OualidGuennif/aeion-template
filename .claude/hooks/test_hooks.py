@@ -1367,6 +1367,23 @@ expect("sign-off: its pass is current", base_check(repo, session), 0, "sign-off:
 forget_session(session)
 shutil.rmtree(repo)
 
+# AEI-22: a doc committed with its code, then reverted in the working tree, is unchanged in the commit CI checks.
+repo = doc_repo(["src/a.ts"])
+doc = repo / "knowledge/components/x.md"
+base_doc = doc.read_text()
+(repo / "src/a.ts").write_text("x = 2\n")
+doc.write_text(base_doc + "\nChanged.\n")
+subprocess.run(git + ["commit", "-qam", "code and doc"], cwd=repo, capture_output=True, check=True)
+doc.write_text(base_doc)
+session = f"reverted-doc-{RUN}"
+forget_session(session)
+expect("sign-off: a doc reverted since its commit blocks", base_stop(repo, session), 0, "RULE L3 src/a.ts changed")
+held = json.loads((repo / f".aeion/sign-off/{session}.json").read_text(encoding="utf-8"))
+if held.get("status") != "needs_fix" or not any(f.startswith("RULE L3 src/a.ts ") for f in held["findings"]):
+    failures.append(f"sign-off: a reverted doc with changed code was not a needs_fix naming the L3: {held}")
+forget_session(session)
+shutil.rmtree(repo)
+
 # The index tree is compared with the working tree's exactly, not through git diff, which never lists an untracked
 # path: a doc removed from the index and left untracked is checked in the working tree but missing from a commit.
 repo = doc_repo(["src/a.ts"])

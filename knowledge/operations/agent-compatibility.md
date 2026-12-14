@@ -60,11 +60,11 @@ generated:
   at: 2026-12-08
 verified:
   - at: 2026-12-14
+    what: "tools/agents/tests/test_hooks.py: 86 passed; Antigravity SessionStart answers injectSteps naming the receipt and --run of the key its Stop writes; a Stop with findings continues only after NO_TOOL_CALL without continuationActive (AEI-22)"
+  - at: 2026-12-14
     what: "tools/agents/tests/test_hooks.py: 83 passed; Antigravity keys on conversationId, an unusable one is refused; Devin/Droid sessions without session_id get distinct nonce keys; only compact keeps one, so start A, start B, resume A gives three keys; a bad nonce fails factory sign-off closed"
   - at: 2026-12-11
     what: "test_hooks.py: 78 passed; the three open-input tests hung on the previous run. Live with an input held open, through run: pi -p, codex exec and opencode run fail fast on a bad model; agy -p, grok -p and dsh headless never waited; a real Pi run wrote its session within the 1 s limit"
-  - at: 2026-12-08
-    what: "Live, Pi 1.8.0: a `run pi -p` review stopped at a 30 s deadline kept 7 reads in its session, and `run pi --session <id> -p` finished its answer in 10 s; test_hooks.py: 75 passed"
 ---
 
 # Agent compatibility
@@ -153,7 +153,8 @@ with one line naming a missing agent binary and the setup link, exit 1.
   harness's read tool (as mapped above) or a shell reader (`cat`, `head`, `tail`, `sed`, …) on its path.
   Codex reads only through its shell, and that is enough. A compact or resume SessionStart empties the
   read set. OpenCode sends no compact SessionStart (only a startup before each prompt) and Antigravity
-  sends none, so there a doc read before a compaction still counts.
+  sends one only when a conversation starts (the adapter passes it as a startup), so there a doc read
+  before a compaction still counts.
 - In a plain folder without git, every hook command falls back from `git rev-parse --show-toplevel`
   to the current folder, so the adapters run where the agent starts. Limit: a plain folder started
   from a subfolder, or nested in another repository, does not find `tools/agents/hook.py`; Codex and
@@ -257,7 +258,7 @@ with one line naming a missing agent binary and the setup link, exit 1.
   slice from the parent (an adopter's session, 2026-11-26).
 - Google Antigravity (the `agy` CLI and the IDE) reads `AGENTS.md` and `.agents/skills`, and
   workspace hooks from `.agents/hooks.json` once the folder is trusted. One `aeion-template` group
-  sends PreToolUse and PostToolUse (matcher `.*`) and Stop to `tools/agents/hook.py antigravity
+  sends SessionStart, PreToolUse and PostToolUse (matcher `.*`) and Stop to `tools/agents/hook.py antigravity
   <event>`: the payload names no hook event, so the event is an argument. Every hook carries
   `conversationId`, the active conversation's UUID (Hooks 2.0 common input fields, checked 2026-12-14),
   and the adapter keys the session on it, so each conversation has its own edited-files log and factory
@@ -266,8 +267,16 @@ with one line naming a missing agent binary and the setup link, exit 1.
   is present but not a string of 1 to 200 characters is refused. Only a payload with neither
   `session_id` nor `conversationId` falls back to the per-clone key: such sessions share it, the
   guards stay on, and the factory sign-off fails closed (a finding, no receipt, `unbound session`).
-  The hooks docs also describe a SessionStart; it is not registered, since the conversation id
-  already binds the session. The adapter reads `toolCall {name, args}`, maps
+  SessionStart (fired once when a conversation starts; its handler listed directly under the event,
+  as Stop's is) gets the start context every harness gets, as `{"injectSteps": [{"systemMessage":
+  {"systemMessage": ...}}]}`; in the factory profile it names the receipt and `tools/aeion-settings
+  sign-off <session> --run` for the key that Stop's receipt is written under, and it mints no nonce. Stop runs the
+  sign-off, and its receipt is written on every Stop. Antigravity keeps working only on
+  `{"decision": "continue", "reason": ...}`, so a sign-off block becomes that, once: only for a normal finish
+  (`terminationReason` `NO_TOOL_CALL`) and not while `continuationActive` is set (Claude's
+  `stop_hook_active`). After a cancel, an error or a `MAX_*` limit the stop is allowed, and the sign-off
+  runs as `on_demand`, so its findings are not marked as seen and the next normal finish still raises
+  them. The adapter reads `toolCall {name, args}`, maps
   `run_command` (`CommandLine`) to Bash, `view_file` and `read_file` to Read, `write_to_file` and
   `write_file` to Write, `replace_file_content`/`multi_replace_file_content`/`edit_file` to Edit and
   `grep_search` to Grep. For any

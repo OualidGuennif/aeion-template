@@ -11,6 +11,16 @@ dates them at release time. Spec: knowledge/policies/engineering.md
   `tools/template-tests` now runs it with that profile exported. The adapter test suite keeps the
   hooks' per-session files in a temporary folder of its own per run, so another user's files in a
   shared `/tmp` no longer make its Droid tests error (AEI-21).
+- Fixed: `doc-links --diff BASE --worktree` compares the working tree with the merge base as a commit
+  of it would be (`git diff <merge-base>` plus untracked files), not a union of the committed, staged
+  and unstaged diffs. A doc reverted after its commit is now an L3 before the commit, as CI reports it
+  after, so the factory sign-off no longer passes a tree CI rejects. Code reverted after its commit
+  no longer asks for its doc (AEI-22).
+- Fixed: Antigravity registers SessionStart, and the adapter answers it with the start context in
+  `injectSteps`. In the factory profile that context names the session's receipt and
+  `tools/aeion-settings sign-off <session> --run`. A Stop with sign-off findings now answers
+  `decision: continue` (Antigravity ignored Claude's `block`), once and only after a normal finish
+  (`NO_TOOL_CALL`, no `continuationActive`); the receipt is written on every Stop (AEI-22).
 
 ## [4.6.3] - 2026-12-14
 

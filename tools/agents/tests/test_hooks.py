@@ -868,7 +868,8 @@ class HookTests(unittest.TestCase):
                 self.call(provider,hook_event_name='SessionStart',source='compact',session_id=session)
                 with self.assertRaisesRegex(hook.GuardRefusal,'Doc gate'):
                     self.call(provider,tool_name=tool,tool_input=data,session_id=session)
-        # Antigravity sends no SessionStart and no session: one key per clone, reads and edits still meet the gate.
+        # An Antigravity payload without a session or conversation id: one key per clone, reads and edits still meet
+        # the gate, and its SessionStart, sent only when a conversation starts, keeps the read set.
         for kind in ('read','warned'):
             state=Path(tempfile.gettempdir())/f'claude-doc-{kind}-{hook.key("antigravity",{})}'
             state.unlink(missing_ok=True)
@@ -876,6 +877,7 @@ class HookTests(unittest.TestCase):
         with self.assertRaisesRegex(hook.GuardRefusal,f'Doc gate: before editing src/a.py, read {doc}'):
             self.agy('replace_file_content',{'TargetFile':str(self.root/'src/a.py')})
         self.agy('view_file',{'AbsolutePath':str(self.root/doc)},event='PostToolUse')
+        self.call('antigravity',session_id=None,hook_event_name='SessionStart')
         self.agy('replace_file_content',{'TargetFile':str(self.root/'src/a.py')})
 
     def test_devin_edits_are_recorded_for_feedback_and_sign_off(self):
@@ -1011,9 +1013,15 @@ class HookTests(unittest.TestCase):
         for provider in ('devin','droid','antigravity'):
             self.assertTrue(aeion_settings.unbound_session(hook.key(provider,{},self.root)),provider)
             self.assertFalse(aeion_settings.unbound_session(hook.key(provider,{'session_id':'native'})),provider)
-        # Antigravity registers no SessionStart, so it never mints a nonce and its factory sign-off fails closed.
-        self.assertNotIn('SessionStart',json.loads((ROOT/'.agents/hooks.json').read_text())['aeion-template'])
+        # Antigravity's SessionStart mints no nonce: without a conversationId it keeps the per-clone key, its
+        # session start names no receipt, and its factory sign-off fails closed.
+        self.assertIn('SessionStart',json.loads((ROOT/'.agents/hooks.json').read_text())['aeion-template'])
         self.assertNotIn('antigravity',hook.NONCE_PROVIDERS)
+        self.factory_settings()
+        started=self.call('antigravity',session_id=None,hook_event_name='SessionStart')
+        self.assertFalse((self.root/'.aeion/sessions/antigravity.nonce').exists())
+        self.assertTrue(aeion_settings.unbound_session(hook.key('antigravity',{},self.root)))
+        self.assertIn('no receipt',started['injectSteps'][0]['systemMessage']['systemMessage'])
 
     def test_antigravity_keys_on_its_conversation_id(self):
         # Antigravity sends conversationId on every hook (Hooks 2.0); without it every session shared the clone's key.
@@ -1047,6 +1055,61 @@ class HookTests(unittest.TestCase):
         receipt=self.root/aeion_settings.sign_off_report(first)
         self.assertEqual(json.loads(receipt.read_text())['session'],first)
         self.assertNotEqual(aeion_settings.sign_off_check(self.root,first)[1],'unbound session')
+
+    def agy_session(self,conversation):
+        """A factory clone on develop with one sign-off finding (an untracked file's broken Spec header)."""
+        aeion_settings=self.factory_settings()
+        self.git('branch','-f','develop','HEAD')
+        (self.root/'broken.py').write_text('# '+'Spec'+': knowledge/components/missing.md\n')
+        session=hook.key('antigravity',{'conversationId':conversation},self.root)
+        self.forget(session)
+        return aeion_settings,session
+
+    def agy_stop(self,conversation,**fields):
+        return self.call('antigravity',session_id=None,conversationId=conversation,hook_event_name='Stop',
+                         executionNum=1,fullyIdle=True,**fields)
+
+    def test_antigravity_session_start_names_the_sign_off_session_its_stop_writes(self):
+        # AEI-22: no SessionStart was registered, so an Antigravity factory agent never learnt its receipt or --run.
+        aeion_settings,session=self.agy_session('conv-start')
+        started=self.call('antigravity',session_id=None,conversationId='conv-start',hook_event_name='SessionStart',
+                          workspacePaths=[str(self.root)],modelName='m',lastUserInput='go')
+        self.assertEqual(list(started),['injectSteps'])
+        self.assertEqual(len(started['injectSteps']),1)
+        text=started['injectSteps'][0]['systemMessage']['systemMessage']
+        self.assertIsInstance(text,str)
+        self.assertIn(f'{aeion_settings.sign_off_report(session)}, this session',text)
+        self.assertIn(f'tools/aeion-settings sign-off {session} --run',text)
+        # The session it names is the one whose receipt Stop writes.
+        self.agy_stop('conv-start',terminationReason='NO_TOOL_CALL',continuationActive=False)
+        receipt=json.loads((self.root/aeion_settings.sign_off_report(session)).read_text())
+        self.assertEqual(receipt['session'],session)
+        # An unusable conversationId is refused, never keyed on the shared per-clone key.
+        with self.assertRaises(ValueError):
+            self.call('antigravity',session_id=None,conversationId='',hook_event_name='SessionStart')
+
+    def test_antigravity_stop_continues_once_on_findings_after_a_normal_finish(self):
+        # AEI-22: Claude's decision block reads as a plain stop in Antigravity, so the findings never reached the agent.
+        aeion_settings,session=self.agy_session('conv-stop')
+        result=self.agy_stop('conv-stop',terminationReason='NO_TOOL_CALL',continuationActive=False)
+        self.assertEqual(result['decision'],'continue')
+        self.assertIn('Headless factory sign-off',result['reason'])
+        self.assertIn('RULE L1 ',result['reason'])
+        self.assertEqual(json.loads((self.root/aeion_settings.sign_off_report(session)).read_text())['status'],'needs_fix')
+
+    def test_antigravity_stop_never_continues_a_continuation_a_cancel_an_error_or_a_limit(self):
+        for reason,active in (('NO_TOOL_CALL',True),('USER_CANCELED',False),('ERROR',False),('MAX_INVOCATIONS',False),
+                              ('MAX_TOKEN_BUDGET_EXCEEDED',False),(None,False)):
+            with self.subTest(reason=reason,active=active):
+                conversation=f'conv-{reason}-{active}'
+                aeion_settings,session=self.agy_session(conversation)
+                fields={'continuationActive':active} if reason is None else {'terminationReason':reason,'continuationActive':active}
+                self.assertEqual(self.agy_stop(conversation,**fields),{})
+                # The receipt is written in every case, and the findings stay unseen for a later normal finish.
+                receipt=json.loads((self.root/aeion_settings.sign_off_report(session)).read_text())
+                self.assertEqual((receipt['session'],receipt['status']),(session,'needs_fix'))
+                again=self.agy_stop(conversation,terminationReason='NO_TOOL_CALL',continuationActive=False)
+                self.assertEqual(again['decision'],'continue')
 
     def test_launch_needs_no_installed_baseline_for_devin_droid_and_antigravity(self):
         launcher=self.root/'tools/agents/run';launcher.parent.mkdir(parents=True)
@@ -1531,12 +1594,16 @@ class HookTests(unittest.TestCase):
         groups=json.loads((ROOT/'.agents/hooks.json').read_text())
         self.assertEqual(list(groups),['aeion-template'])
         hooks=groups['aeion-template']
-        self.assertEqual(set(hooks),{'PreToolUse','PostToolUse','Stop'})
+        self.assertEqual(set(hooks),{'SessionStart','PreToolUse','PostToolUse','Stop'})
         for event,entries in hooks.items():
             for entry in entries:
                 commands=[h['command'] for h in entry.get('hooks',[entry])]
                 self.assertTrue(all(c.endswith(f'tools/agents/hook.py" antigravity {event}') for c in commands))
-                if event!='Stop':
+                # SessionStart and Stop ignore a matcher, so their handlers are listed directly under the event.
+                if event in {'SessionStart','Stop'}:
+                    self.assertNotIn('matcher',entry)
+                    self.assertNotIn('hooks',entry)
+                else:
                     self.assertEqual(entry['matcher'],'.*')
 
     def test_grok_tools_reach_the_shared_guards(self):
