@@ -65,6 +65,10 @@ and `repo-health`. The pre-push refuses a push of `develop` without a recorded `
 and any direct push to `main`. CI runs those three checks, `template-tests` and security scans on pushes to `main` or `develop` and pull requests targeting either; the
 Semgrep container is pinned by digest like the actions.
 `stale` and `orphans` remain manual checks; CI exercises their fixtures through `template-tests`.
+The suites do not depend on the caller's environment. The hook suite clears every `AEION_` variable it
+inherits and sets each test's profile itself; `template-tests` runs it with `AEION_PROFILE=factory`
+exported, as an agent runner starts it. The adapter suite keeps the hooks' per-session files in a
+temporary folder of its own per run, so another user's files in a shared `/tmp` cannot refuse them.
 
 The session start also names the doc gate's mode and framework mode, and, when the code carries
 `@req` IDs but no framework address is set, how the owner connects it

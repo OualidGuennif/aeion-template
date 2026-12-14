@@ -12,6 +12,10 @@ import tempfile
 import time
 from pathlib import Path
 
+# No AEION_ setting of the caller reaches a hook under test: an agent runner exports AEION_PROFILE=factory to its
+# workers, and the human-profile cases would run as factory. Each test sets the profile, loop or address it covers.
+for name in [name for name in os.environ if name.startswith("AEION_")]:
+    del os.environ[name]
 HOOKS = Path(__file__).resolve().parent
 ROOT = HOOKS.parents[1]
 sys.path.insert(0, str(HOOKS))
@@ -1505,9 +1509,6 @@ def session_start(mode, global_mode=None, git=True, tasks=1, hooks_path=None, fi
         (repo / rel).parent.mkdir(parents=True, exist_ok=True)
         (repo / rel).write_text(text)
     git_env = {**os.environ, "GIT_CONFIG_GLOBAL": str(repo / "global.cfg"), "GIT_CONFIG_NOSYSTEM": "1", **(env or {})}
-    for name in ("AEION_FRAMEWORK_URL", "AEION_FRAMEWORK_TOKEN"):
-        if name not in (env or {}):
-            git_env.pop(name, None)
     (repo / "global.cfg").write_text(f"[aeion]\n\tmode = {global_mode}\n" if global_mode else "")
     tracked = ["work"] + [rel for rel in (files or {}) if not rel.startswith(".aeion/")]
     for args in (["init", "-q", "-b", "main"], ["add", "--", *tracked],

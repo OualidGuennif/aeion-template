@@ -6,6 +6,12 @@ dates them at release time. Spec: knowledge/policies/engineering.md
 
 ## [Unreleased]
 
+- Fixed: the hook test suite no longer inherits the caller's `AEION_` settings, so its human-profile
+  sign-off and session-start cases pass when an agent runner exports `AEION_PROFILE=factory`;
+  `tools/template-tests` now runs it with that profile exported. The adapter test suite keeps the
+  hooks' per-session files in a temporary folder of its own per run, so another user's files in a
+  shared `/tmp` no longer make its Droid tests error (AEI-21).
+
 ## [4.6.3] - 2026-12-14
 
 - Fixed: the factory sign-off's working-tree index no longer names the ignored `.aeion/` in a

@@ -13,6 +13,10 @@ import time
 import unittest
 from unittest.mock import patch
 
+# The hooks keep per-session state in the temporary folder under names a fixed test session repeats; on a shared
+# host another user's files there would refuse this run, so each run gets its own folder, its hooks included.
+PRIVATE_TMP = tempfile.mkdtemp(prefix='aeion-agent-tests-')
+os.environ['TMPDIR'] = tempfile.tempdir = PRIVATE_TMP
 ROOT = Path(__file__).resolve().parents[3]
 loader = importlib.machinery.SourceFileLoader('aeion_agent_hook', str(ROOT / 'tools/agents/hook.py'))
 spec = importlib.util.spec_from_loader('aeion_agent_hook', loader)
@@ -1650,4 +1654,8 @@ class HookTests(unittest.TestCase):
                     self.call(tool_input={'command':command})
 
 
-if __name__=='__main__':unittest.main()
+if __name__=='__main__':
+    try:
+        unittest.main()
+    finally:
+        shutil.rmtree(PRIVATE_TMP,ignore_errors=True)
