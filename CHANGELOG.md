@@ -6,11 +6,6 @@ dates them at release time. Spec: knowledge/policies/engineering.md
 
 ## [Unreleased]
 
-- Fixed: the hook test suite no longer inherits the caller's `AEION_` settings, so its human-profile
-  sign-off and session-start cases pass when an agent runner exports `AEION_PROFILE=factory`;
-  `tools/template-tests` now runs it with that profile exported. The adapter test suite keeps the
-  hooks' per-session files in a temporary folder of its own per run, so another user's files in a
-  shared `/tmp` no longer make its Droid tests error (AEI-21).
 - Fixed: `doc-links --diff BASE --worktree` compares the working tree with the merge base as a commit
   of it would be (`git diff <merge-base>` plus untracked files), not a union of the committed, staged
   and unstaged diffs. A doc reverted after its commit is now an L3 before the commit, as CI reports it
@@ -21,6 +16,14 @@ dates them at release time. Spec: knowledge/policies/engineering.md
   `tools/aeion-settings sign-off <session> --run`. A Stop with sign-off findings now answers
   `decision: continue` (Antigravity ignored Claude's `block`), once and only after a normal finish
   (`NO_TOOL_CALL`, no `continuationActive`); the receipt is written on every Stop (AEI-22).
+
+## [4.6.4] - 2026-12-14
+
+- Fixed: the hook test suite no longer inherits the caller's `AEION_` settings, so its human-profile
+  sign-off and session-start cases pass when an agent runner exports `AEION_PROFILE=factory`;
+  `tools/template-tests` now runs it with that profile exported. The adapter test suite keeps the
+  hooks' per-session files in a temporary folder of its own per run, so another user's files in a
+  shared `/tmp` no longer make its Droid tests error (AEI-21).
 
 ## [4.6.3] - 2026-12-14
 
