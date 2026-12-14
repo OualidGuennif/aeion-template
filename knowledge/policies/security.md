@@ -104,8 +104,9 @@ Requirements for a change, not claims about what production already satisfies.
   outside the command stays out of sight.
 - A command that prints a stored credential is refused like an environment dump, through the same
   unwrapping (`sudo`, `env`, `xargs`, `sh -c`, `ssh`, `docker exec`): `gh auth token`, `gh auth
-  status` with `-t` or `--show-token` (also `-t=true` or in a cluster, never `=false`), `gh auth
-  git-credential get`, `git credential fill`, a
+  status` with `-t` or `--show-token` (also `-t=true`, never `=false`, or in a cluster before the
+  letter that takes the host and the rest: `-thgithub.com`), `gh auth git-credential get`, `git
+  credential fill`, a
   `git credential-<helper>`, `git-credential-*` or `docker-credential-*` helper with `get`,
   `secret-tool lookup` and `search`, `security find-generic-password` or `find-internet-password`
   with `-w` or `-g`, `security dump-keychain -d`, gcloud's `print-access-token`,

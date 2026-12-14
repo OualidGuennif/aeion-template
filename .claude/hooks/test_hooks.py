@@ -368,6 +368,9 @@ for command in ["gh auth token", "gh auth token -h github.com", "gh auth token -
                 "gh auth status --show-token", "gh auth status -t", "gh auth status -at", "gh auth status --show-token=true",
                 # gh's flag parser takes =value on a boolean letter that ends its cluster.
                 "gh auth status -t=true", "gh auth status -at=true", "gh auth status -t=1", "gh auth status -ta=false",
+                # A letter that takes a value takes the rest of its cluster, a dotted host included: -t is still set.
+                "gh auth status -thgithub.com", "gh auth status -athgithub.com", "gh auth status -th=github.com",
+                "security find-generic-password -wsgh.example", "security find-internet-password -gsgithub.com",
                 "printf 'host=github.com\\n' | gh auth git-credential get", "printf 'protocol=https\\nhost=github.com\\n' | git credential fill",
                 "git -C repo credential fill", "git credential-store get", "git-credential-libsecret get",
                 "docker-credential-desktop get", "secret-tool lookup service gh", "secret-tool search --all service gh",
@@ -383,6 +386,9 @@ for command in ["gh auth token", "gh auth token -h github.com", "gh auth token -
            stderr_has="prints a stored credential")
 for command in ["gh auth status", "gh auth status -h github.com", "gh auth status -ht", "gh auth status --show-token=false",
                 "gh auth status -t=false", "gh auth status -at=false", "gh auth status -t=0",
+                "gh auth status -hgithub.com", "gh auth status -ahgithub.com", "gh auth status -h=github.com",
+                "gh auth status -htgithub.com", "security find-generic-password -sgh.example",
+                "security find-generic-password -swgh.example",
                 "gh auth login --web", "gh auth setup-git", "gh pr list", "git credential approve", "git credential-cache exit",
                 "docker-credential-desktop list", "secret-tool store --label x service y", "security find-generic-password -s gh",
                 "gcloud auth list", "gcloud config list", "kubectl config view", "kubectl config view --minify",

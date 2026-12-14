@@ -504,19 +504,24 @@ GCLOUD_PRINTS = {"print-access-token", "print-identity-token", "config-helper"}
 
 
 def sets_letter(args, letters, values=""):
-    """Whether a short option cluster sets one of letters before a letter that takes a value (-at, never -ht). A
-    boolean letter that ends the cluster may take =value, as gh's flag parser reads it: -t=true sets it, -t=false not."""
+    """Whether a short option cluster sets one of letters, read letter by letter as gh's and getopt's parsers read it.
+    A letter that takes a value takes the rest of its cluster: -thgithub.com sets t, while -ht and -hgithub.com do
+    not. A boolean letter followed by = takes the rest as its value: -t=true sets t, -t=false and -t=0 do not."""
     for arg in args:
         if arg == "--":
             break
-        match = re.fullmatch(r"-([A-Za-z]+)(=(.*))?", arg)
-        cluster, value = (match.group(1), match.group(3)) if match else ("", None)
+        if len(arg) < 2 or arg[0] != "-" or arg[1] == "-":
+            continue
+        cluster = arg[1:]
         for index, letter in enumerate(cluster):
-            if letter in letters:
-                if index < len(cluster) - 1 or value is None or value.lower() not in ("false", "0", "f"):
-                    return True
-            elif letter in values:
+            if letter in values:
                 break
+            if cluster[index + 1:index + 2] == "=":
+                if letter in letters and cluster[index + 2:].lower() not in ("false", "0", "f"):
+                    return True
+                break
+            if letter in letters:
+                return True
     return False
 
 
