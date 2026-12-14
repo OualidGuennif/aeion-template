@@ -184,13 +184,15 @@ if base:
 examined = changed if is_factory else changed & edited
 code = sorted(p for p in examined if not p.startswith(DOC_PREFIXES) and not p.endswith(".md"))
 screens = [p for p in code if p.endswith(INTERFACE_SUFFIXES)]
-if not code and not findings:
+# The factory profile checks the doc links of any examined change, docs alone included; the human reminder follows code.
+check_links = bool(code) or (is_factory and bool(examined))
+if not check_links and not findings:
     if is_factory:
         write_factory_report(report, {"profile": "factory", "session": session, "edited_code": [],
                                       "ui_files_changed": [], "findings": [], "status": "pass", **checked})
     sys.exit(0)
 
-if code:
+if check_links:
     links = subprocess.run([sys.executable, str(ROOT / "tools/knowledge/doc-links"), "--diff", base, "--worktree"],
                            cwd=ROOT, capture_output=True, text=True, check=False)
     # L1 names path:line, L2 the doc, L3 the changed file: keep the ones about the examined files, docs included
@@ -200,6 +202,7 @@ if code:
         for path in examined | edited)]
     if links.returncode and not any(line.startswith("RULE L") for line in links.stdout.splitlines()):
         findings.append("doc-links could not verify this change: run it directly and resolve the check error.")
+if code:
     if not is_factory and complete:
         if "work/current.md" not in changed:
             findings.append("work/current.md did not change: update the task's entry, or delete it if the task is done.")

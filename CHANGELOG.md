@@ -9,7 +9,8 @@ dates them at release time. Spec: knowledge/policies/engineering.md
 - Fixed: the factory sign-off examines every file changed since the base (committed, staged,
   unstaged, untracked), not only those an edit hook logged, so code changed through the shell (a
   generator, `sed`, a script) is checked and listed in `edited_code` and `ui_files_changed`; the base
-  is always required in the factory profile, and none is a finding, never a pass. Devin and Droid
+  is always required in the factory profile, and none is a finding, never a pass; `doc-links` runs
+  for a change of docs alone too, and its findings about any examined file are kept. Devin and Droid
   sessions without a native `session_id` are keyed by a random nonce minted on each fresh
   SessionStart (kept on `compact` and `resume`) under `.aeion/sessions/`, so successive sessions no
   longer share an edited-files log, run marker or receipt; the per-clone fallback key (no nonce, and

@@ -135,7 +135,8 @@ exists, always resolved in this profile). The factory sign-off examines every fi
 base (committed since the merge-base, staged, unstaged and untracked, leaving out `.aeion/`), whether
 an edit hook logged it or a shell command, a generator or a script wrote it: the receipt's
 `edited_code` lists the code files examined and `ui_files_changed` the interface files among them,
-changed by any means, and the `doc-links` findings it keeps cover the docs it examined too. That set is a function of `base`, `head` and `state`, so a receipt goes stale
+changed by any means, and it runs `doc-links` whenever anything changed, docs alone included, keeping
+its findings about every file examined. That set is a function of `base`, `head` and `state`, so a receipt goes stale
 whenever it changes. The human team-flow reminder still looks only at the files this session's edit
 hooks logged. Only a session id of 1 to 100 letters, digits, `_` or `-` gets a receipt; any other
 id, or none, gets none, and neither does the per-clone key a Devin, Droid or Antigravity session

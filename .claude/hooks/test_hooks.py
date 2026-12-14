@@ -1243,6 +1243,20 @@ expect("sign-off: a later shell file makes the pass stale", base_check(repo, she
                                                              "resource: ../../src/a.ts\n  - id: g\n    resource: ../../src/gone.ts"))
 expect("sign-off: a doc the shell broke blocks", base_stop(repo, shell), 0, "RULE L2 knowledge/components/x.md:")
 expect("sign-off: its broken source is not current", base_check(repo, shell), 1, "not current: needs_fix")
+# Docs alone: with every code change gone, the broken source still blocks in the factory profile, never a pass.
+subprocess.run(git + ["checkout", "-q", "main", "--", "src"], cwd=repo, capture_output=True, check=True)
+for extra in ("src/View.tsx", "src/later.py", "src/committed.py", "src/staged.py"):
+    (repo / extra).unlink(missing_ok=True)
+subprocess.run(git + ["add", "-A", "src"], cwd=repo, capture_output=True, check=True)
+subprocess.run(git + ["commit", "-qm", "drop the code"], cwd=repo, capture_output=True, check=True)
+# A session of its own: the shell session was already shown this finding once.
+docs = f"docs-{RUN}"
+docs_only = base_stop(repo, docs)
+expect("sign-off: a docs-only shell change is checked", docs_only, 0, "RULE L2 knowledge/components/x.md:")
+expect("sign-off: a docs-only change names no code", docs_only, 0, "no code file changed since base")
+expect("sign-off: a docs-only broken source is not current", base_check(repo, docs), 1, "not current: needs_fix")
+for path in (aeion_settings.sign_off_run(docs), Path(tempfile.gettempdir()) / f"claude-sign-off-{docs}"):
+    path.unlink(missing_ok=True)
 for path in (aeion_settings.sign_off_run(shell), Path(tempfile.gettempdir()) / f"claude-sign-off-{shell}"):
     path.unlink(missing_ok=True)
 # A session on the per-clone key of a harness without a native id or nonce (tools/agents/hook.py) is shared by every
