@@ -6,6 +6,8 @@ dates them at release time. Spec: knowledge/policies/engineering.md
 
 ## [Unreleased]
 
+## [4.6.4] - 2026-12-14
+
 - Fixed: the hook test suite no longer inherits the caller's `AEION_` settings, so its human-profile
   sign-off and session-start cases pass when an agent runner exports `AEION_PROFILE=factory`;
   `tools/template-tests` now runs it with that profile exported. The adapter test suite keeps the
