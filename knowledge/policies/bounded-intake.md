@@ -101,7 +101,9 @@ Local regular-file metadata and bounded reads establish the decision; no model o
 is involved. Owner tuning changes the checked-in constants and tests, not an ambient override.
 Durable facts belong in Knowledge; session noise stays out of AGENTS.md and handovers.
 The session start shows these intake limits first, then the flow mode, the doc gate's mode and
-framework mode; the owner's settings never change an intake limit.
+framework mode; the owner's settings never change an intake limit. Antigravity's start message is the
+exception: a system message carries only the adapter's own text, so it shows none of these, and the
+guards still enforce the limits ([agent compatibility](../operations/agent-compatibility.md)).
 
 ## Acceptance
 
