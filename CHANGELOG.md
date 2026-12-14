@@ -6,6 +6,8 @@ dates them at release time. Spec: knowledge/policies/engineering.md
 
 ## [Unreleased]
 
+## [4.6.7] - 2026-12-14
+
 - Security: the shared guards refuse the CLIs' credential stores and the commands that print a stored
   credential, in every harness (AEI-27). The secret names add `oauth_creds.json` (Gemini CLI, Qwen Code)
   and gcloud's `application_default_credentials.json`, `credentials.db` and `access_tokens.db`;
