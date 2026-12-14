@@ -6,6 +6,15 @@ dates them at release time. Spec: knowledge/policies/engineering.md
 
 ## [Unreleased]
 
+- Security: Antigravity's two system messages carry only text the adapter owns, never repository data
+  (AEI-24). The SessionStart `injectSteps` no longer holds the `session-start.py` context (branch name,
+  `git status` paths, commit subjects, `work/current.md` titles, repo-health output). It holds the
+  profile sentence, in the factory profile the receipt and `tools/aeion-settings sign-off <session> --run`,
+  and a pointer to read `git status`, `git log -5 --oneline`, `work/current.md` and
+  `tools/repo-health/repo-health` as data. A Stop `continue` reason is a fixed sentence: the sign-off
+  findings go to `.aeion/stop-findings/<session>.txt`, which the reason names, with the receipt and
+  `--run` in the factory profile. `session-start.py` and the doc gate still run at SessionStart.
+
 ## [4.6.5] - 2026-12-14
 
 - Fixed: `doc-links --diff BASE --worktree` compares the tree a commit would take with the merge base,

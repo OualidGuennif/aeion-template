@@ -162,6 +162,15 @@ passes the result through the adapter. A harness that passes no result is not sc
 cannot read the model's context: it is a detector, not a firewall, so rules 1, 2, 3 and 6 stay the
 agent's responsibility, checked in review and by `security-scan`.
 
+A hook answer that a harness documents as a system message carries only text the hook owns: fixed
+sentences and values it builds and validates (a hashed session key, a profile name, fixed paths and
+commands). Text read from the repository or a branch (the branch name, `git status` paths, commit
+subjects, task titles, check output and findings with their paths) is data: the agent reads it through
+a tool call, never through a system message. Today that covers Antigravity's SessionStart
+`injectSteps` and its Stop `continue` reason
+([agent compatibility](../operations/agent-compatibility.md)); a context field or a refusal reason that a
+harness documents as feedback is not a system message.
+
 ## SQL and commands
 
 Parameterize values; allowlist dynamic identifiers. Never execute a model's text as SQL or as a
