@@ -1153,8 +1153,8 @@ def base_repo(branch, orphan=False):
     (repo / "src").mkdir()
     (repo / "src/a.ts").write_text("export const a = 1;\n")
     (repo / ".gitattributes").write_text("/.claude export-ignore\n/tools export-ignore\n")
-    # As in the template: the hooks' bytecode is never part of a change.
-    (repo / ".gitignore").write_text("__pycache__/\n")
+    # As in the template: the hooks' bytecode and the .aeion/ state are never part of a change.
+    (repo / ".gitignore").write_text("__pycache__/\n.aeion/\n")
     steps = [["init", "-q", "-b", branch], ["add", "."], ["commit", "-qm", "base"]]
     if orphan:
         # checkout --orphan keeps the index, so the same files start a history of their own.
