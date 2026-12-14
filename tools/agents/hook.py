@@ -3,8 +3,10 @@
 """Adapt native Codex/OpenCode/Pi/Devin/Droid/Antigravity/Grok payloads to existing guards and verified handovers."""
 import hashlib
 import json
+import os
 from pathlib import Path
 import re
+import secrets
 import subprocess
 import sys
 import tempfile
@@ -53,11 +55,59 @@ class GuardRefusal(ValueError):
     """A known guard verdict, safe to return without echoing the input payload."""
 
 
-def key(provider, event):
+# Devin and Droid send SessionStart but do not document a session id: a fresh SessionStart without one mints a random
+# nonce here, and every later hook of that session keys on it. One clone runs one such session at a time.
+NONCE_PROVIDERS = {'devin', 'droid'}
+NONCE = re.compile(r'[0-9a-f]{32}')
+# Only a compaction continues the same session. A resume may follow another session that replaced the nonce, so it
+# mints its own: keeping the nonce would key the resumed session on that other session's log and receipt.
+CONTINUED = {'compact'}
+
+
+def nonce_path(root, provider):
+    return root / '.aeion/sessions' / f'{provider}.nonce'
+
+
+def mint_nonce(root, provider):
+    """Replace the provider's session nonce atomically; a failure raises, so no session reuses the last one's."""
+    path = nonce_path(root, provider)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    handle, temporary = tempfile.mkstemp(dir=path.parent, prefix=f'.{path.name}-', suffix='.tmp')
+    try:
+        with os.fdopen(handle, 'w', encoding='utf-8') as stream:
+            stream.write(secrets.token_hex(16) + '\n')
+        os.replace(temporary, path)
+    except OSError:
+        Path(temporary).unlink(missing_ok=True)
+        raise
+
+
+def read_nonce(root, provider):
+    """The provider's session nonce, or None when it is missing, a symlink, unreadable or malformed."""
+    try:
+        fd = os.open(nonce_path(root, provider), os.O_RDONLY | getattr(os, 'O_NOFOLLOW', 0))
+        with os.fdopen(fd, 'r', encoding='utf-8') as stream:
+            value = stream.read(100).strip()
+    except (OSError, ValueError):
+        return None
+    return value if NONCE.fullmatch(value) else None
+
+
+def key(provider, event, root=ROOT):
     value = event.get('session_id')
-    # Devin, Droid and Antigravity do not all document a session id; one key per clone keeps the guards on instead of
-    # refusing everything.
+    # Antigravity names its conversation in conversationId on every hook (Hooks 2.0 common input fields). Not
+    # rootConversationId: the factory sign-off examines every change since the base, so a subagent loses nothing.
+    if provider == 'antigravity' and value is None and 'conversationId' in event:
+        value = event['conversationId']
+        # Present but null is malformed, never absent: it must not fall back to the shared per-clone key.
+        if value is None:
+            raise ValueError('a bounded native session identifier is required')
     if provider in {'devin', 'droid', 'antigravity'} and value is None:
+        nonce = read_nonce(root, provider) if provider in NONCE_PROVIDERS else None
+        if nonce:
+            return provider + '-session-' + hashlib.sha256(nonce.encode()).hexdigest()[:40]
+        # Without a native id or a nonce one key per clone keeps the guards on instead of refusing everything; every
+        # such session shares it, so the factory sign-off refuses it (aeion_settings.unbound_session).
         return provider + '-local-' + hashlib.sha256(str(ROOT).encode()).hexdigest()[:16]
     if not isinstance(value, str) or not value or len(value) > 200:
         raise ValueError('a bounded native session identifier is required')
@@ -526,7 +576,11 @@ def handle(root, provider, event):
     name = event.get('hook_event_name')
     if name not in {'SessionStart', 'PreToolUse', 'PostToolUse', 'PreCompact', 'Stop'}:
         raise ValueError('unsupported adapter event')
-    session = key(provider, event)
+    # A new session without a native id gets its own nonce before anything is keyed, so it shares no log or receipt.
+    if name == 'SessionStart' and provider in NONCE_PROVIDERS and event.get('session_id') is None \
+            and event.get('source') not in CONTINUED:
+        mint_nonce(root, provider)
+    session = key(provider, event, root)
     normalized = {**event, 'session_id': session}
     moved = None
     with budget.locked(root, session) as file:

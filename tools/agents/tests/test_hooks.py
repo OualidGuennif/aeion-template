@@ -883,6 +883,167 @@ class HookTests(unittest.TestCase):
         self.call('devin',hook_event_name='PostToolUse',tool_name='edit',tool_input={'file_path':str(self.root/'a.py')})
         self.assertEqual(set(log.read_text().splitlines()),{'a.py'})
 
+    def factory_settings(self):
+        """This clone in the factory profile, and aeion_settings as its sign-off reads it."""
+        sys.path.insert(0,str(self.root/'.claude/hooks'))
+        self.addCleanup(sys.path.remove,str(self.root/'.claude/hooks'))
+        import aeion_settings
+        (self.root/'.aeion').mkdir(exist_ok=True)
+        (self.root/'.aeion/settings.json').write_text(json.dumps({'profile':'factory'}))
+        return aeion_settings
+
+    def forget(self,session):
+        """Remove the temp-folder state the sign-off of session leaves, now and after the test."""
+        for path in (Path(tempfile.gettempdir())/f'claude-sign-off-{session}',
+                     Path(tempfile.gettempdir())/f'claude-signoff-run-{session}',
+                     Path(tempfile.gettempdir())/f'claude-edited-{session}'):
+            path.unlink(missing_ok=True)
+            self.addCleanup(path.unlink,missing_ok=True)
+
+    def test_successive_sessions_without_a_native_id_never_share_a_key(self):
+        # AEI-19: one key per clone let a second Devin or Droid session read or overwrite the first's log and receipt.
+        aeion_settings=self.factory_settings()
+        for provider,edit in (('devin','edit'),('droid','Create')):
+            with self.subTest(provider=provider):
+                def start(source='startup'):
+                    self.call(provider,hook_event_name='SessionStart',session_id=None,source=source)
+                    return hook.key(provider,{},self.root)
+                def edits(name):
+                    (self.root/name).write_text('x = 1\n')
+                    self.call(provider,hook_event_name='PostToolUse',session_id=None,tool_name=edit,
+                              tool_input={'file_path':str(self.root/name)})
+                first=start()
+                self.forget(first)
+                self.assertRegex(first,f'^{provider}-session-[0-9a-f]{{40}}$')
+                self.assertFalse(aeion_settings.unbound_session(first))
+                edits(f'{provider}_first.py')
+                self.call(provider,hook_event_name='Stop',session_id=None)
+                first_receipt=self.root/aeion_settings.sign_off_report(first)
+                self.assertEqual(json.loads(first_receipt.read_text())['session'],first)
+                held=first_receipt.read_text()
+                # A compaction continues the same session: same key, same log. A resume is a session of its own.
+                self.assertEqual(start('compact'),first)
+                self.assertNotEqual(start('resume'),first)
+                # A fresh session gets its own key, edited-files log, run marker and receipt.
+                second=start()
+                self.forget(second)
+                self.assertNotEqual(second,first)
+                edits(f'{provider}_second.py')
+                self.assertEqual(aeion_settings.edited_files(first),{f'{provider}_first.py'})
+                self.assertEqual(aeion_settings.edited_files(second),{f'{provider}_second.py'})
+                self.assertNotEqual(aeion_settings.sign_off_run(second),aeion_settings.sign_off_run(first))
+                self.call(provider,hook_event_name='Stop',session_id=None)
+                second_receipt=self.root/aeion_settings.sign_off_report(second)
+                self.assertNotEqual(second_receipt,first_receipt)
+                self.assertEqual(json.loads(second_receipt.read_text())['session'],second)
+                # The second stop left the first receipt as it was, and the second never reads it as its own.
+                self.assertEqual(first_receipt.read_text(),held)
+                self.assertNotEqual(aeion_settings.sign_off_check(self.root,second)[1],'other session')
+
+    def test_a_resumed_session_never_keys_on_a_later_sessions_nonce(self):
+        # AEI-19: start A, start B (a new nonce), resume A. Kept, the nonce would key A on B's log and receipt.
+        aeion_settings=self.factory_settings()
+        for provider,edit in (('devin','edit'),('droid','Create')):
+            with self.subTest(provider=provider):
+                def start(source='startup'):
+                    self.call(provider,hook_event_name='SessionStart',session_id=None,source=source)
+                    session=hook.key(provider,{},self.root)
+                    self.forget(session)
+                    return session
+                first=start()
+                second=start()
+                (self.root/f'{provider}_b.py').write_text('b = 1\n')
+                self.call(provider,hook_event_name='PostToolUse',session_id=None,tool_name=edit,
+                          tool_input={'file_path':str(self.root/f'{provider}_b.py')})
+                self.call(provider,hook_event_name='Stop',session_id=None)
+                second_receipt=self.root/aeion_settings.sign_off_report(second)
+                held=second_receipt.read_text()
+                resumed=start('resume')
+                self.assertEqual(len({first,second,resumed}),3)
+                self.assertFalse(aeion_settings.unbound_session(resumed))
+                # The resumed session has its own log and receipt path, and never reads or replaces the second's.
+                self.assertEqual(aeion_settings.edited_files(resumed),set())
+                self.assertNotEqual(self.root/aeion_settings.sign_off_report(resumed),second_receipt)
+                self.assertEqual(aeion_settings.sign_off_check(self.root,resumed)[1],'missing')
+                self.call(provider,hook_event_name='Stop',session_id=None)
+                self.assertEqual(second_receipt.read_text(),held)
+                self.assertEqual(json.loads((self.root/aeion_settings.sign_off_report(resumed)).read_text())['session'],
+                                 resumed)
+
+    def test_a_missing_nonce_fails_factory_sign_off_closed(self):
+        aeion_settings=self.factory_settings()
+        for provider in ('devin','droid'):
+            with self.subTest(provider=provider):
+                self.call(provider,hook_event_name='SessionStart',session_id=None,source='startup')
+                self.forget(hook.key(provider,{},self.root))
+                self.assertFalse(aeion_settings.unbound_session(hook.key(provider,{},self.root)))
+                path=hook.nonce_path(self.root,provider)
+                # Removed, a symlink or malformed: the guards keep the per-clone key, and the sign-off refuses it.
+                for damage in ('missing','symlink','malformed'):
+                    path.unlink(missing_ok=True)
+                    if damage=='symlink':
+                        target=self.root/'nonce-target'
+                        target.write_text('a'*32+'\n')
+                        path.symlink_to(target)
+                    if damage=='malformed':
+                        path.write_text('not a nonce\n')
+                    session=hook.key(provider,{},self.root)
+                    self.forget(session)
+                    self.assertEqual(session,hook.key(provider,{}),damage)
+                    self.assertTrue(aeion_settings.unbound_session(session),damage)
+                    stopped=self.call(provider,hook_event_name='Stop',session_id=None)
+                    self.assertIn('is shared by every session of this clone',json.dumps(stopped),damage)
+                    self.assertFalse((self.root/'.aeion/sign-off'/f'{session}.json').exists(),damage)
+                    self.assertEqual(aeion_settings.sign_off_check(self.root,session),(1,'unbound session'))
+                path.unlink(missing_ok=True)
+                # A compaction never mints one: it continues a session, which stays unbound rather than rebound.
+                self.call(provider,hook_event_name='SessionStart',session_id=None,source='compact')
+                self.assertFalse(path.exists())
+
+    def test_the_unbound_fallback_key_is_the_one_sign_off_refuses(self):
+        sys.path.insert(0,str(ROOT/'.claude/hooks'))
+        self.addCleanup(sys.path.remove,str(ROOT/'.claude/hooks'))
+        import aeion_settings
+        for provider in ('devin','droid','antigravity'):
+            self.assertTrue(aeion_settings.unbound_session(hook.key(provider,{},self.root)),provider)
+            self.assertFalse(aeion_settings.unbound_session(hook.key(provider,{'session_id':'native'})),provider)
+        # Antigravity registers no SessionStart, so it never mints a nonce and its factory sign-off fails closed.
+        self.assertNotIn('SessionStart',json.loads((ROOT/'.agents/hooks.json').read_text())['aeion-template'])
+        self.assertNotIn('antigravity',hook.NONCE_PROVIDERS)
+
+    def test_antigravity_keys_on_its_conversation_id(self):
+        # Antigravity sends conversationId on every hook (Hooks 2.0); without it every session shared the clone's key.
+        aeion_settings=self.factory_settings()
+        first=hook.key('antigravity',{'conversationId':'conv-a'},self.root)
+        self.assertRegex(first,'^antigravity-[0-9a-f]{40}$')
+        self.assertFalse(aeion_settings.unbound_session(first))
+        self.assertNotEqual(hook.key('antigravity',{'conversationId':'conv-b'},self.root),first)
+        # The root conversation is not the key: a subagent keys on its own conversation.
+        self.assertEqual(hook.key('antigravity',{'conversationId':'conv-a','rootConversationId':'root'},self.root),first)
+        self.assertTrue(aeion_settings.unbound_session(hook.key('antigravity',{'rootConversationId':'root'},self.root)))
+        # session_id, when a payload has one, still wins.
+        self.assertEqual(hook.key('antigravity',{'session_id':'s','conversationId':'conv-a'},self.root),
+                         hook.key('antigravity',{'session_id':'s'},self.root))
+        # Present but unusable is refused, never the shared per-clone key.
+        for bad in ('',None,'x'*201,7,['conv-a']):
+            with self.subTest(bad=bad), self.assertRaises(ValueError):
+                hook.key('antigravity',{'conversationId':bad},self.root)
+        self.assertRegex(hook.key('antigravity',{'conversationId':'x'*200},self.root),'^antigravity-[0-9a-f]{40}$')
+        # Through the adapter, an unusable id fails the event (main() answers it with a deny).
+        with self.assertRaises(ValueError):
+            self.call('antigravity',session_id=None,conversationId='',hook_event_name='PreToolUse',
+                      toolCall={'name':'view_file','args':{'AbsolutePath':str(self.root/'work/current.md')}})
+        # The conversation's edits and receipt are its own: a factory receipt, never "unbound session".
+        self.forget(first)
+        (self.root/'agy.md').write_text('x\n')
+        self.call('antigravity',session_id=None,conversationId='conv-a',hook_event_name='PostToolUse',
+                  toolCall={'name':'write_file','args':{'TargetFile':str(self.root/'agy.md')}})
+        self.assertEqual(aeion_settings.edited_files(first),{'agy.md'})
+        self.call('antigravity',session_id=None,conversationId='conv-a',hook_event_name='Stop')
+        receipt=self.root/aeion_settings.sign_off_report(first)
+        self.assertEqual(json.loads(receipt.read_text())['session'],first)
+        self.assertNotEqual(aeion_settings.sign_off_check(self.root,first)[1],'unbound session')
+
     def test_launch_needs_no_installed_baseline_for_devin_droid_and_antigravity(self):
         launcher=self.root/'tools/agents/run';launcher.parent.mkdir(parents=True)
         shutil.copy2(ROOT/'tools/agents/run',launcher)

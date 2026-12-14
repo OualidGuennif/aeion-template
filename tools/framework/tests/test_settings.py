@@ -650,6 +650,42 @@ class SettingsTests(unittest.TestCase):
         self.edits(session, "a.py")
         self.assertIsNone(settings.sign_off_inputs(repo, session)[0]["base"])
 
+    def test_the_factory_base_is_resolved_without_logged_edits(self):
+        # AEI-19: shell edits reach no edit hook, so the receipt's base never depends on the edited-files log.
+        repo = self.repo()
+        session = f"shell-base-{os.getpid()}"
+        inputs, edited = settings.sign_off_inputs(repo, session)
+        self.assertEqual(edited, set())
+        self.assertEqual(inputs["base"], settings.git_head(repo))
+        self.assertEqual(settings.resolve_base(repo), settings.git_head(repo))
+        # No base ref: cannot say, never an empty base that a pass could be bound to.
+        subprocess.run(["git", "branch", "-m", "main", "trunk"], cwd=repo, capture_output=True, check=True)
+        self.assertIsNone(settings.sign_off_inputs(repo, session)[0]["base"])
+
+    def test_an_unbound_session_key_names_no_receipt(self):
+        # The per-clone key tools/agents/hook.py falls back to without a native id or nonce is shared by sessions.
+        for unbound in ("devin-local-0123456789abcdef", "droid-local-0123456789abcdef",
+                        "antigravity-local-0123456789abcdef"):
+            self.assertTrue(settings.unbound_session(unbound), unbound)
+            self.assertIsNone(settings.sign_off_report(unbound), unbound)
+        for bound in ("devin-session-" + "a" * 40, "devin-" + "a" * 40, "codex-local-0123456789abcdef",
+                      "devin-local-0123", "s1", None):
+            self.assertFalse(settings.unbound_session(bound), bound)
+        repo = self.repo()
+        unbound = "devin-local-0123456789abcdef"
+        # Even a passing receipt planted under the key, with its run marker, is refused.
+        path = repo / settings.SIGN_OFF_REPORTS / f"{unbound}.json"
+        path.parent.mkdir(parents=True)
+        path.write_text(json.dumps({"session": unbound, "status": "pass", "run": "r",
+                                    **settings.sign_off_inputs(repo, unbound)[0]}), encoding="utf-8")
+        marker = settings.sign_off_run(unbound)
+        self.addCleanup(marker.unlink, missing_ok=True)
+        marker.write_text("r\n", encoding="utf-8")
+        self.assertEqual(settings.sign_off_check(repo, unbound), (1, "unbound session"))
+        result = self.check(repo, unbound)
+        self.assertEqual((result.returncode, result.stdout.strip()),
+                         (1, "sign-off: not current: unbound session (no receipt)"))
+
     def test_the_on_demand_run_is_refused_outside_the_factory_profile(self):
         repo = self.repo()
         result = subprocess.run([sys.executable, str(CLI), "--root", str(repo), "sign-off", "s1", "--run"],

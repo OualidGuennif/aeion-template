@@ -7,12 +7,12 @@ generated:
   by: aeion-template/4.0
   at: 2026-11-12
 verified:
+  - at: 2026-12-14
+    what: "tools/framework/tests/test_settings.py: 43 passed; the factory base resolves without logged edits and an unbound per-clone key names no receipt and reads unbound session, both failing on the previous aeion_settings.py"
   - at: 2026-12-13
     what: "tools/framework/tests/test_settings.py: 38 passed, covering the profile switch, skill_set, factory session-start output, a read-only work_state, the sign-off receipt check with its edited and base inputs, and --run refused in the human profile"
   - at: 2026-11-13
     what: "tools/framework/tests/test_settings.py: 24 passed, including malformed URL refusals and a connect that clears a stale probe"
-  - at: 2026-11-12
-    what: "tools/framework/tests/test_axiom_api.py: 16 passed; native and shell reads share the brief loading and per-call budget"
 sources:
   - id: reader
     resource: ../../.claude/hooks/aeion_settings.py
@@ -67,10 +67,12 @@ The same per-clone settings carry the doc gate's mode. Agents read the settings 
 - `tools/aeion-settings sign-off <session> [--json]`: read-only check of a factory session's sign-off
   receipt ([build and test](../operations/build-and-test.md)): exit 0 only for this session's `pass`
   written by its latest run (its `run` equals the `sign_off_run()` marker) whose inputs,
-  `sign_off_inputs()` (HEAD, edited-files digest, base, `work_state()`), all equal the current ones;
+  `sign_off_inputs()` (HEAD, edited-files digest, base, always resolved by `resolve_base()`,
+  `work_state()`), all equal the current ones;
   exit 1 `missing`, `other session`, `needs_fix`, `stale: not the latest check`, `stale: HEAD moved`,
-  `stale: edited files changed`, `stale: base moved` or `stale: tree changed`; exit 2 for an id
-  outside `SESSION_ID`, read nothing.
+  `stale: edited files changed`, `stale: base moved`, `stale: tree changed` or `unbound session`
+  (`unbound_session()`: the per-clone key of a Devin, Droid or Antigravity session without a native id
+  or nonce, which names no receipt); exit 2 for an id outside `SESSION_ID`, read nothing.
 - `tools/aeion-settings sign-off <session> --run [--json]`: factory profile only. Runs
   `.claude/hooks/sign-off.py` now with a synthesized Stop event (`"on_demand": true`), which writes
   the receipt as at a stop, prints its findings and marks none as seen; then prints the verdict of

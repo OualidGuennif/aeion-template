@@ -87,7 +87,8 @@ that run both ways between docs and code (below).
 - Paths are read from Git (or the disk walk) verbatim, including spaces and Unicode. Explicit relative `sources`
   work for any file format; only a path beginning with `./` or `../` may contain whitespace.
 - Header discovery reads at most 8 KiB of leading comments/docstrings in tracked regular UTF-8
-  text files, regardless of suffix. It excludes Markdown, `knowledge/`, vendored/dependency/cache
+  text files, regardless of suffix; with `--worktree`, in untracked, non-ignored ones too, so a new
+  file's header is checked before it is added. It excludes Markdown, `knowledge/`, vendored/dependency/cache
   folders and secret paths (the shared list in `.claude/hooks/secret_names.py`). It never follows
   file symlinks. Use explicit sources for other formats or metadata after executable code;
   directory sources count for the doc gate, not for L3.
