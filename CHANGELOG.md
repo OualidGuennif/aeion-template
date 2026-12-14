@@ -8,9 +8,11 @@ dates them at release time. Spec: knowledge/policies/engineering.md
 
 - Fixed: `doc-links --diff BASE --worktree` compares the tree a commit would take with the merge base,
   not a union of the committed, staged and unstaged diffs: the index when something is staged
-  (`git diff --cached <merge-base>`, untracked files left out), otherwise the working tree plus
-  untracked files (`git diff <merge-base>`). A doc reverted after its commit is now an L3 before the
-  commit, as CI reports it after, so the factory sign-off no longer passes a tree CI rejects. Code
+  (`git diff --cached <merge-base>`, untracked files left out), otherwise the tree `git add -A` would
+  stage, built in a copy of the index, so a spec a commit deleted and the working tree restored
+  unchanged is unchanged and a file moved without git is a rename, as in CI. A doc reverted after its
+  commit is now an L3 before the commit, as CI reports it after, so the factory sign-off no longer
+  passes a tree CI rejects. Code
   reverted after its commit no longer asks for its doc; code staged and then reverted in the working
   tree still does, since a commit of the index carries it (AEI-22).
 - Fixed: Antigravity registers SessionStart, and the adapter answers it with the start context in

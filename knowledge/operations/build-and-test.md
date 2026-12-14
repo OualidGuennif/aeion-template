@@ -143,7 +143,7 @@ changed by any means, and it runs `doc-links --worktree` whenever anything chang
 keeping every `RULE` line it prints (L1 to L4, about any path), because CI fails on any: an unchanged doc
 whose source the change deleted, or an L4 the change introduced, is a finding. With `--worktree`,
 `doc-links` compares the tree a commit would take with the merge base: the index when something is
-staged, otherwise the working tree plus untracked, non-ignored files (`git diff <merge-base>`); with
+staged, otherwise the tree `git add -A` would stage, built in a copy of the index; with
 something staged the partly staged check below makes the two the same. So the `RULE` lines it prints are the ones
 CI's `doc-links --diff` prints once that tree is committed: a doc reverted after its commit is an L3
 here as in CI ([specs first](../policies/specs-first.md)). It reads the `Spec:` headers of untracked,

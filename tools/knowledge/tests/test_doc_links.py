@@ -338,11 +338,36 @@ check("code staged, then reverted in the working tree, still asks for its doc", 
 check("a doc staged with its code counts, though reverted in the working tree", staged_doc_reverted(),
       ["--diff", "main", "--worktree"], 0, "PASS")
 
+# With nothing staged the tree is what `git add -A` would stage: a spec a commit deleted and the working tree restored
+# unchanged is unchanged, though `git diff <merge-base>` calls it deleted and `ls-files --others` untracked; a file
+# moved without git is a rename, as CI's diff sees it once committed.
+def restored_spec():
+    tmp = repo()
+    sh(tmp, "git", "checkout", "-qb", "feature")
+    (tmp / "src/app.ts").write_text(APP_V2)
+    sh(tmp, "git", "rm", "-q", "knowledge/components/example.md")
+    commit(tmp, "change app, drop its spec")
+    # git rm took the emptied folder with it.
+    (tmp / "knowledge/components").mkdir(parents=True, exist_ok=True)
+    (tmp / "knowledge/components/example.md").write_text(DOC)
+    return tmp
+
+
+def moved_code():
+    tmp = branch(("src/other.ts", "export const b = 3;\n"))
+    (tmp / "src/app.ts").rename(tmp / "src/moved.ts")
+    return tmp
+
+
+check("a spec deleted, then restored unchanged and unstaged, is unchanged", restored_spec(),
+      ["--diff", "main", "--worktree"], 1, "RULE L3 src/app.ts")
 # Parity: what --worktree prints before the commit is what CI's form prints after it. With nothing staged the
 # commit is `git add -A && git commit`; with something staged it is a plain `git commit` of the index.
 for name, build, index_only in (("doc reverted, unstaged", lambda: reverted_doc(staged=False), False),
                                 ("doc reverted, staged", lambda: reverted_doc(staged=True), False),
                                 ("code reverted", reverted_code, False), ("untracked code", untracked_code, False),
+                                ("spec deleted, then restored unstaged", restored_spec, False),
+                                ("code moved without git", moved_code, False),
                                 ("code staged, then reverted", staged_code_reverted, True),
                                 ("doc staged, then reverted", staged_doc_reverted, True)):
     t = build()
