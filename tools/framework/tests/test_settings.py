@@ -751,10 +751,11 @@ class SettingsTests(unittest.TestCase):
         # Victim file must remain completely untouched, and marker must no longer be a symlink!
         self.assertEqual(victim.read_text(encoding="utf-8"), "UNTOUCHED\n")
         self.assertFalse(marker.is_symlink())
-        # Staged-only edit without doc update must fail sign-off (needs_fix, exit 1), NEVER pass! The checked working
-        # tree has a.py as committed, so doc-links --worktree asks for no doc (AEI-22, as CI would after a commit of
-        # that tree); the index a commit would take holds the unchecked a.py, which is the partly staged finding.
+        # Staged-only edit without doc update must fail sign-off (needs_fix, exit 1), NEVER pass! With something staged
+        # doc-links --worktree compares the index a commit would take, which holds the changed a.py (AEI-22); that
+        # index also differs from the checked working tree, which is the partly staged finding.
         self.assertEqual(run.returncode, 1, run.stdout + run.stderr)
+        self.assertIn("RULE L3 a.py changed", run.stdout)
         self.assertIn("a.py is partly staged", run.stdout)
         # 3. Replacing marker with a symlink after run must also fail closed in sign_off_check.
         self.receipt(repo, session, status="pass")

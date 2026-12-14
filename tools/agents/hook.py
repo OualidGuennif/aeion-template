@@ -552,7 +552,8 @@ def antigravity_stop(root, event):
     # Only a normal finish is continued, and only once (continuationActive is Claude's stop_hook_active): never
     # after a cancel, an error or a limit.
     if event.get('terminationReason') != 'NO_TOOL_CALL' or event.get('continuationActive'):
-        # The receipt is still written; on_demand marks no finding as seen, so a later finish still asks.
+        # on_demand marks no finding as seen, so a later finish still asks: the factory still writes its receipt, and
+        # outside the factory sign-off.py exits early (it has no receipt to write). This adapter reads no profile.
         script(root, 'sign-off.py', {**event, 'on_demand': True})
         return {}
     result = script(root, 'sign-off.py', event)

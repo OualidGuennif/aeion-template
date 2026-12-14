@@ -1111,6 +1111,31 @@ class HookTests(unittest.TestCase):
                 again=self.agy_stop(conversation,terminationReason='NO_TOOL_CALL',continuationActive=False)
                 self.assertEqual(again['decision'],'continue')
 
+    def test_antigravity_cancel_marks_nothing_seen_outside_the_factory_and_writes_the_receipt_in_it(self):
+        # AEI-22: sign-off.py honoured on_demand only in the factory, so in the team flow a cancelled Stop took the
+        # normal path, marked its findings as seen with nobody reading them, and the next normal finish raised none.
+        with patch.dict(os.environ):
+            os.environ.pop('AEION_PROFILE',None)
+            self.git('config','aeion.mode','team')
+            self.git('branch','-f','develop','HEAD')
+            session=hook.key('antigravity',{'conversationId':'conv-human'},self.root)
+            self.forget(session)
+            (self.root/'app.py').write_text('a = 1\n')
+            self.call('antigravity',session_id=None,conversationId='conv-human',hook_event_name='PostToolUse',
+                      toolCall={'name':'write_file','args':{'TargetFile':str(self.root/'app.py')}})
+            self.assertEqual(self.agy_stop('conv-human',terminationReason='USER_CANCELED',continuationActive=False),{})
+            again=self.agy_stop('conv-human',terminationReason='NO_TOOL_CALL',continuationActive=False)
+            self.assertEqual(again['decision'],'continue')
+            self.assertIn('work/current.md did not change',again['reason'])
+            self.assertFalse((self.root/'.aeion/sign-off').exists())
+        # The factory still needs the receipt of a cancelled Stop.
+        aeion_settings,session=self.agy_session('conv-factory-cancel')
+        receipt=self.root/aeion_settings.sign_off_report(session)
+        self.assertFalse(receipt.exists())
+        self.assertEqual(self.agy_stop('conv-factory-cancel',terminationReason='USER_CANCELED',continuationActive=False),{})
+        held=json.loads(receipt.read_text())
+        self.assertEqual((held['session'],held['status']),(session,'needs_fix'))
+
     def test_launch_needs_no_installed_baseline_for_devin_droid_and_antigravity(self):
         launcher=self.root/'tools/agents/run';launcher.parent.mkdir(parents=True)
         shutil.copy2(ROOT/'tools/agents/run',launcher)

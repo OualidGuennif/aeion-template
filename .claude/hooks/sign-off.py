@@ -25,7 +25,8 @@ When files were edited, or always in the factory profile, and git cannot name th
 listing of the changes since it fails (its tree unreadable, as in a partial clone), that is a finding,
 never an empty change. An event
 with "on_demand": true is that command's run of these checks now: it prints the findings instead of
-blocking and marks none as seen, so the real Stop still blocks once on them.
+blocking and marks none as seen, so the real Stop still blocks once on them. Outside the factory profile
+such an event checks nothing and exits 0, so it marks nothing as seen either.
 """
 import hashlib
 import json
@@ -152,6 +153,10 @@ try:
 except (OSError, subprocess.SubprocessError):
     sys.exit(0)
 is_factory = aeion_settings.profile(ROOT)[0] == "factory"
+# An on-demand run exists for the factory's receipt. Outside the factory it would take the normal path and mark its
+# findings as seen with nobody reading them (an Antigravity Stop after a cancel), so the next real Stop would not ask.
+if not is_factory and event.get("on_demand") is True:
+    sys.exit(0)
 # Human local mode, the default, has no task-closure ritual; team flow and headless factory mode check.
 if not is_factory and git("config", "--local", "--get", "aeion.mode").stdout.strip() != "team":
     sys.exit(0)

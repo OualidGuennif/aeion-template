@@ -309,14 +309,49 @@ t = branch(("src/app.ts", APP_V2), message="change app\n\nDocs-Checked: knowledg
 (t / "src/app.ts").write_text(f"// {TAG} knowledge/components/example.md\nexport const a = 3;\n")
 check("a Docs-Checked trailer still covers the working tree", t, ["--diff", "main", "--worktree"], 0, "PASS")
 
-# Parity: what --worktree prints before `git add -A && git commit` is what CI's form prints after it.
-for name, build in (("doc reverted, unstaged", lambda: reverted_doc(staged=False)),
-                    ("doc reverted, staged", lambda: reverted_doc(staged=True)),
-                    ("code reverted", reverted_code), ("untracked code", untracked_code)):
+# git commit takes the index, so when something is staged --worktree compares the index, not the working tree,
+# and leaves untracked files out: they are not in that commit.
+APP_V1 = f"// {TAG} knowledge/components/example.md\nexport const a = 1;\n"
+
+
+def staged_code_reverted():
+    tmp = branch(("src/other.ts", "export const b = 3;\n"))
+    (tmp / "src/app.ts").write_text(APP_V2)
+    sh(tmp, "git", "add", "src/app.ts")
+    (tmp / "src/app.ts").write_text(APP_V1)
+    return tmp
+
+
+def staged_doc_reverted():
+    tmp = branch(("src/other.ts", "export const b = 3;\n"))
+    (tmp / "src/app.ts").write_text(APP_V2)
+    (tmp / "knowledge/components/example.md").write_text(DOC + "\nUpdated.\n")
+    sh(tmp, "git", "add", "src/app.ts", "knowledge/components/example.md")
+    (tmp / "knowledge/components/example.md").write_text(DOC)
+    # Untracked covered code outside the index commit asks for no doc.
+    (tmp / "src/new.ts").write_text(f"// {TAG} knowledge/components/example.md\nexport const n = 1;\n")
+    return tmp
+
+
+check("code staged, then reverted in the working tree, still asks for its doc", staged_code_reverted(),
+      ["--diff", "main", "--worktree"], 1, "RULE L3 src/app.ts")
+check("a doc staged with its code counts, though reverted in the working tree", staged_doc_reverted(),
+      ["--diff", "main", "--worktree"], 0, "PASS")
+
+# Parity: what --worktree prints before the commit is what CI's form prints after it. With nothing staged the
+# commit is `git add -A && git commit`; with something staged it is a plain `git commit` of the index.
+for name, build, index_only in (("doc reverted, unstaged", lambda: reverted_doc(staged=False), False),
+                                ("doc reverted, staged", lambda: reverted_doc(staged=True), False),
+                                ("code reverted", reverted_code, False), ("untracked code", untracked_code, False),
+                                ("code staged, then reverted", staged_code_reverted, True),
+                                ("doc staged, then reverted", staged_doc_reverted, True)):
     t = build()
     before = rule_lines(t, ["--diff", "main", "--worktree"])
-    sh(t, "git", "add", "-A")
-    commit(t, "commit the checked tree")
+    if index_only:
+        sh(t, "git", "-c", "user.name=t", "-c", "user.email=t@example.invalid", "commit", "-qm", "commit the index")
+    else:
+        sh(t, "git", "add", "-A")
+        commit(t, "commit the checked tree")
     after = rule_lines(t, ["--diff", "main"])
     if before == after:
         passes += 1

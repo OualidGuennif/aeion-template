@@ -6,16 +6,21 @@ dates them at release time. Spec: knowledge/policies/engineering.md
 
 ## [Unreleased]
 
-- Fixed: `doc-links --diff BASE --worktree` compares the working tree with the merge base as a commit
-  of it would be (`git diff <merge-base>` plus untracked files), not a union of the committed, staged
-  and unstaged diffs. A doc reverted after its commit is now an L3 before the commit, as CI reports it
-  after, so the factory sign-off no longer passes a tree CI rejects. Code reverted after its commit
-  no longer asks for its doc (AEI-22).
+- Fixed: `doc-links --diff BASE --worktree` compares the tree a commit would take with the merge base,
+  not a union of the committed, staged and unstaged diffs: the index when something is staged
+  (`git diff --cached <merge-base>`, untracked files left out), otherwise the working tree plus
+  untracked files (`git diff <merge-base>`). A doc reverted after its commit is now an L3 before the
+  commit, as CI reports it after, so the factory sign-off no longer passes a tree CI rejects. Code
+  reverted after its commit no longer asks for its doc; code staged and then reverted in the working
+  tree still does, since a commit of the index carries it (AEI-22).
 - Fixed: Antigravity registers SessionStart, and the adapter answers it with the start context in
   `injectSteps`. In the factory profile that context names the session's receipt and
   `tools/aeion-settings sign-off <session> --run`. A Stop with sign-off findings now answers
   `decision: continue` (Antigravity ignored Claude's `block`), once and only after a normal finish
-  (`NO_TOOL_CALL`, no `continuationActive`); the receipt is written on every Stop (AEI-22).
+  (`NO_TOOL_CALL`, no `continuationActive`); in the factory profile the receipt is written on every Stop.
+  After a cancel, an error or a limit, the human and team profiles skip the sign-off (`sign-off.py`
+  exits early on an `on_demand` event outside the factory), so the next normal finish still raises
+  its findings (AEI-22).
 
 ## [4.6.4] - 2026-12-14
 

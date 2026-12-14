@@ -271,12 +271,13 @@ with one line naming a missing agent binary and the setup link, exit 1.
   as Stop's is) gets the start context every harness gets, as `{"injectSteps": [{"systemMessage":
   {"systemMessage": ...}}]}`; in the factory profile it names the receipt and `tools/aeion-settings
   sign-off <session> --run` for the key that Stop's receipt is written under, and it mints no nonce. Stop runs the
-  sign-off, and its receipt is written on every Stop. Antigravity keeps working only on
+  sign-off; in the factory profile its receipt is written on every Stop. Antigravity keeps working only on
   `{"decision": "continue", "reason": ...}`, so a sign-off block becomes that, once: only for a normal finish
   (`terminationReason` `NO_TOOL_CALL`) and not while `continuationActive` is set (Claude's
   `stop_hook_active`). After a cancel, an error or a `MAX_*` limit the stop is allowed, and the sign-off
-  runs as `on_demand`, so its findings are not marked as seen and the next normal finish still raises
-  them. The adapter reads `toolCall {name, args}`, maps
+  runs as `on_demand`: in the factory profile it writes the receipt and marks no finding as seen, and in
+  the human and team profiles it checks nothing and marks nothing. Either way the next normal finish
+  still raises the findings. The adapter reads `toolCall {name, args}`, maps
   `run_command` (`CommandLine`) to Bash, `view_file` and `read_file` to Read, `write_to_file` and
   `write_file` to Write, `replace_file_content`/`multi_replace_file_content`/`edit_file` to Edit and
   `grep_search` to Grep. For any

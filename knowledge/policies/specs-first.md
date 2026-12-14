@@ -74,10 +74,15 @@ that run both ways between docs and code (below).
   sources omit the file that names it, and with
   `--diff origin/develop` (or `origin/main` without develop) when a file changed while a doc covering it did not. Updating the doc, or a
   commit trailer `Docs-Checked: knowledge/<doc>.md -- <why no documented fact changed>`, passes.
-  With `--worktree` the change is the working tree as a commit of it would be: `git diff <merge-base>`
-  (the same rename settings as CI's `base...HEAD`) plus untracked, non-ignored files, never a union of
-  the committed, staged and unstaged diffs. A doc reverted since its commit is unchanged, so its L3
-  fails before the commit, as it does in CI after. Code reverted since its commit asks for nothing.
+  With `--worktree` the change is the tree a commit would take, against the merge base (the same
+  rename settings as CI's `base...HEAD`), never a union of the committed, staged and unstaged diffs.
+  `git commit` takes the index, so when something is staged (`git diff --cached HEAD` is not empty)
+  that tree is the index, `git diff --cached <merge-base>`, without untracked files. With nothing
+  staged it is the working tree, `git diff <merge-base>`, plus untracked, non-ignored files: what a
+  later `git add -A` takes. A doc reverted since its commit is unchanged, so its L3 fails before the
+  commit, as it does in CI after. Code reverted since its commit asks for nothing; code staged and
+  then reverted in the working tree still does, since the index commit carries it. L1, L2 and L4
+  still read the files in the working tree.
   One known difference: a covered file moved without git (the old path deleted, the new one
   untracked) gets an L3 at both paths, where CI's rename detection names only the new one. The verdict
   is the same.
