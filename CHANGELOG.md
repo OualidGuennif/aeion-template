@@ -6,6 +6,11 @@ dates them at release time. Spec: knowledge/policies/engineering.md
 
 ## [Unreleased]
 
+## [4.7.0] - 2026-12-15
+
+- fix(packs): the merge waits for every gate, releases merge with a merge commit, and typed fields fail closed (#81)
+- feat(packs): add declarative Aeion Packs v1 (human-dev, autonomous-factory) and CLI validator (#80)
+
 ## [4.6.7] - 2026-12-14
 
 - Security: the shared guards refuse the CLIs' credential stores and the commands that print a stored
