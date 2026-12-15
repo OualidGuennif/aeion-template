@@ -350,13 +350,16 @@ def skill_set(root, profile_name=None):
     pack = None
     try:
         import aeion_packs
-        pack, problem = aeion_packs.resolve_profile_pack(root, mode)
-        if problem:
-            # Fail closed on a corrupted pack: fall back to the human profile's default muted set.
-            mode = "human"
-            pack = None
     except ImportError:
-        pack = None
+        aeion_packs = None  # a clone from before packs keeps the built-in sets
+    if aeion_packs is not None:
+        # Fail closed on a corrupted pack, whatever the loader raises: fall back to the human profile's muted set.
+        try:
+            pack, problem = aeion_packs.resolve_profile_pack(root, mode)
+        except Exception as exc:  # noqa: BLE001 - any failure of the loader means the human profile
+            pack, problem = None, str(exc) or type(exc).__name__
+        if problem:
+            mode, pack = "human", None
     if pack is not None:
         muted_names = set(pack["skills"]["exclude"])
     else:

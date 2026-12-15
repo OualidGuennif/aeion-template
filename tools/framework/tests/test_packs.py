@@ -8,6 +8,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(ROOT / ".claude/hooks"))
@@ -169,6 +170,118 @@ class PacksTests(unittest.TestCase):
         )
         with self.assertRaisesRegex(packs.PackError, "cycle"):
             packs.load_pack(self.root, "autonomous-factory")
+
+    def edit(self, rel, old, new):
+        """Replace one exact snippet in a copied pack file, failing if the snippet is not there once."""
+        path = self.root / "packs" / rel
+        text = path.read_text(encoding="utf-8")
+        self.assertEqual(text.count(old), 1, f"{rel}: {old!r}")
+        path.write_text(text.replace(old, new), encoding="utf-8")
+
+    def make_skills(self):
+        for name in ("build", "adopt", "factory-run", "goldfish-spec"):
+            (self.root / ".agents/skills" / name).mkdir(parents=True)
+            (self.root / ".agents/skills" / name / "SKILL.md").write_text(f"---\nname: {name}\n---\n", encoding="utf-8")
+
+    def assert_factory_refused(self, pattern):
+        with self.assertRaisesRegex(packs.PackError, pattern):
+            packs.load_pack(self.root, "autonomous-factory")
+
+    def test_release_fast_forwards_develop_only_after_a_merge_commit(self):
+        # The canonical release keeps develop an ancestor of main, so the fast-forward that follows can succeed.
+        release = (ROOT / "packs/autonomous-factory/formulas/release-train.toml").read_text(encoding="utf-8")
+        self.assertIn('handler = "sha_locked_merge_commit"', release)
+        self.assertNotIn("sha_locked_squash_merge", release)
+        self.copy_packs_fresh()
+        self.edit("autonomous-factory/formulas/release-train.toml", 'handler = "sha_locked_merge_commit"',
+                  'handler = "sha_locked_squash_merge"')
+        self.assert_factory_refused("fast-forwards develop.*merge commit")
+        # The fast-forward, like the release it syncs, comes after the merge.
+        self.copy_packs_fresh()
+        self.edit("autonomous-factory/formulas/release-train.toml",
+                  'needs = ["publish_release"]\nhandler = "fast_forward_develop"',
+                  'needs = ["ci_green"]\nhandler = "fast_forward_develop"')
+        self.assert_factory_refused("'ff_develop' .*must depend on the merge step")
+
+    def test_merge_depends_on_every_gate_and_review_and_tiers_match_their_key(self):
+        crit = "autonomous-factory/formulas/critical-pr.toml"
+        std = "autonomous-factory/formulas/standard-pr.toml"
+        cases = [
+            # A CRITICAL merge that waits for the Codex review only, with the SecOps review still in the formula.
+            (crit, 'needs = ["codex_review", "secops_review"]', 'needs = ["codex_review"]',
+             "CRITICAL merge step 'merge_pr' must depend on a zero-tool secops-sentinel review"),
+            (crit, 'needs = ["codex_review", "secops_review"]', 'needs = ["secops_review"]',
+             "must depend on a read-only codex:gpt-6.2-sol review"),
+            # A merge started before CI, with the CI gate still present in the formula.
+            (std, 'needs = ["codex_review"]\nhandler = "sha_locked_squash_merge"',
+             'needs = ["quarantine_gate"]\nhandler = "sha_locked_squash_merge"', "must depend on a wait_ci_green gate"),
+            # A merge under an unknown name, or run by a work step, would skip every gate.
+            (std, 'handler = "sha_locked_squash_merge"', 'handler = "merge_now"', "needs a known handler"),
+            (std, 'target = "codex:gpt-6.2-sol"', 'target = "codex:gpt-6.2-sol"\nhandler = "sha_locked_squash_merge"',
+             "needs a target string and no handler"),
+            (std, 'read_only = true', 'read_only = "true"', "field 'read_only' must be a bool"),
+            # default_critical holds a CRITICAL formula, never a STANDARD one.
+            ("autonomous-factory/pack.toml", 'default_critical = "formulas/critical-pr.toml"',
+             'default_critical = "formulas/standard-pr.toml"', "formulas.default_critical must be a CRITICAL formula"),
+        ]
+        for rel, old, new, pattern in cases:
+            with self.subTest(pattern=pattern):
+                self.copy_packs_fresh()
+                self.edit(rel, old, new)
+                self.assert_factory_refused(pattern)
+
+    def test_roles_are_tables_with_typed_guards(self):
+        pack = "autonomous-factory/pack.toml"
+        reviewer = ('[roles.reviewer]\nharness = "codex"\nfallback = "agy"\nread_only = true\n'
+                    'must_differ_from = ["author"]\n')
+        cases = [
+            # reviewer = false under [roles] is no table, so it carries no read_only guarantee.
+            (reviewer, "", "roles.reviewer must be a table",
+             ("[roles.author]", "[roles]\nreviewer = false\n\n[roles.author]")),
+            (reviewer, reviewer.replace("read_only = true", "read_only = 1"),
+             "roles.reviewer must enforce read_only = true", None),
+            ("can_merge = false", "can_merge = 0",
+             "roles.author must enforce can_push_main = false and can_merge = false", None),
+            ('tools = "none"\nread_only = true', 'tools = ["none"]\nread_only = true',
+             "roles.secops_sentinel must enforce read_only = true and tools = 'none'", None),
+            # A pack with formulas cannot leave a guarded role out.
+            (reviewer, "", "must define roles.reviewer", None),
+            ('[roles.secops_sentinel]\nrequired_for_tiers = ["CRITICAL"]\ntools = "none"\nread_only = true\n', "",
+             "must define roles.secops_sentinel", None),
+        ]
+        for old, new, pattern, extra in cases:
+            with self.subTest(pattern=pattern):
+                self.copy_packs_fresh()
+                self.edit(pack, old, new)
+                if extra:
+                    self.edit(pack, *extra)
+                self.assert_factory_refused(pattern)
+
+    def test_wrongly_typed_fields_are_refused_and_skill_set_falls_back_to_human(self):
+        self.make_skills()
+        cases = [
+            ("autonomous-factory/pack.toml", 'profile_alias = "factory"', 'profile_alias = ["factory"]',
+             "profile_alias"),
+            ("autonomous-factory/formulas/standard-pr.toml", 'handler = "wait_ci_green"', 'handler = ["wait_ci_green"]',
+             "needs a known handler"),
+        ]
+        for rel, old, new, pattern in cases:
+            with self.subTest(pattern=pattern):
+                self.copy_packs_fresh()
+                self.edit(rel, old, new)
+                self.assert_factory_refused(pattern)
+                fallback = settings.skill_set(self.root, "factory")
+                self.assertEqual(fallback["profile"], "human")
+                self.assertNotIn("pack", fallback)
+                self.assertIn("factory-run", fallback["muted"])
+        # Whatever the loader raises, the profile falls back to human instead of failing.
+        self.copy_packs_fresh()
+        for target, name in ((packs, "load_pack"), (packs, "resolve_profile_pack")):
+            with self.subTest(raises=name), mock.patch.object(target, name, side_effect=TypeError("unhashable type")):
+                fallback = settings.skill_set(self.root, "factory")
+                self.assertEqual(fallback["profile"], "human")
+                self.assertIn("factory-run", fallback["muted"])
+        self.assertEqual(settings.skill_set(self.root, "factory")["pack"], "autonomous-factory")
 
 
 if __name__ == "__main__":
