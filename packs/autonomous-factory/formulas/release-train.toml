@@ -62,10 +62,10 @@ description = "Zero-tool SecOps release audit (required for CRITICAL repos)"
 id = "merge_pr"
 kind = "control"
 needs = ["codex_review", "secops_review"]
-handler = "sha_locked_squash_merge"
+handler = "sha_locked_merge_commit"
 delete_branch = false
 close_paperclip = true
-description = "Merge release PR into main"
+description = "Merge release PR into main with a merge commit, never a squash, so develop stays an ancestor of main"
 
 [[steps]]
 id = "publish_release"
