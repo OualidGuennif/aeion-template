@@ -215,6 +215,19 @@ class PacksTests(unittest.TestCase):
             # A merge started before CI, with the CI gate still present in the formula.
             (std, 'needs = ["codex_review"]\nhandler = "sha_locked_squash_merge"',
              'needs = ["quarantine_gate"]\nhandler = "sha_locked_squash_merge"', "must depend on a wait_ci_green gate"),
+            # A gate or a review beside the merge, off its path, would let the merge run while it still blocks.
+            (std, 'needs = ["quarantine_gate"]\nhandler = "wait_upstream_dependency"',
+             'handler = "wait_upstream_dependency"', "must depend on gate 'quarantine_gate' \\(wait_j14_undraft\\)"),
+            (std, 'needs = ["cap_check"]\ntarget = "codex:gpt-6.2-sol"',
+             'needs = ["ci_green"]\ntarget = "codex:gpt-6.2-sol"',
+             "must depend on gate 'cap_check' \\(check_daily_merge_cap\\)"),
+            ("autonomous-factory/formulas/release-train.toml",
+             'needs = ["develop_drain_gate"]\nhandler = "check_sensitive_files"', 'handler = "check_sensitive_files"',
+             "must depend on gate 'develop_drain_gate' \\(wait_develop_drain\\)"),
+            (std, 'description = "SHA-locked squash merge, branch delete, and Paperclip ticket close"\n',
+             'description = "SHA-locked squash merge, branch delete, and Paperclip ticket close"\n\n[[steps]]\n'
+             'id = "extra_review"\nkind = "work"\nneeds = ["cap_check"]\ntarget = "agy:gemini-4-neon-high"\n'
+             'read_only = true\n', "must depend on review 'extra_review'"),
             # A merge under an unknown name, or run by a work step, would skip every gate.
             (std, 'handler = "sha_locked_squash_merge"', 'handler = "merge_now"', "needs a known handler"),
             (std, 'target = "codex:gpt-6.2-sol"', 'target = "codex:gpt-6.2-sol"\nhandler = "sha_locked_squash_merge"',

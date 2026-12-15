@@ -179,7 +179,8 @@ def _validate_formula_dag(raw_bytes, rel_name):
     if len(merges) != 1:
         raise PackError(f"formula {rel_name}: exactly one merge step is required, found {len(merges)}")
     merge_id = merges[0]
-    before_merge = [by_id[sid] for sid in _ancestors(by_id, merge_id)]
+    before_ids = _ancestors(by_id, merge_id)
+    before_merge = [by_id[sid] for sid in before_ids]
     for handler in ("wait_ci_green", "check_sensitive_files"):
         if not any(step.get("handler") == handler for step in before_merge):
             raise PackError(f"formula {rel_name}: merge step {merge_id!r} must depend on a {handler} gate")
@@ -191,6 +192,13 @@ def _validate_formula_dag(raw_bytes, rel_name):
                                       for step in reviews):
         raise PackError(f"formula {rel_name}: CRITICAL merge step {merge_id!r} must depend on a zero-tool "
                         "secops-sentinel review")
+    # Every gate and review in the formula holds the merge back: a quarantine or a merge cap beside the merge,
+    # outside its path, would let the merge run while that gate still blocks.
+    for sid, step in by_id.items():
+        if (step["kind"] == "work" or step["handler"] in GATE_HANDLERS) and sid not in before_ids:
+            what = (f"review {sid!r} ({step['target']})" if step["kind"] == "work"
+                    else f"gate {sid!r} ({step['handler']})")
+            raise PackError(f"formula {rel_name}: merge step {merge_id!r} must depend on {what}")
 
     # A release, a tag or a branch sync follows the merge; develop fast-forwards only to a merge commit of itself.
     for sid, step in by_id.items():
