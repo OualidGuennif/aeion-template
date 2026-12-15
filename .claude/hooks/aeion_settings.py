@@ -347,10 +347,27 @@ def skill_set(root, profile_name=None):
     discovered = sorted(
         path.name for path in skills_dir.iterdir() if (path / "SKILL.md").is_file()
     ) if skills_dir.is_dir() else []
-    muted_names = set(HUMAN_ONLY_SKILLS if mode == "factory" else FACTORY_ONLY_SKILLS)
+    pack = None
+    try:
+        import aeion_packs
+        pack, problem = aeion_packs.resolve_profile_pack(root, mode)
+        if problem:
+            # Fail closed on a corrupted pack: fall back to the human profile's default muted set.
+            mode = "human"
+            pack = None
+    except ImportError:
+        pack = None
+    if pack is not None:
+        muted_names = set(pack["skills"]["exclude"])
+    else:
+        muted_names = set(HUMAN_ONLY_SKILLS if mode == "factory" else FACTORY_ONLY_SKILLS)
     active = [name for name in discovered if name not in muted_names]
     muted = [name for name in discovered if name in muted_names]
-    return {"profile": mode, "active": active, "muted": muted}
+    result = {"profile": mode, "active": active, "muted": muted}
+    if pack is not None:
+        result["pack"] = pack["id"]
+        result["pack_sha256"] = pack["pack_sha256"]
+    return result
 
 
 def address_problem(url):

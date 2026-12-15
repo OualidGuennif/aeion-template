@@ -91,7 +91,7 @@ The same per-clone settings carry the doc gate's mode. Agents read the settings 
 ## Outputs
 
 - `doc_gate()` answers `enforce`, `warn` or `off`; `enforce` when absent. The [doc gate](doc-gate.md) reads it at each event.
-- `profile()` answers `human` or `factory` and its source (`env`, `file`, or `None`); defaults and fails closed to `human`. `skill_set()` partitions native skills under `.agents/skills/` into `active` and `muted` (`factory` mutes human-only skills `adopt`, `pr-taste`, `retro`, `tech-watch`, `template-update` and enables `factory-run` and `goldfish-spec`; `human` does the inverse).
+- `profile()` answers `human` or `factory` and its source (`env`, `file`, or `None`); defaults and fails closed to `human`. `skill_set()` resolves `human`/`factory` through [Aeion Packs](aeion-packs.md) (`packs/human-dev/pack.toml` and `packs/autonomous-factory/pack.toml`, falling back to the built-in muted sets on legacy clones and failing closed to `human` on corruption) and partitions native skills under `.agents/skills/` into `active` and `muted`.
 - `framework()` answers the address and its source, or none: no address means framework mode is off.
 - Connect saves the address only after `/health/ready` answers 200 with a `version` from 1.1 up to,
   not including, 2.0 (tested 1.1.9), then prints the Claude Code MCP command for `{address}/mcp/`
