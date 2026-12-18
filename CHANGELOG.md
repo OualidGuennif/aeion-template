@@ -9,7 +9,9 @@ dates them at release time. Spec: knowledge/policies/engineering.md
 - Security: a Grep glob is read as ripgrep and the Grep tool read it (F39 follow-up). ripgrep reads every
   brace group as an alternation, so `{results}.jsonl` and `{.env}` are refused like the bare name; the
   secret-name check reads each piece the Grep tool splits the glob into (whitespace, then commas), so
-  `*.md,id_rsa` is refused too. `*.md,*.py` and `{*.md,*.py}` stay allowed.
+  `*.md,id_rsa` is refused too. `*.md,*.py` and `{*.md,*.py}` stay allowed. A `**/` opening a brace
+  alternative and a `/**` closing one keep ripgrep's recursive reading, so `tools{**/results.jsonl}` and
+  `{tools/**}.jsonl` are refused too.
 
 ## [4.7.1] - 2026-12-18
 

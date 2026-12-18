@@ -139,11 +139,21 @@ def rg_glob_variants(glob):
             i = pairs[i] + 1 if i in pairs else units[i]
         return [(a + 1, b) for a, b in zip(cuts, cuts[1:] + [close])]
 
+    def alternative(start, stop):
+        # globset reads a **/ that opens an alternative as any leading path, (?:/?|.*/), and a /** that closes one
+        # as / then anything, /.*, even next to a letter outside the group: tools{**/x} reads tools/a/b/x.
+        variants = expand(start, stop)
+        if glob.startswith("**/", start):
+            variants += [lead + v[3:] for v in variants if v.startswith("**/") for lead in ("", "/", "*/**/")]
+        if stop - start >= 3 and glob.endswith("/**", start, stop):
+            variants += [v + "/*" for v in variants if v.endswith("/**")]
+        return variants
+
     def expand(start, stop):
         variants, i = [""], start
         while i < stop:
             if i in pairs:
-                piece = [v for a, b in alternatives(i + 1, pairs[i]) for v in expand(a, b)]
+                piece = [v for a, b in alternatives(i + 1, pairs[i]) for v in alternative(a, b)]
                 i = pairs[i] + 1
             else:
                 piece, i = [glob[i:units[i]]], units[i]

@@ -528,11 +528,15 @@ with tempfile.TemporaryDirectory() as bare_tmp:
                ("tools/evals", "{results}.jsonl"), ("", "**/{results}.jsonl"), ("tools/evals", "{}results.jsonl"),
                ("tools/evals", "results{}.jsonl"), ("tools/evals", "{{results}}.jsonl"), ("tools/evals", "{r}esults.jsonl"),
                ("tools/evals", "{*}.jsonl"), ("tools/evals", "{results,}.jsonl"), ("tools/evals", "{,results}.jsonl"),
-               ("", "{tools}/evals/*"), ("", "{work/**,x}")]
+               ("", "{tools}/evals/*"), ("", "{work/**,x}"),
+               # A **/ that opens an alternative is any leading path, a /** that closes one is / then anything.
+               ("", "tools{**/results.jsonl}"), ("", "tools{,**/results.jsonl}"), ("", "t{**/results.jsonl}"),
+               ("", "tools{**/}results.jsonl"), ("", "{tools/**}.jsonl"), ("", "{tools/**,x}.jsonl")]
     # ripgrep enters an ignored folder only when the glob matches the folder itself: **/*.py never enters .aeion/.
     # logs/ and tools/evals/ are not ignored, so a glob naming them reads none of the ignored files in them.
     allowed = [("knowledge", "*.md"), ("", "!*.md"), ("", "*.md"), ("", "**/*.py"), ("", "**/*.md"), ("", "*.json"),
-               ("", "**/*.json"), ("", "logs"), ("", "**/evals"), ("", "{*.md,*.py}")]
+               ("", "**/*.json"), ("", "logs"), ("", "**/evals"), ("", "{*.md,*.py}"), ("", "{**/*.md}"),
+               ("", "knowledge{**/*.md}"), ("", "{knowledge/**}.md")]
     for loop_name in ("outer", "review"):
         for folder, glob in refused:
             expect(f"path deny: {loop_name} greps {folder or '.'} with the glob {glob}",

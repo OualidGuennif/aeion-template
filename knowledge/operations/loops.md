@@ -100,7 +100,7 @@ reads text it did not write, so these rules bound what that text could make it d
   goes through `..`, names one of those or holds a wildcard dot folder (`.*/**`): refused. A Grep
   `glob` overrides `.gitignore` in ripgrep, so a Grep of a folder is refused when its glob could match an
   ignored or local-state entry there (`*`, `*.jsonl`, `work/**`, `**/evals/*`); each piece the Grep
-  tool splits it into is checked, and its braces are read as ripgrep reads them (`{results}.jsonl`). ripgrep enters an
+  tool splits it into is checked, and its braces are read as ripgrep reads them (`{results}.jsonl`, `tools{**/results.jsonl}`). ripgrep enters an
   ignored folder only when the glob matches the folder itself, so `**/*.md` and `**/*.py` stay allowed,
   as does a pure exclusion (`!*.md`). A Grep of a folder with an `.ignore` or `.rgignore` in it,
   below it or above it is refused too. These checks are case folded (`Tools/Evals`, `.AEION`). The path

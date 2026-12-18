@@ -261,7 +261,8 @@ Grep of a folder holding it unignored), whatever `git check-ignore` reports, nor
 A Grep `glob` reaches ripgrep as `--glob`, which wins over `.gitignore`: a Grep of a folder is refused
 when its glob could match an ignored or local-state entry there (each piece the Grep tool splits it
 into, every brace variant as bash and as ripgrep read them, so `{results}.jsonl` too, `**` at any
-depth; a pure exclusion such as `!*.md` stays allowed). A glob counts when it matches case-sensitively,
+depth, and a `**/` opening an alternative or a `/**` closing one spans directories as in
+ripgrep, `tools{**/results.jsonl}`; a pure exclusion such as `!*.md` stays allowed). A glob counts when it matches case-sensitively,
 as in ripgrep, or case folded with every bracket read as one character, so folding never narrows
 `[!R]esults.jsonl`. An ignored folder counts only when the glob
 matches the folder itself, as in ripgrep. It is also refused when an `.ignore` or `.rgignore` lies in
