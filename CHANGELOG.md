@@ -6,6 +6,8 @@ dates them at release time. Spec: knowledge/policies/engineering.md
 
 ## [Unreleased]
 
+## [4.7.2] - 2026-12-18
+
 - Security: a Grep glob is read as ripgrep and the Grep tool read it (F39 follow-up). ripgrep reads every
   brace group as an alternation, so `{results}.jsonl` and `{.env}` are refused like the bare name; the
   secret-name check reads each piece the Grep tool splits the glob into (whitespace, then commas), so
