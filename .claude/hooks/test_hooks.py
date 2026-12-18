@@ -509,15 +509,20 @@ with tempfile.TemporaryDirectory() as bare_tmp:
     expect("path deny: the ignored eval results stay refused by name",
            run_bare("Read", {"file_path": str(bare / "tools/evals/results.jsonl")}, "outer"), 2, stderr_has="ignored")
     # A Grep glob reaches ripgrep as --glob, which wins over .gitignore: it may name no ignored or local-state entry.
-    (bare / ".gitignore").write_text("tools/evals/results.jsonl\n.aeion/\nwork/handovers/\n")
-    for name in (".aeion/state/s.json", "work/handovers/h.md", "knowledge/a.md", "README.md"):
+    # logs/ is not ignored but holds only ignored files: ripgrep enters it and reads a file the glob matches.
+    (bare / ".gitignore").write_text("tools/evals/results.jsonl\n.aeion/\nwork/handovers/\n*.log\n")
+    for name in (".aeion/state/s.json", "work/handovers/h.md", "knowledge/a.md", "README.md", "logs/app.log"):
         (bare / name).parent.mkdir(parents=True, exist_ok=True)
         (bare / name).write_text("x\n")
     refused = [("tools/evals", "*.jsonl"), ("", "*.jsonl"), ("tools/evals", "results.jsonl"),
                ("", "**/results.jsonl"), ("", "{x,results}.jsonl"), ("", "*"), ("", "work/**"), ("", "work//**"),
                ("tools/evals", "Results.JSONL"), ("", "!*.md *.jsonl"), ("", "*.md,*.jsonl"),
-               ("Tools/Evals", "*.jsonl"), ("tools", "tools/evals/*")]
-    allowed = [("knowledge", "*.md"), ("", "!*.md"), ("", "*.md"), ("", "**/*.py")]
+               ("Tools/Evals", "*.jsonl"), ("tools", "tools/evals/*"), ("", "**/evals/*"),
+               ("", "**/evals/results.jsonl"), ("", "**/work/**"), ("", "**/*.log"), ("", "*.log")]
+    # ripgrep enters an ignored folder only when the glob matches the folder itself: **/*.py never enters .aeion/.
+    # logs/ and tools/evals/ are not ignored, so a glob naming them reads none of the ignored files in them.
+    allowed = [("knowledge", "*.md"), ("", "!*.md"), ("", "*.md"), ("", "**/*.py"), ("", "**/*.md"), ("", "*.json"),
+               ("", "**/*.json"), ("", "logs"), ("", "**/evals")]
     for loop_name in ("outer", "review"):
         for folder, glob in refused:
             expect(f"path deny: {loop_name} greps {folder or '.'} with the glob {glob}",

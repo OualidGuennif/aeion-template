@@ -121,18 +121,26 @@ def rg_ignore_file(folder):
 
 
 def ignored_entries(folder):
-    """The ignored and named local-state entries strictly under the folder, as case-folded parts with a folder
-    flag, or a reason string: git lists an ignored folder once (dir/), the unit ripgrep decides to enter."""
+    """The ignored and named local-state entries strictly under the folder, as case-folded parts, or a reason
+    string: git lists a folder an ignore pattern matches once (dir/), the unit ripgrep skips, and an ignored
+    file in a folder that is not ignored under its own path."""
     under = project_parts(folder)
     spec = [f":(icase,literal){folder.relative_to(ROOT).as_posix()}"] if folder != ROOT else []
-    listed = git_paths("--others", "--ignored", "--exclude-standard", "--directory", "--", *spec)
-    if listed is None or under is None:
+    # status, not ls-files --directory: that also collapses a folder that is not ignored but holds only ignored files.
+    try:
+        done = subprocess.run(["git", "--no-optional-locks", "-C", str(ROOT), "status", "--porcelain=v1", "-z",
+                               "--ignored=matching", "--untracked-files=all", "--no-renames", "--", *spec],
+                              capture_output=True, timeout=10)
+    except (OSError, subprocess.SubprocessError):
+        done = None
+    if done is None or done.returncode != 0 or under is None:
         return f"the ignored files under {folder} could not be listed"
+    listed = [os.fsdecode(line[3:]) for line in done.stdout.split(b"\0") if line.startswith(b"!! ")]
     if len(listed) > GLOB_CHECK_LIMIT:
         return f"{folder} holds more than {GLOB_CHECK_LIMIT} ignored entries to check"
-    entries = {(tuple(p.casefold() for p in path.rstrip("/").split("/")), path.endswith("/")) for path in listed}
-    entries |= {(parts, False) for parts in LOCAL_STATE_FILES} | {(parts, True) for parts in LOCAL_STATE_DIRS}
-    return [(parts, is_dir) for parts, is_dir in entries if len(parts) > len(under) and parts[:len(under)] == under]
+    entries = {tuple(p.casefold() for p in path.rstrip("/").split("/")) for path in listed}
+    entries |= LOCAL_STATE_FILES | LOCAL_STATE_DIRS
+    return [parts for parts in entries if len(parts) > len(under) and parts[:len(under)] == under]
 
 
 def grep_globs(glob):
@@ -141,24 +149,22 @@ def grep_globs(glob):
     return {glob, *words, *(piece for word in words for piece in word.split(","))} - {""}
 
 
-def parts_match(globs, parts, is_dir):
-    """Whether glob components match path components; ** takes any number; an ignored folder also matches a glob
-    that goes on below it, since ripgrep enters it when the glob matches a path there."""
+def parts_match(globs, parts):
+    """Whether glob components match path components; ** takes zero or more."""
     if not globs:
         return not parts
     if globs[0] == "**":
-        return any(parts_match(globs[1:], parts[k:], is_dir) for k in range(len(parts) + 1))
-    if not parts:
-        return is_dir
-    return fnmatch.fnmatchcase(parts[0], globs[0]) and parts_match(globs[1:], parts[1:], is_dir)
+        return any(parts_match(globs[1:], parts[k:]) for k in range(len(parts) + 1))
+    return bool(parts) and fnmatch.fnmatchcase(parts[0], globs[0]) and parts_match(globs[1:], parts[1:])
 
 
 def glob_reaches_ignored(folder, glob):
     """An ignored or local-state entry a Grep glob lets ripgrep read under the folder, or None.
 
-    ripgrep takes --glob as an override over .gitignore and hidden, and enters an ignored folder the glob
-    matches. Matching errs toward a match: case folded, every brace variant, a glob without / against
-    the name, one with / against the path from ROOT or from any folder down to the searched one."""
+    ripgrep takes --glob as an override over .gitignore and hidden: it enters an ignored folder only when the
+    glob matches the folder's own path, and reads an ignored file only when the glob matches the file's path.
+    Matching errs toward a match: case folded, every brace variant, a glob without / against the name, one
+    with / against the path from ROOT or from any folder down to the searched one, ** as any depth."""
     if not isinstance(glob, str):
         return "the Grep glob must be a string"
     # A piece starting with ! only leaves files out; {!a,b} does not start with one.
@@ -178,13 +184,14 @@ def glob_reaches_ignored(folder, glob):
     for variant in sorted(variants):
         # A backslash escape is dropped, so \* is read as * (a wider match); a trailing / is read as any entry.
         pattern = shell_pattern(variant).casefold().replace("\\", "")
-        while pattern.startswith(("/", "**/")):
-            pattern = pattern[1:] if pattern.startswith("/") else pattern[3:]
+        # Only a leading / or ./ goes: a leading **/ keeps its meaning, at any depth.
+        while pattern.startswith(("/", "./")):
+            pattern = pattern[1:] if pattern.startswith("/") else pattern[2:]
         pattern = pattern.rstrip("/")
-        for parts, is_dir in entries:
+        for parts in entries:
             if "/" in pattern:
                 globs = [part for part in pattern.split("/") if part]
-                reached = any(parts_match(globs, parts[k:], is_dir) for k in range(depth + 1))
+                reached = any(parts_match(globs, parts[k:]) for k in range(depth + 1))
             else:
                 reached = not pattern or fnmatch.fnmatchcase(parts[-1], pattern)
             if reached:

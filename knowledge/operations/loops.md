@@ -99,8 +99,9 @@ reads text it did not write, so these rules bound what that text could make it d
   holds it unignored) and any path `git check-ignore` reports ignored; a git error refuses. A Glob pattern of theirs is absolute,
   goes through `..`, names one of those or holds a wildcard dot folder (`.*/**`): refused. A Grep
   `glob` overrides `.gitignore` in ripgrep, so a Grep of a folder is refused when its glob could match an
-  ignored or local-state entry there (`*`, `*.jsonl`, `work/**`); `*.md` over tracked files and a
-  pure exclusion (`!*.md`) stay allowed. A Grep of a folder with an `.ignore` or `.rgignore` in it,
+  ignored or local-state entry there (`*`, `*.jsonl`, `work/**`, `**/evals/*`). ripgrep enters an
+  ignored folder only when the glob matches the folder itself, so `**/*.md` and `**/*.py` stay allowed,
+  as does a pure exclusion (`!*.md`). A Grep of a folder with an `.ignore` or `.rgignore` in it,
   below it or above it is refused too. These checks are case folded (`Tools/Evals`, `.AEION`). The path
   guard runs on Glob in every session, so a loop's Glob stays inside the project too.
 
