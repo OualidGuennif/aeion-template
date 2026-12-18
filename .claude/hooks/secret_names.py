@@ -111,6 +111,60 @@ def brace_variants(word):
     return variants
 
 
+def rg_glob_variants(glob):
+    """The globs ripgrep may read a glob as: the bash ones (brace_variants, wider for {a..z}) and globset's,
+    where every {...} is an alternation, one or no alternative included, groups nest and .. is literal.
+    A { inside [...] or after a backslash is literal, and so is an unbalanced one."""
+    units, pairs, opened, i = {}, {}, [], 0
+    # One pass pairs the braces, skipping escapes and bracket expressions ([]x] and [!]x] hold a literal ]).
+    while i < len(glob):
+        end = i + 1
+        if glob[i] == "\\":
+            end = i + 2
+        elif glob[i] == "[":
+            close = glob.find("]", i + 2 + (glob[i + 1:i + 2] in ("!", "^")))
+            end = close + 1 if close > 0 else end
+        elif glob[i] == "{":
+            opened.append(i)
+        elif glob[i] == "}" and opened:
+            pairs[opened.pop()] = i
+        units[i] = end = min(end, len(glob))
+        i = end
+
+    def alternatives(start, close):
+        cuts, i = [start - 1], start
+        while i < close:
+            if glob[i] == ",":
+                cuts.append(i)
+            i = pairs[i] + 1 if i in pairs else units[i]
+        return [(a + 1, b) for a, b in zip(cuts, cuts[1:] + [close])]
+
+    def alternative(start, stop):
+        # globset reads a **/ that opens an alternative as any leading path, (?:/?|.*/), and a /** that closes one
+        # as / then anything, /.*, even next to a letter outside the group: tools{**/x} reads tools/a/b/x.
+        variants = expand(start, stop)
+        if glob.startswith("**/", start):
+            variants += [lead + v[3:] for v in variants if v.startswith("**/") for lead in ("", "/", "*/**/")]
+        if stop - start >= 3 and glob.endswith("/**", start, stop):
+            variants += [v + "/*" for v in variants if v.endswith("/**")]
+        return variants
+
+    def expand(start, stop):
+        variants, i = [""], start
+        while i < stop:
+            if i in pairs:
+                piece = [v for a, b in alternatives(i + 1, pairs[i]) for v in alternative(a, b)]
+                i = pairs[i] + 1
+            else:
+                piece, i = [glob[i:units[i]]], units[i]
+            variants = [a + b for a in variants for b in piece]
+            if len(variants) > 256:
+                raise ValueError("too many brace variants to verify")
+        return variants
+
+    return list(dict.fromkeys(brace_variants(glob) + expand(0, len(glob))))
+
+
 EXAMPLES = sorted(NAMES | {".env", ".env.local", ".env-prod", "prod.env", "id_rsa", "id_ed25519", "id_ecdsa", "id_dsa",
                            "id_ed25519_sk", "key.pem", "server.key", "cert.p12", "cert.pfx", "putty.ppk",
                            "release.jks", "app.keystore", "prod.tfvars"})
