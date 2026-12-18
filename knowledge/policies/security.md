@@ -69,7 +69,9 @@ Requirements for a change, not claims about what production already satisfies.
   `rg --pre`; anything else (`awk`, `sort`, `env`, `watch`, `sh -c`) fails closed. Every glob is
   also judged by the files it expands to from the command's directory and each literal directory
   a `cd` or `pushd` moves to. The Grep tool's `glob` filter is refused when it names a secret the
-  same way (a negated `!.env` names nothing). Outside a git work tree the Grep tool honours no
+  same way (a negated `!.env` names nothing). Each piece the Grep tool splits it into (whitespace,
+  then commas) is checked, and its braces are read as bash and as ripgrep read them, so `*.md,id_rsa`,
+  `{.env}` and `{}.env` are refused too. Outside a git work tree the Grep tool honours no
   `.gitignore`, so a Grep over a folder (its `path`, or the working folder when it names none) is
   refused when a file it would read is a secret, or when the folder holds more than 10,000 entries
   to check. Its glob is matched as ripgrep matches it, case-sensitively, and also case folded with
@@ -257,7 +259,8 @@ The jobs that read outside text and publish (`middle`, `outer`, `docs`, `securit
 `tools/evals/results.jsonl` (by name, so a project whose `.gitignore` lacks it still refuses it, and no
 Grep of a folder holding it unignored), whatever `git check-ignore` reports, nor list one with a Glob pattern.
 A Grep `glob` reaches ripgrep as `--glob`, which wins over `.gitignore`: a Grep of a folder is refused
-when its glob could match an ignored or local-state entry there (every brace variant, `**` at any
+when its glob could match an ignored or local-state entry there (each piece the Grep tool splits it
+into, every brace variant as bash and as ripgrep read them, so `{results}.jsonl` too, `**` at any
 depth; a pure exclusion such as `!*.md` stays allowed). A glob counts when it matches case-sensitively,
 as in ripgrep, or case folded with every bracket read as one character, so folding never narrows
 `[!R]esults.jsonl`. An ignored folder counts only when the glob

@@ -523,11 +523,16 @@ with tempfile.TemporaryDirectory() as bare_tmp:
                ("Tools/Evals", "*.jsonl"), ("tools", "tools/evals/*"), ("", "**/evals/*"),
                ("", "**/evals/results.jsonl"), ("", "**/work/**"), ("", "**/*.log"), ("", "*.log"),
                # Folding must not narrow a negated class: ripgrep reads results.jsonl with [!R].
-               ("", "[!R]esults.jsonl"), ("", "[^R]esults.jsonl"), ("", "[!A-Z]esults.jsonl"), ("", "tools/evals/[!R]*")]
+               ("", "[!R]esults.jsonl"), ("", "[^R]esults.jsonl"), ("", "[!A-Z]esults.jsonl"), ("", "tools/evals/[!R]*"),
+               # ripgrep's globset reads every {...} as an alternation: one alternative, an empty one, nested ones.
+               ("tools/evals", "{results}.jsonl"), ("", "**/{results}.jsonl"), ("tools/evals", "{}results.jsonl"),
+               ("tools/evals", "results{}.jsonl"), ("tools/evals", "{{results}}.jsonl"), ("tools/evals", "{r}esults.jsonl"),
+               ("tools/evals", "{*}.jsonl"), ("tools/evals", "{results,}.jsonl"), ("tools/evals", "{,results}.jsonl"),
+               ("", "{tools}/evals/*"), ("", "{work/**,x}")]
     # ripgrep enters an ignored folder only when the glob matches the folder itself: **/*.py never enters .aeion/.
     # logs/ and tools/evals/ are not ignored, so a glob naming them reads none of the ignored files in them.
     allowed = [("knowledge", "*.md"), ("", "!*.md"), ("", "*.md"), ("", "**/*.py"), ("", "**/*.md"), ("", "*.json"),
-               ("", "**/*.json"), ("", "logs"), ("", "**/evals")]
+               ("", "**/*.json"), ("", "logs"), ("", "**/evals"), ("", "{*.md,*.py}")]
     for loop_name in ("outer", "review"):
         for folder, glob in refused:
             expect(f"path deny: {loop_name} greps {folder or '.'} with the glob {glob}",
@@ -565,10 +570,22 @@ expect("path allow: outside the project when no loop runs",
 for pattern in [".env", ".e*", "**/.env*", ".{e,x}nv", "*.pem"]:
     expect(f"path deny: Grep glob {pattern}",
            run_hook("guard-path.py", {"pattern": "x", "glob": pattern, "path": "/repo"}, tool_name="Grep"), 2)
+# ripgrep reads a one-element or empty brace as an alternation, where bash keeps it literal.
+dot_env = "." + "env"
+for pattern in ["{" + dot_env + "}", "**/{" + dot_env + "}", "{}" + dot_env, ".{e}nv", "{{" + dot_env + "}}"]:
+    expect(f"path deny: Grep glob {pattern}",
+           run_hook("guard-path.py", {"pattern": "x", "glob": pattern, "path": "/repo"}, tool_name="Grep"), 2,
+           stderr_has="names a secret")
+# The Grep tool passes each whitespace- or comma-separated piece as its own --glob.
+key, creds = "id_" + "rsa", "." + "credent" + "ials." + "json"
+for pattern in ["*.md," + key, "*.md " + key, key + ",*.md", "*.md " + creds, "*.md," + creds]:
+    expect(f"path deny: Grep glob {pattern}",
+           run_hook("guard-path.py", {"pattern": "x", "glob": pattern, "path": "/repo"}, tool_name="Grep"), 2,
+           stderr_has="names a secret")
 for pattern in ["id_*", "cred*", "[^x]d_*", ".*rc", "env.*", "i[[:lower:]]_*", "*2", "[.]env", "?env", "*env", "*.env*"]:
     expect(f"path deny: Grep glob {pattern}",
            run_hook("guard-path.py", {"pattern": "x", "glob": pattern, "path": "/repo"}, tool_name="Grep"), 2)
-for pattern in ["*.py", "*.{ts,tsx}", "**/*.md", ".github/**", "!.env", "*.json", "*.kts", "k*", ".*", ".[^.]*", ".[!.]*"]:
+for pattern in ["*.py", "*.{ts,tsx}", "*.md,*.py", "*.md *.py", "**/*.md", ".github/**", "!.env", "*.json", "*.kts", "k*", ".*", ".[^.]*", ".[!.]*"]:
     expect(f"path allow: Grep glob {pattern}",
            run_hook("guard-path.py", {"pattern": "x", "glob": pattern, "path": "/repo"}, tool_name="Grep"), 0)
 expect("path deny: MultiEdit on a secret", run_hook("guard-path.py", {"file_path": "/repo/.env"}, tool_name="MultiEdit"), 2)
