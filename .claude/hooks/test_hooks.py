@@ -499,11 +499,48 @@ with tempfile.TemporaryDirectory() as bare_tmp:
                stderr_has="git does not ignore")
         expect(f"path allow: {loop_name} greps a folder without local state",
                run_bare("Grep", {"pattern": "x", "path": str(bare / "knowledge")}, loop_name), 0)
+        # APFS opens Tools/Evals as tools/evals: the folder test is case folded, so Linux tests it too.
+        expect(f"path deny: {loop_name} greps a case variant of the folder of eval results",
+               run_bare("Grep", {"pattern": "x", "path": str(bare / "Tools/Evals")}, loop_name), 2,
+               stderr_has="git does not ignore")
     (bare / ".gitignore").write_text("tools/evals/results.jsonl\n")
     expect("path allow: Grep skips the eval results git ignores",
            run_bare("Grep", {"pattern": "x", "path": str(bare / "tools/evals")}, "outer"), 0)
     expect("path deny: the ignored eval results stay refused by name",
            run_bare("Read", {"file_path": str(bare / "tools/evals/results.jsonl")}, "outer"), 2, stderr_has="ignored")
+    # A Grep glob reaches ripgrep as --glob, which wins over .gitignore: it may name no ignored or local-state entry.
+    (bare / ".gitignore").write_text("tools/evals/results.jsonl\n.aeion/\nwork/handovers/\n")
+    for name in (".aeion/state/s.json", "work/handovers/h.md", "knowledge/a.md", "README.md"):
+        (bare / name).parent.mkdir(parents=True, exist_ok=True)
+        (bare / name).write_text("x\n")
+    refused = [("tools/evals", "*.jsonl"), ("", "*.jsonl"), ("tools/evals", "results.jsonl"),
+               ("", "**/results.jsonl"), ("", "{x,results}.jsonl"), ("", "*"), ("", "work/**"), ("", "work//**"),
+               ("tools/evals", "Results.JSONL"), ("", "!*.md *.jsonl"), ("", "*.md,*.jsonl"),
+               ("Tools/Evals", "*.jsonl"), ("tools", "tools/evals/*")]
+    allowed = [("knowledge", "*.md"), ("", "!*.md"), ("", "*.md"), ("", "**/*.py")]
+    for loop_name in ("outer", "review"):
+        for folder, glob in refused:
+            expect(f"path deny: {loop_name} greps {folder or '.'} with the glob {glob}",
+                   run_bare("Grep", {"pattern": "x", "path": str(bare / folder), "glob": glob}, loop_name), 2,
+                   stderr_has="over .gitignore")
+        for folder, glob in allowed:
+            expect(f"path allow: {loop_name} greps {folder or '.'} with the glob {glob}",
+                   run_bare("Grep", {"pattern": "x", "path": str(bare / folder), "glob": glob}, loop_name), 0)
+        # The local-state prefixes are case folded; the loop inputs they allow are not.
+        for path in (".AEION/state/s.json", "Work/Handovers/h.md", ".AEION/loop-bodies/f.md"):
+            expect(f"path deny: {loop_name} reads the case variant {path}",
+                   run_bare("Read", {"file_path": str(bare / path)}, loop_name), 2, stderr_has="ignored")
+    expect("path allow: inner greps the root with the glob *",
+           run_bare("Grep", {"pattern": "x", "path": str(bare), "glob": "*"}, "inner"), 0)
+    # ripgrep applies an .ignore or .rgignore over .gitignore, from the folder, below it or a parent of it.
+    for ignore in (".ignore", "tools/evals/.ignore", "tools/.rgignore"):
+        (bare / ignore).write_text("!results.jsonl\n")
+        for folder in ("", "tools/evals"):
+            expect(f"path deny: outer greps {folder or '.'} under {ignore}",
+                   run_bare("Grep", {"pattern": "x", "path": str(bare / folder)}, "outer"), 2, stderr_has="ripgrep applies")
+        (bare / ignore).unlink()
+    expect("path allow: outer greps the root without an .ignore",
+           run_bare("Grep", {"pattern": "x", "path": str(bare)}, "outer"), 0)
 # The path guard runs on Glob too: without it a loop could list any folder of the machine.
 if not any("guard-path.py" in json.dumps(entry) and "Glob" in entry["matcher"].split("|")
            for entry in json.loads((ROOT / ".claude/settings.json").read_text())["hooks"]["PreToolUse"]):

@@ -254,8 +254,12 @@ request review comments excepted for `middle` and `retro`), CI runs only through
 The jobs that read outside text and publish (`middle`, `outer`, `docs`, `security`, `watch`, the CI
 `review`) read no ignored or local-state file: `.aeion/`, `work/handovers/`, `*.sqlite*`,
 `tools/evals/results.jsonl` (by name, so a project whose `.gitignore` lacks it still refuses it, and no
-Grep of a folder holding it unignored), whatever `git check-ignore` reports, nor list one with a Glob pattern. The path guard runs on Read, Grep and
-Glob. The rules, per job, are in [the loops runbook](../operations/loops.md).
+Grep of a folder holding it unignored), whatever `git check-ignore` reports, nor list one with a Glob pattern.
+A Grep `glob` reaches ripgrep as `--glob`, which wins over `.gitignore`: a Grep of a folder is refused
+when its glob could match an ignored or local-state entry there (case folded, every brace variant; a
+pure exclusion such as `!*.md` stays allowed). It is also refused when an `.ignore` or `.rgignore` lies in
+the folder, below it or in a parent, since ripgrep applies their negations over `.gitignore`. A git
+error refuses. These path checks are case folded. The path guard runs on Read, Grep and Glob. The rules, per job, are in [the loops runbook](../operations/loops.md).
 `.claude/settings.json` also denies Claude Code's Read tool the usual
 credential stores (`~/.ssh`, `~/.aws`, `~/.config/gh`, `~/.git-credentials`,
 `~/.claude/.credentials.json`) in every session; the guards above cover Bash and the other
