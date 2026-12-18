@@ -94,9 +94,15 @@ reads text it did not write, so these rules bound what that text could make it d
   a label is found in any cluster of short flags (`-dl`).
 - **Reads**: `middle`, `outer`, `docs`, `security`, `watch` and the CI `review` read outside text
   and publish, so the path guard refuses their Read, Grep and Glob of `.aeion/` (except
-  `loop-bodies/` and the review's `tmp/pr.diff`), `work/handovers/`, `*.sqlite*` and any path
-  `git check-ignore` reports ignored; a git error refuses. A Glob pattern of theirs is absolute,
-  goes through `..`, names one of those or holds a wildcard dot folder (`.*/**`): refused. The path
+  `loop-bodies/` and the review's `tmp/pr.diff`), `work/handovers/`, `*.sqlite*`,
+  `tools/evals/results.jsonl` (by name, even where `.gitignore` lacks it, and no Grep of a folder that
+  holds it unignored) and any path `git check-ignore` reports ignored; a git error refuses. A Glob pattern of theirs is absolute,
+  goes through `..`, names one of those or holds a wildcard dot folder (`.*/**`): refused. A Grep
+  `glob` overrides `.gitignore` in ripgrep, so a Grep of a folder is refused when its glob could match an
+  ignored or local-state entry there (`*`, `*.jsonl`, `work/**`, `**/evals/*`). ripgrep enters an
+  ignored folder only when the glob matches the folder itself, so `**/*.md` and `**/*.py` stay allowed,
+  as does a pure exclusion (`!*.md`). A Grep of a folder with an `.ignore` or `.rgignore` in it,
+  below it or above it is refused too. These checks are case folded (`Tools/Evals`, `.AEION`). The path
   guard runs on Glob in every session, so a loop's Glob stays inside the project too.
 
 The writing jobs run in a worktree of their own under `.aeion/worktrees/`, launched through that

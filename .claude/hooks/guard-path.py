@@ -1,7 +1,6 @@
 #!/usr/bin/env python3
 # Spec: knowledge/policies/security.md
 """Refuse secret paths and unbounded large reads before native tool execution (exit 2)."""
-import fnmatch
 import json
 import os
 import posixpath
@@ -9,8 +8,8 @@ import re
 import subprocess
 import sys
 from pathlib import Path, PurePosixPath
-from secret_names import (brace_variants, inside_git, is_secret, named_secrets, named_stores, secret_store,
-                          secret_under, shell_pattern)
+from secret_names import (brace_variants, glob_may_match, inside_git, is_secret, named_secrets, named_stores,
+                          secret_store, secret_under, shell_pattern)
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -28,6 +27,15 @@ def deny(reason):
 PUBLISHING = {"middle", "outer", "docs", "security", "watch", "review"}
 # What they may still read under .aeion/: their own bodies, and the diff the CI review is given.
 LOOP_INPUTS = {(".aeion", "loop-bodies"), (".aeion", "tmp", "pr.diff")}
+# Local state every project of this template writes, refused by name (F39): a project whose .gitignore lacks the
+# entry (a consumer that never merged it) must not let a publishing loop read it because git says "not ignored".
+LOCAL_STATE_FILES = {("tools", "evals", "results.jsonl")}
+# Local-state folders, refused by name; like the files above, compared case folded.
+LOCAL_STATE_DIRS = {(".aeion",), ("work", "handovers")}
+# ripgrep applies these over .gitignore, in the searched folder, below it and in every parent: a negation re-includes.
+RG_IGNORE_FILES = (".ignore", ".rgignore")
+# Past this many ignored entries or glob variants, a Grep glob is not checked but refused.
+GLOB_CHECK_LIMIT = 1000
 
 
 def main_checkout():
@@ -49,7 +57,9 @@ def local_state(target):
     parts = rel.parts
     if not parts or any(parts[:len(allowed)] == allowed for allowed in LOOP_INPUTS):
         return None
-    if parts[0] == ".aeion" or parts[:2] == ("work", "handovers") \
+    # Case folded: on a case-insensitive disk (APFS) .AEION is .aeion; the allow-list above stays exact.
+    folded = tuple(part.casefold() for part in parts)
+    if any(folded[:len(named)] == named for named in LOCAL_STATE_DIRS) or folded in LOCAL_STATE_FILES \
             or re.search(r"\.sqlite\d*(-wal|-shm|-journal)?$", rel.name, re.IGNORECASE):
         return str(rel)
     try:
@@ -60,6 +70,133 @@ def local_state(target):
     if done.returncode == 1:
         return None
     return str(rel) if done.returncode == 0 else f"{rel}: whether it is ignored could not be verified"
+
+
+def project_parts(path):
+    """The case-folded parts of a path under ROOT, or None: a case-insensitive disk names one folder many ways."""
+    root, parts = (tuple(part.casefold() for part in p.parts) for p in (ROOT, path))
+    return parts[len(root):] if parts[:len(root)] == root else None
+
+
+def local_state_under(folder):
+    """A named local-state file under this folder that git does not ignore, or None: Grep would read it."""
+    under = project_parts(folder)
+    for parts in sorted(LOCAL_STATE_FILES):
+        candidate = ROOT.joinpath(*parts)
+        if under is None or parts[:len(under)] != under or not candidate.exists():
+            continue
+        try:
+            done = subprocess.run(["git", "-C", str(ROOT), "check-ignore", "-q", "--", "/".join(parts)],
+                                  capture_output=True, timeout=10)
+        except (OSError, subprocess.SubprocessError):
+            return f"{'/'.join(parts)}: whether it is ignored could not be verified"
+        if done.returncode != 0:
+            return f"{'/'.join(parts)}, which git does not ignore here, so Grep would read it"
+    return None
+
+
+def git_paths(*args):
+    """The paths a git ls-files run prints, relative to ROOT, or None when git fails or times out."""
+    try:
+        done = subprocess.run(["git", "-C", str(ROOT), "ls-files", "-z", *args], capture_output=True, timeout=10)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    return [os.fsdecode(p) for p in done.stdout.split(b"\0") if p] if done.returncode == 0 else None
+
+
+def rg_ignore_file(folder):
+    """An .ignore or .rgignore ripgrep would apply to a Grep of this folder, or None; an unlisted tree counts."""
+    applied = "which ripgrep applies over .gitignore, so a negation in it re-includes an ignored file"
+    for parent in (folder, *folder.parents):
+        for name in RG_IGNORE_FILES:
+            if os.path.lexists(parent / name):
+                return f"{parent / name}, {applied}"
+    # Below the folder: tracked, untracked or ignored; no --exclude-standard, so git lists the ignored ones too.
+    prefix = re.sub(r"([*?\[\\])", r"\\\1", folder.relative_to(ROOT).as_posix()) + "/" if folder != ROOT else ""
+    found = git_paths("--cached", "--others", "--", *(f":(glob,icase){prefix}**/{name}" for name in RG_IGNORE_FILES))
+    if found is None:
+        return f"the {' and '.join(RG_IGNORE_FILES)} files under {folder} could not be listed"
+    return f"{found[0]}, {applied}" if found else None
+
+
+def ignored_entries(folder):
+    """The ignored and named local-state entries strictly under the folder, as parts in their own case, or a
+    reason string: git lists a folder an ignore pattern matches once (dir/), the unit ripgrep skips, and an ignored
+    file in a folder that is not ignored under its own path."""
+    under = project_parts(folder)
+    spec = [f":(icase,literal){folder.relative_to(ROOT).as_posix()}"] if folder != ROOT else []
+    # status, not ls-files --directory: that also collapses a folder that is not ignored but holds only ignored files.
+    try:
+        done = subprocess.run(["git", "--no-optional-locks", "-C", str(ROOT), "status", "--porcelain=v1", "-z",
+                               "--ignored=matching", "--untracked-files=all", "--no-renames", "--", *spec],
+                              capture_output=True, timeout=10)
+    except (OSError, subprocess.SubprocessError):
+        done = None
+    if done is None or done.returncode != 0 or under is None:
+        return f"the ignored files under {folder} could not be listed"
+    listed = [os.fsdecode(line[3:]) for line in done.stdout.split(b"\0") if line.startswith(b"!! ")]
+    if len(listed) > GLOB_CHECK_LIMIT:
+        return f"{folder} holds more than {GLOB_CHECK_LIMIT} ignored entries to check"
+    entries = {tuple(path.rstrip("/").split("/")) for path in listed} | LOCAL_STATE_FILES | LOCAL_STATE_DIRS
+    # The folder test is case folded; the names keep their case, since ripgrep matches a glob case-sensitively.
+    return [parts for parts in entries if len(parts) > len(under)
+            and tuple(part.casefold() for part in parts[:len(under)]) == under]
+
+
+def grep_globs(glob):
+    """The globs a Grep glob may reach ripgrep as: whole, split on whitespace, each word split on commas."""
+    words = glob.split()
+    return {glob, *words, *(piece for word in words for piece in word.split(","))} - {""}
+
+
+def parts_match(globs, parts):
+    """Whether glob components match path components; ** takes zero or more."""
+    if not globs:
+        return not parts
+    if globs[0] == "**":
+        return any(parts_match(globs[1:], parts[k:]) for k in range(len(parts) + 1))
+    return bool(parts) and glob_may_match(parts[0], globs[0]) and parts_match(globs[1:], parts[1:])
+
+
+def glob_reaches_ignored(folder, glob):
+    """An ignored or local-state entry a Grep glob lets ripgrep read under the folder, or None.
+
+    ripgrep takes --glob as an override over .gitignore and hidden: it enters an ignored folder only when the
+    glob matches the folder's own path, and reads an ignored file only when the glob matches the file's path.
+    Matching errs toward a match: case sensitive or folded (glob_may_match), every brace variant, a glob without / against the name, one
+    with / against the path from ROOT or from any folder down to the searched one, ** as any depth."""
+    if not isinstance(glob, str):
+        return "the Grep glob must be a string"
+    # A piece starting with ! only leaves files out; {!a,b} does not start with one.
+    pieces = [piece for piece in grep_globs(glob) if not piece.startswith("!")]
+    if not pieces:
+        return None
+    try:
+        variants = {v for piece in pieces for v in brace_variants(piece)}
+    except ValueError:
+        variants = None
+    if variants is None or len(variants) > GLOB_CHECK_LIMIT:
+        return f"the Grep glob {glob!r} has too many variants to check"
+    entries = ignored_entries(folder)
+    if isinstance(entries, str):
+        return entries
+    depth = len(project_parts(folder))
+    for variant in sorted(variants):
+        # A backslash escape is dropped, so \* is read as * (a wider match); a trailing / is read as any entry.
+        pattern = shell_pattern(variant).replace("\\", "")
+        # Only a leading / or ./ goes: a leading **/ keeps its meaning, at any depth.
+        while pattern.startswith(("/", "./")):
+            pattern = pattern[1:] if pattern.startswith("/") else pattern[2:]
+        pattern = pattern.rstrip("/")
+        for parts in entries:
+            if "/" in pattern:
+                globs = [part for part in pattern.split("/") if part]
+                reached = any(parts_match(globs, parts[k:]) for k in range(depth + 1))
+            else:
+                reached = not pattern or glob_may_match(parts[-1], pattern)
+            if reached:
+                return f"{'/'.join(parts)}, which the Grep glob {variant!r} lets ripgrep read over .gitignore"
+    return None
 
 
 def glob_reaches_local_state(pattern):
@@ -187,6 +324,11 @@ if loop:
     # A job that reads outside text and publishes could post what it reads: no local state, no ignored file.
     if loop in PUBLISHING and reads:
         found = local_state(target)
+        # Not only a folder that exists: a case variant of one (Tools/Evals) is the same folder on APFS.
+        if not found and event.get("tool_name") == "Grep" and not target.is_file():
+            found = local_state_under(target) or rg_ignore_file(target)
+            if not found and tool_input.get("glob") is not None:
+                found = glob_reaches_ignored(target, tool_input["glob"])
         if found:
             deny(f"the {loop} loop reads outside text and publishes, so it reads no ignored or local-state file ({found})")
         # A Glob pattern names what it lists: none under local state, none through .. or from /.
@@ -210,8 +352,9 @@ if event.get("tool_name") == "Grep" and tool_input.get("glob") is not None:
         deny("the Grep glob names a secret file, which is never opened")
 # Outside a git work tree Grep honours no .gitignore and reads every file under its folder.
 if event.get("tool_name") == "Grep" and target.is_dir() and not inside_git(target):
-    globs = None if not names or any(n.startswith("!") for n in names) else [shell_pattern(n).lower() for n in names]
-    found = secret_under(target, keep=globs and (lambda n: any(fnmatch.fnmatchcase(n.lower(), g) for g in globs)))
+    globs = None if not names or any(n.startswith("!") for n in names) else [shell_pattern(n) for n in names]
+    # Not lowercased: that narrows a negated class, and .[!E]nv still reads .env.
+    found = secret_under(target, keep=globs and (lambda n: any(glob_may_match(n, g) for g in globs)))
     if found is None:
         deny(f"Grep would search {target}, too many files to check for secret files; search a smaller folder")
     if found:
