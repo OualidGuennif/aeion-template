@@ -10,8 +10,9 @@ dates them at release time. Spec: knowledge/policies/engineering.md
   Grep of a folder that holds it while git does not ignore it, so the F39 protection no longer depends on
   the project's `.gitignore` entry (a consumer that never merged the entry let them read it). They also
   refuse a Grep whose glob could reach an ignored or local-state entry (ripgrep's `--glob` wins over
-  `.gitignore`; `**/evals/*` too, `**/*.md` stays allowed), and a Grep of a folder under an `.ignore` or `.rgignore`. The local-state checks are
-  case folded (`Tools/Evals` on APFS).
+  `.gitignore`; `**/evals/*` and `[!R]esults.jsonl` too, `**/*.md` stays allowed), and a Grep of a folder under an `.ignore` or `.rgignore`. The local-state checks are
+  case folded (`Tools/Evals` on APFS); a glob is matched case-sensitively as well, so folding never narrows
+  a negated class. Outside git, a Grep glob such as `.[!E]nv` no longer slips past the secret check.
 
 ## [4.7.0] - 2026-12-15
 

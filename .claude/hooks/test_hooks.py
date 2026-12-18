@@ -285,6 +285,9 @@ with tempfile.TemporaryDirectory() as plain:
                           input=json.dumps({"tool_name": "Grep", "tool_input": {"pattern": "KEY"}, "cwd": plain})), 2)
     expect("path allow: Grep whose glob skips the secret",
            run_hook("guard-path.py", {"pattern": "x", "path": plain, "glob": "*.md"}, tool_name="Grep"), 0)
+    # ripgrep matches a glob case-sensitively: [!E] reads a lowercase e, which a lowercased [!e] would not.
+    expect("path deny: Grep whose negated class reaches the secret",
+           run_hook("guard-path.py", {"pattern": "x", "path": plain, "glob": ".[!E]nv"}, tool_name="Grep"), 2)
     expect("path deny: Grep over a folder named through ..",
            run_hook("guard-path.py", {"pattern": "x", "path": str(Path(plain) / "sub" / "..")}, tool_name="Grep"), 2)
     (Path(plain) / "sub/.env").unlink()
@@ -518,7 +521,9 @@ with tempfile.TemporaryDirectory() as bare_tmp:
                ("", "**/results.jsonl"), ("", "{x,results}.jsonl"), ("", "*"), ("", "work/**"), ("", "work//**"),
                ("tools/evals", "Results.JSONL"), ("", "!*.md *.jsonl"), ("", "*.md,*.jsonl"),
                ("Tools/Evals", "*.jsonl"), ("tools", "tools/evals/*"), ("", "**/evals/*"),
-               ("", "**/evals/results.jsonl"), ("", "**/work/**"), ("", "**/*.log"), ("", "*.log")]
+               ("", "**/evals/results.jsonl"), ("", "**/work/**"), ("", "**/*.log"), ("", "*.log"),
+               # Folding must not narrow a negated class: ripgrep reads results.jsonl with [!R].
+               ("", "[!R]esults.jsonl"), ("", "[^R]esults.jsonl"), ("", "[!A-Z]esults.jsonl"), ("", "tools/evals/[!R]*")]
     # ripgrep enters an ignored folder only when the glob matches the folder itself: **/*.py never enters .aeion/.
     # logs/ and tools/evals/ are not ignored, so a glob naming them reads none of the ignored files in them.
     allowed = [("knowledge", "*.md"), ("", "!*.md"), ("", "*.md"), ("", "**/*.py"), ("", "**/*.md"), ("", "*.json"),

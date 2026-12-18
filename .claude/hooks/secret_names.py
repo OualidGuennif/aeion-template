@@ -128,6 +128,17 @@ def shell_pattern(pattern):
     return pattern.replace("[^", "[!")
 
 
+# A bracket expression as fnmatch reads it; a ] right after [ or [! is a literal member.
+BRACKET = re.compile(r"\[!?\]?[^\]]*\]")
+
+
+def glob_may_match(name, pattern):
+    """Whether a shell_pattern glob may match a name: ripgrep's own case-sensitive match, or a case-folded one.
+    Folding narrows a bracket ([!R] to [!r], [B-a] to an empty range), so there every bracket widens to ? first."""
+    return fnmatch.fnmatchcase(name, pattern) or fnmatch.fnmatchcase(
+        name.casefold(), BRACKET.sub("?", pattern).casefold())
+
+
 def named_secrets(pattern):
     """The secrets a glob's last part names wherever it expands: a dotfile glob with a literal first
     letter (.e*) by its name; any other glob when it matches a secret and no ordinary name, so *.json

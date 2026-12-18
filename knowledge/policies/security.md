@@ -72,7 +72,8 @@ Requirements for a change, not claims about what production already satisfies.
   same way (a negated `!.env` names nothing). Outside a git work tree the Grep tool honours no
   `.gitignore`, so a Grep over a folder (its `path`, or the working folder when it names none) is
   refused when a file it would read is a secret, or when the folder holds more than 10,000 entries
-  to check. The ordinary-name list is a heuristic: an odd glob such as `*2` matches only a
+  to check. Its glob is matched as ripgrep matches it, case-sensitively, and also case folded with
+  every bracket read as one character, so `.[!E]nv` still reaches `.env`. The ordinary-name list is a heuristic: an odd glob such as `*2` matches only a
   certificate name and is refused. The refusal names the word at fault and the secrets it can reach,
   so a long command needs no guessing.
   A search pattern is text: the pattern of a bare `grep`, `egrep`, `fgrep`, `rg` or `git grep` (its
@@ -256,8 +257,10 @@ The jobs that read outside text and publish (`middle`, `outer`, `docs`, `securit
 `tools/evals/results.jsonl` (by name, so a project whose `.gitignore` lacks it still refuses it, and no
 Grep of a folder holding it unignored), whatever `git check-ignore` reports, nor list one with a Glob pattern.
 A Grep `glob` reaches ripgrep as `--glob`, which wins over `.gitignore`: a Grep of a folder is refused
-when its glob could match an ignored or local-state entry there (case folded, every brace variant, `**`
-at any depth; a pure exclusion such as `!*.md` stays allowed). An ignored folder counts only when the glob
+when its glob could match an ignored or local-state entry there (every brace variant, `**` at any
+depth; a pure exclusion such as `!*.md` stays allowed). A glob counts when it matches case-sensitively,
+as in ripgrep, or case folded with every bracket read as one character, so folding never narrows
+`[!R]esults.jsonl`. An ignored folder counts only when the glob
 matches the folder itself, as in ripgrep. It is also refused when an `.ignore` or `.rgignore` lies in
 the folder, below it or in a parent, since ripgrep applies their negations over `.gitignore`. A git
 error refuses. These path checks are case folded. The path guard runs on Read, Grep and Glob. The rules, per job, are in [the loops runbook](../operations/loops.md).
