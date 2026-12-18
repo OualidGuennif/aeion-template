@@ -6,6 +6,10 @@ dates them at release time. Spec: knowledge/policies/engineering.md
 
 ## [Unreleased]
 
+- Security: the jobs that read outside text and publish refuse `tools/evals/results.jsonl` by name, and a
+  Grep of a folder that holds it while git does not ignore it, so the F39 protection no longer depends on
+  the project's `.gitignore` entry (a consumer that never merged the entry let them read it).
+
 ## [4.7.0] - 2026-12-15
 
 - fix(packs): the merge waits for every gate, releases merge with a merge commit, and typed fields fail closed (#81)

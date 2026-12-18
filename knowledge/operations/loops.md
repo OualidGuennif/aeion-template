@@ -94,8 +94,9 @@ reads text it did not write, so these rules bound what that text could make it d
   a label is found in any cluster of short flags (`-dl`).
 - **Reads**: `middle`, `outer`, `docs`, `security`, `watch` and the CI `review` read outside text
   and publish, so the path guard refuses their Read, Grep and Glob of `.aeion/` (except
-  `loop-bodies/` and the review's `tmp/pr.diff`), `work/handovers/`, `*.sqlite*` and any path
-  `git check-ignore` reports ignored; a git error refuses. A Glob pattern of theirs is absolute,
+  `loop-bodies/` and the review's `tmp/pr.diff`), `work/handovers/`, `*.sqlite*`,
+  `tools/evals/results.jsonl` (by name, even where `.gitignore` lacks it, and no Grep of a folder that
+  holds it unignored) and any path `git check-ignore` reports ignored; a git error refuses. A Glob pattern of theirs is absolute,
   goes through `..`, names one of those or holds a wildcard dot folder (`.*/**`): refused. The path
   guard runs on Glob in every session, so a loop's Glob stays inside the project too.
 

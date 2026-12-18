@@ -28,6 +28,9 @@ def deny(reason):
 PUBLISHING = {"middle", "outer", "docs", "security", "watch", "review"}
 # What they may still read under .aeion/: their own bodies, and the diff the CI review is given.
 LOOP_INPUTS = {(".aeion", "loop-bodies"), (".aeion", "tmp", "pr.diff")}
+# Local state every project of this template writes, refused by name (F39): a project whose .gitignore lacks the
+# entry (a consumer that never merged it) must not let a publishing loop read it because git says "not ignored".
+LOCAL_STATE_FILES = {("tools", "evals", "results.jsonl")}
 
 
 def main_checkout():
@@ -50,6 +53,7 @@ def local_state(target):
     if not parts or any(parts[:len(allowed)] == allowed for allowed in LOOP_INPUTS):
         return None
     if parts[0] == ".aeion" or parts[:2] == ("work", "handovers") \
+            or tuple(part.lower() for part in parts) in LOCAL_STATE_FILES \
             or re.search(r"\.sqlite\d*(-wal|-shm|-journal)?$", rel.name, re.IGNORECASE):
         return str(rel)
     try:
@@ -60,6 +64,22 @@ def local_state(target):
     if done.returncode == 1:
         return None
     return str(rel) if done.returncode == 0 else f"{rel}: whether it is ignored could not be verified"
+
+
+def local_state_under(folder):
+    """A named local-state file under this folder that git does not ignore, or None: Grep would read it."""
+    for parts in sorted(LOCAL_STATE_FILES):
+        candidate = ROOT.joinpath(*parts)
+        if folder not in candidate.parents or not candidate.exists():
+            continue
+        try:
+            done = subprocess.run(["git", "-C", str(ROOT), "check-ignore", "-q", "--", "/".join(parts)],
+                                  capture_output=True, timeout=10)
+        except (OSError, subprocess.SubprocessError):
+            return f"{'/'.join(parts)}: whether it is ignored could not be verified"
+        if done.returncode != 0:
+            return f"{'/'.join(parts)}, which git does not ignore here, so Grep would read it"
+    return None
 
 
 def glob_reaches_local_state(pattern):
@@ -187,6 +207,8 @@ if loop:
     # A job that reads outside text and publishes could post what it reads: no local state, no ignored file.
     if loop in PUBLISHING and reads:
         found = local_state(target)
+        if not found and event.get("tool_name") == "Grep" and target.is_dir():
+            found = local_state_under(target)
         if found:
             deny(f"the {loop} loop reads outside text and publishes, so it reads no ignored or local-state file ({found})")
         # A Glob pattern names what it lists: none under local state, none through .. or from /.

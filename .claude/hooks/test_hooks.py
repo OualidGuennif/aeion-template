@@ -476,6 +476,34 @@ for loop_name in ("middle", "outer", "docs", "security", "watch", "review"):
            run_loop_path("Glob", {"pattern": ".github/**/*.yml"}, loop_name), 0)
 expect("path allow: Glob without a path outside a loop", run_hook("guard-path.py", {"pattern": "**/*.md"}, tool_name="Glob"), 0)
 expect("path allow: inner globs local state", run_loop_path("Glob", {"pattern": ".aeion/**"}, "inner"), 0)
+# F39 without the .gitignore entry: a project that never merged it still refuses the eval results by name.
+with tempfile.TemporaryDirectory() as bare_tmp:
+    bare = Path(bare_tmp).resolve()
+    subprocess.run(["git", "-C", str(bare), "init", "-q"], check=True)
+    shutil.copytree(HOOKS, bare / ".claude/hooks", ignore=shutil.ignore_patterns("__pycache__", "test_*.py"))
+    (bare / "tools/evals").mkdir(parents=True)
+    (bare / "tools/evals/results.jsonl").write_text('{"score": 1}\n')
+    (bare / "knowledge").mkdir()
+
+    def run_bare(tool, tool_input, loop):
+        event = json.dumps({"tool_name": tool, "tool_input": tool_input, "cwd": str(bare)})
+        return subprocess.run([sys.executable, str(bare / ".claude/hooks/guard-path.py")], input=event,
+                              capture_output=True, text=True, cwd=bare, env={**os.environ, "AEION_LOOP": loop})
+
+    for loop_name in ("outer", "review"):
+        expect(f"path deny: {loop_name} reads eval results git does not ignore",
+               run_bare("Read", {"file_path": str(bare / "tools/evals/results.jsonl")}, loop_name), 2,
+               stderr_has="ignored")
+        expect(f"path deny: {loop_name} greps the folder of eval results git does not ignore",
+               run_bare("Grep", {"pattern": "x", "path": str(bare / "tools/evals")}, loop_name), 2,
+               stderr_has="git does not ignore")
+        expect(f"path allow: {loop_name} greps a folder without local state",
+               run_bare("Grep", {"pattern": "x", "path": str(bare / "knowledge")}, loop_name), 0)
+    (bare / ".gitignore").write_text("tools/evals/results.jsonl\n")
+    expect("path allow: Grep skips the eval results git ignores",
+           run_bare("Grep", {"pattern": "x", "path": str(bare / "tools/evals")}, "outer"), 0)
+    expect("path deny: the ignored eval results stay refused by name",
+           run_bare("Read", {"file_path": str(bare / "tools/evals/results.jsonl")}, "outer"), 2, stderr_has="ignored")
 # The path guard runs on Glob too: without it a loop could list any folder of the machine.
 if not any("guard-path.py" in json.dumps(entry) and "Glob" in entry["matcher"].split("|")
            for entry in json.loads((ROOT / ".claude/settings.json").read_text())["hooks"]["PreToolUse"]):

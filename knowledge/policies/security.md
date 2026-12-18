@@ -252,8 +252,9 @@ program, no remote but `origin`, no forced add; no raw API, no other repository,
 only from `.aeion/loop-bodies/`, no readiness or high-severity label, no comment thread read (pull
 request review comments excepted for `middle` and `retro`), CI runs only through fixed JSON fields.
 The jobs that read outside text and publish (`middle`, `outer`, `docs`, `security`, `watch`, the CI
-`review`) read no ignored or local-state file: `.aeion/`, `work/handovers/`, `*.sqlite*`, whatever
-`git check-ignore` reports, nor list one with a Glob pattern. The path guard runs on Read, Grep and
+`review`) read no ignored or local-state file: `.aeion/`, `work/handovers/`, `*.sqlite*`,
+`tools/evals/results.jsonl` (by name, so a project whose `.gitignore` lacks it still refuses it, and no
+Grep of a folder holding it unignored), whatever `git check-ignore` reports, nor list one with a Glob pattern. The path guard runs on Read, Grep and
 Glob. The rules, per job, are in [the loops runbook](../operations/loops.md).
 `.claude/settings.json` also denies Claude Code's Read tool the usual
 credential stores (`~/.ssh`, `~/.aws`, `~/.config/gh`, `~/.git-credentials`,
