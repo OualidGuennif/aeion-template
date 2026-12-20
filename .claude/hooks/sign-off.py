@@ -26,7 +26,12 @@ listing of the changes since it fails (its tree unreadable, as in a partial clon
 never an empty change. An event
 with "on_demand": true is that command's run of these checks now: it prints the findings instead of
 blocking and marks none as seen, so the real Stop still blocks once on them. Outside the factory profile
-such an event checks nothing and exits 0, so it marks nothing as seen either.
+such an event checks nothing and exits 0, so it marks nothing as seen either. A Stop paused on in-flight
+background work (Claude Code's `background_tasks` with a running/pending task, or Antigravity's
+`fullyIdle: false`) leaves findings unblocked and unseen (in the factory profile it still writes the
+receipt) so the final Stop still checks them. Seen findings are bound to the repo and session state
+(`aeion_settings.sign_off_inputs`), so repeated Stops without new work never loop while later edits
+re-enable reminders for findings that remain true.
 """
 import hashlib
 import json
@@ -135,6 +140,31 @@ def unstaged_in_commit():
     if staged == worktree:
         return set()
     return listed("diff", "--name-only", "--no-renames", "-z", staged, worktree, *SCOPE)
+
+
+def waiting_for_background(event):
+    """Whether this Stop is paused on in-flight background work rather than finishing the task.
+
+    Claude Code sends `background_tasks` with in-flight running/pending entries (each carrying `id` and
+    `status`); Antigravity sends `fullyIdle: false` while background tasks remain active. Malformed or
+    already-finished entries fail closed (not waiting).
+    """
+    if event.get("fullyIdle") is False:
+        return True
+    tasks = event.get("background_tasks")
+    if not isinstance(tasks, list):
+        return False
+    return any(isinstance(task, dict) and isinstance(task.get("id"), str) and bool(task["id"])
+               and task.get("status") in {"running", "pending"} for task in tasks)
+
+
+def seen_state_tag(checked, session, is_factory):
+    """Short digest of the repo and session state inspected, so seen findings reset once work moves on."""
+    if is_factory and "head" in checked:
+        inputs = {key: checked.get(key) for key in ("head", "state", "edited", "base", "handover")}
+    else:
+        inputs, _ = aeion_settings.sign_off_inputs(ROOT, session)
+    return hashlib.sha256(json.dumps(inputs, sort_keys=True).encode()).hexdigest()[:16]
 
 
 
@@ -297,13 +327,19 @@ if on_demand:
     # tools/aeion-settings sign-off --run: the agent reads every finding now; the real Stop still blocks once.
     print("\n".join(findings))
     sys.exit(0)
+if waiting_for_background(event):
+    # Paused on in-flight background work: do not interrupt the wait or consume findings before the real final Stop.
+    sys.exit(0)
 
-# Each finding is shown once per session, so a long task is reminded, never looped.
+# Each finding is shown once per repo/session state, so a long task is reminded when work moves on, never looped.
+state_tag = seen_state_tag(checked, session, is_factory)
+state_header = f"state:{state_tag}"
 seen_log = Path(tempfile.gettempdir()) / f"claude-sign-off-{session}"
 try:
     fd = os.open(seen_log, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0))
     with os.fdopen(fd, "r", encoding="utf-8") as f:
-        seen = set(f.read().split())
+        lines = f.read().splitlines()
+    seen = set(lines[1:]) if lines[:1] == [state_header] else set()
 except OSError:
     seen = set()
 digest = lambda line: hashlib.sha256(line.encode()).hexdigest()[:16]
@@ -314,7 +350,7 @@ tmp_seen = None
 try:
     handle, tmp_seen = tempfile.mkstemp(dir=seen_log.parent, prefix=f".{seen_log.name}-", suffix=".tmp")
     with os.fdopen(handle, "w", encoding="utf-8") as f:
-        f.write("".join(item + "\n" for item in sorted(seen | {digest(l) for l in fresh})))
+        f.write(state_header + "\n" + "".join(item + "\n" for item in sorted(seen | {digest(l) for l in fresh})))
     os.replace(tmp_seen, seen_log)
 except OSError:
     if tmp_seen:

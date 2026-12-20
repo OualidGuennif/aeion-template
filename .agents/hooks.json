@@ -3,6 +3,9 @@
     "SessionStart": [
       {"command": "python3 \"$(git rev-parse --show-toplevel 2>/dev/null || pwd)/tools/agents/hook.py\" antigravity SessionStart"}
     ],
+    "PreInvocation": [
+      {"command": "python3 \"$(git rev-parse --show-toplevel 2>/dev/null || pwd)/tools/agents/hook.py\" antigravity PreInvocation"}
+    ],
     "PreToolUse": [
       {
         "matcher": ".*",

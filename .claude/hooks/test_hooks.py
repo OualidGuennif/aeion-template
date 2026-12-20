@@ -1017,9 +1017,9 @@ for args in (["init", "-q", "-b", "main"], ["config", "aeion.mode", "team"], ["a
 (tmp / "src/a.ts").write_text("export const a = 2;\n")
 
 
-def stop(session, active=False):
+def stop(session, active=False, **extra):
     return subprocess.run([sys.executable, str(tmp / ".claude/hooks/sign-off.py")], cwd=tmp, capture_output=True,
-                          text=True, input=json.dumps({"session_id": f"{session}-{RUN}", "stop_hook_active": active}))
+                          text=True, input=json.dumps({"session_id": f"{session}-{RUN}", "stop_hook_active": active, **extra}))
 
 
 expect("sign-off: a session that edited nothing passes", stop("idle"), 0)
@@ -1033,6 +1033,59 @@ expect("sign-off: names the doc", first, 0, "knowledge/components/x.md")
 expect("sign-off: asks for the changelog line", first, 0, "CHANGELOG.md did not change")
 if '"block"' in stop("busy").stdout:
     failures.append("sign-off blocked twice on the same findings")
+if '"block"' in stop("busy", active=True).stdout:
+    failures.append("sign-off blocked when stop_hook_active is true")
+
+# RETRO-20261219-02: a wait Stop with in-flight background_tasks neither interrupts the wait nor consumes the
+# findings, so the later final Stop still blocks on the same unchanged tree; repeated Stops without new work do not loop.
+with (Path(tempfile.gettempdir()) / f"claude-edited-bgwait-{RUN}").open("a") as f:
+    f.write("src/a.ts\n")
+for task in ({"id": "bg1", "type": "shell", "status": "running", "description": "pytest"},
+             {"id": "bg2", "type": "subagent", "status": "pending", "description": "review"}):
+    wait_stop = stop("bgwait", background_tasks=[task])
+    expect(f"sign-off: wait stop ({task['status']}) exits 0", wait_stop, 0)
+    if '"block"' in wait_stop.stdout:
+        failures.append(f"sign-off blocked during in-flight background task ({task['status']})")
+agy_wait = stop("bgwait", fullyIdle=False)
+expect("sign-off: wait stop (fullyIdle=false) exits 0", agy_wait, 0)
+if '"block"' in agy_wait.stdout:
+    failures.append("sign-off blocked when fullyIdle is false")
+final_bg = stop("bgwait", background_tasks=[], fullyIdle=True)
+expect("sign-off: final stop after background wait blocks", final_bg, 0, '"decision": "block"')
+expect("sign-off: final stop after background wait names the doc", final_bg, 0, "knowledge/components/x.md")
+expect("sign-off: final stop after background wait asks for changelog", final_bg, 0, "CHANGELOG.md did not change")
+if '"block"' in stop("bgwait", background_tasks=[]).stdout:
+    failures.append("sign-off looped on repeated final stop without new work")
+if '"block"' in stop("bgwait", active=True, background_tasks=[]).stdout:
+    failures.append("sign-off blocked when stop_hook_active is true after background wait")
+
+# Fail closed on malformed or already-finished background_tasks: only valid running/pending tasks defer sign-off.
+for idx, bad_bg in enumerate(("running", [{}], [{"id": "bg3", "status": "completed"}], [{"status": "running"}])):
+    bad_session = f"bgbad{idx}"
+    with (Path(tempfile.gettempdir()) / f"claude-edited-{bad_session}-{RUN}").open("a") as f:
+        f.write("src/a.ts\n")
+    expect(f"sign-off: malformed/done background_tasks {idx} still blocks",
+           stop(bad_session, background_tasks=bad_bg), 0, '"decision": "block"')
+    for prefix in ("claude-edited-", "claude-sign-off-"):
+        (Path(tempfile.gettempdir()) / f"{prefix}{bad_session}-{RUN}").unlink(missing_ok=True)
+
+# State-bound deduplication: if the agent works further (changing tree/HEAD) after an earlier block, findings that
+# are still true re-trigger on the new state, while repeated stops on an unchanged state never loop.
+with (Path(tempfile.gettempdir()) / f"claude-edited-rework-{RUN}").open("a") as f:
+    f.write("src/a.ts\n")
+expect("sign-off: first stop blocks before rework", stop("rework"), 0, '"decision": "block"')
+if '"block"' in stop("rework").stdout:
+    failures.append("sign-off blocked twice on unchanged state before rework")
+(tmp / "src/a.ts").write_text("export const a = 20;\n")
+rework_final = stop("rework")
+expect("sign-off: final stop blocks again after rework with findings still true", rework_final, 0, '"decision": "block"')
+expect("sign-off: rework final stop still asks for changelog", rework_final, 0, "CHANGELOG.md did not change")
+if '"block"' in stop("rework").stdout:
+    failures.append("sign-off blocked twice on unchanged state after rework")
+(tmp / "src/a.ts").write_text("export const a = 2;\n")
+for prefix in ("claude-edited-", "claude-sign-off-"):
+    for name in ("bgwait", "rework"):
+        (Path(tempfile.gettempdir()) / f"{prefix}{name}-{RUN}").unlink(missing_ok=True)
 # A changed screen is reminded of its browser evidence once: the hook cannot judge a rendered page.
 (tmp / "src/Screen.tsx").write_text("export const Screen = () => null;\n")
 with (Path(tempfile.gettempdir()) / f"claude-edited-screen-{RUN}").open("a") as f:
@@ -1093,10 +1146,10 @@ with (Path(tempfile.gettempdir()) / f"claude-edited-factory-{RUN}").open("a") as
 factory_env = {**os.environ, "AEION_PROFILE": "factory"}
 
 
-def factory_stop(session):
+def factory_stop(session, **extra):
     return subprocess.run([sys.executable, str(tmp / ".claude/hooks/sign-off.py")], cwd=tmp, capture_output=True,
                           text=True, env=factory_env,
-                          input=json.dumps({"session_id": f"{session}-{RUN}", "stop_hook_active": False}))
+                          input=json.dumps({"session_id": f"{session}-{RUN}", "stop_hook_active": False, **extra}))
 
 
 def receipt(session):
@@ -1123,6 +1176,21 @@ if '"block"' in factory_stop("factory").stdout:
     failures.append("sign-off factory blocked twice on the same findings")
 if (receipt("factory") or {}).get("status") != "needs_fix":
     failures.append("sign-off factory second stop lost the needs_fix receipt")
+# Factory profile with in-flight background_tasks: writes the needs_fix receipt, skips blocking/marking seen,
+# and blocks once on the subsequent final stop.
+wait_factory = factory_stop("factory-bg", background_tasks=[{"id": "bgf1", "type": "shell", "status": "running"}])
+expect("sign-off: factory wait stop exits 0", wait_factory, 0)
+if '"block"' in wait_factory.stdout:
+    failures.append("sign-off factory blocked during in-flight background task")
+if (receipt("factory-bg") or {}).get("status") != "needs_fix":
+    failures.append(f"sign-off factory wait stop did not write needs_fix receipt: {receipt('factory-bg')}")
+expect("sign-off: factory final stop after wait blocks", factory_stop("factory-bg", background_tasks=[]), 0, '"decision": "block"')
+if '"block"' in factory_stop("factory-bg", background_tasks=[]).stdout:
+    failures.append("sign-off factory looped after background wait")
+for path in (aeion_settings.sign_off_run(f"factory-bg-{RUN}"),
+             Path(tempfile.gettempdir()) / f"claude-sign-off-factory-bg-{RUN}",
+             tmp / f".aeion/sign-off/factory-bg-{RUN}.json"):
+    path.unlink(missing_ok=True)
 # The factory sign-off examines every change since the base, logged or not: a session passes only once the
 # tree's code changes are documented. documented(False) brings back the stale doc for the sessions that must fail.
 doc = tmp / "knowledge/components/x.md"

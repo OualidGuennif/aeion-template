@@ -81,6 +81,18 @@ class BudgetTests(unittest.TestCase):
         self.assertEqual(state["state"], "RUNNING")
         self.assertEqual(state["closure_owed"], "due")
 
+    def test_advisory_compaction_fall_does_not_latch_closure_owed(self):
+        # When compaction_unavailable is true (advisory gate), the harness compacts on its own without requiring a
+        # pre-compaction receipt, so falling back under 340k returns to RUNNING without latching closure_owed.
+        state = {"epoch": 0, "state": "RUNNING"}
+        advisory = {"compaction_unavailable": True, "tool_name": "Edit", "tool_input": {"file_path": str(self.root / "src.py")}}
+        alert = budget.apply_usage(self.root, "advisory-session", state, "PreToolUse", advisory, 350000)
+        self.assertIn("advisory", alert["systemMessage"])
+        self.assertEqual(budget.apply_usage(self.root, "advisory-session", state, "PreToolUse", advisory, 100), {})
+        self.assertEqual(state["state"], "RUNNING")
+        self.assertNotIn("closure_owed", state)
+        self.assertEqual(budget.apply_usage(self.root, "advisory-session", state, "Stop", advisory, 100), {})
+
     def test_handover_is_created_only_when_closure_needs_it(self):
         handover = budget.handover_path(self.root, "test-session")
         start = self.call(hook_event_name="SessionStart", source="startup")

@@ -148,6 +148,26 @@ def subcommand(arguments, value_options):
     return None
 
 
+def codex_has_config(arguments, key):
+    """Whether Codex CLI options explicitly pass -c/--config <key>=...; prompt words never match."""
+    expect_value = False
+    for word in arguments:
+        if word == '--':
+            return False
+        if expect_value:
+            expect_value = False
+            candidate = word.lstrip()
+            if candidate.startswith(key) and candidate[len(key):].lstrip().startswith('='):
+                return True
+        elif word in {'-c', '--config'}:
+            expect_value = True
+        elif word.startswith(('-c=', '--config=')):
+            candidate = word.split('=', 1)[1].lstrip()
+            if candidate.startswith(key) and candidate[len(key):].lstrip().startswith('='):
+                return True
+    return False
+
+
 # `codex exec` and `opencode run` read a piped input before they start, like Pi's print mode (checked live
 # 2026-12-11 with an input held open), so a headless run gets an empty input unless the caller passes --stdin.
 # Only the subcommand counts: a prompt word or an option value that reads `run` leaves an interactive run its terminal.
@@ -167,7 +187,8 @@ if provider == 'codex':
     for value in arguments:
         if any(key in value for key in ('model_auto_compact_token_limit', 'features.hooks', 'disableAllHooks')):
             sys.exit('Æion Template owns native compaction/hook settings in managed launches.')
-    arguments = ['-C', str(root), '-c', 'model_auto_compact_token_limit=340000', '-c', 'features.hooks=true', *arguments]
+    window = [] if codex_has_config(arguments, 'model_context_window') else ['-c', 'model_context_window=500000']
+    arguments = ['-C', str(root), *window, '-c', 'model_auto_compact_token_limit=340000', '-c', 'features.hooks=true', *arguments]
 if provider == 'opencode' and '--isolated' in arguments:
     arguments.remove('--isolated')
     for kind in ('DATA', 'CONFIG', 'STATE', 'CACHE'):
@@ -243,6 +264,7 @@ if provider == 'devin':
 if provider == 'droid':
     launch(['droid', *arguments])
 if provider == 'antigravity':
+    os.environ['AGY_CLI_AUTO_COMPACT_OVERRIDE'] = '340000'
     launch(['agy', *arguments])
 if provider == 'grok':
     launch(['grok', *arguments])

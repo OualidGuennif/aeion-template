@@ -36,8 +36,8 @@ Adopting projects keep their existing instructions and architecture.
 
 Claude Code retains its native hooks. Codex, OpenCode, Pi, dsh (DeepSeek Harness), Devin, Droid
 (factory.ai), Google Antigravity and Grok load the same instructions and skills, with narrow adapters to
-the existing secret guards, edit checks and handover checkpoints (Devin and Antigravity have no
-compaction checkpoint; Droid measures its session record and auto-compacts natively at 355k (`compactionTokenLimit`) right after the 340k verified handover, resuming automatically on compact `SessionStart`; Grok
+the existing secret guards, edit checks and handover checkpoints (Devin has no
+compaction checkpoint; Antigravity reads `transcriptPath` adaptively—hard-gating managed CLI runs where `AGY_CLI_AUTO_COMPACT_OVERRIDE=340000` auto-compacts at 340k, and keeping Desktop/IDE notices advisory so sessions never stall waiting for manual `/compact`; Droid measures its session record and auto-compacts natively at 355k (`compactionTokenLimit`) right after the 340k verified handover, resuming automatically on compact `SessionStart`; Grok
 cannot refuse compaction). Grok's hooks live in `.grok/`. During closure, plain read commands (`cat`, `head`, `sed -n`, `rg` and
 the like, without operators, globs or secret files; an operator inside quotes is text) are closure tools, because Codex reads only
 through its shell. Droid owns `.factory/`, so

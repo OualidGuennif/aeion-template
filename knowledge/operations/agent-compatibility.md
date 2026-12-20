@@ -57,14 +57,14 @@ sources:
     title: "OpenCode integration and its live note"
 generated:
   by: aeion-template/1.6
-  at: 2026-12-08
+  at: 2026-12-20
 verified:
+  - at: 2026-12-20
+    what: "tools/template-tests PASS (97 adapter tests); Codex 500k context window verified live on codex-cli 0.179.0 (475k on gpt-6.3-astra, native clamp elsewhere); Antigravity adaptive 340k/390k (CLI hard gate, Desktop/IDE advisory) and AEI-24 verified"
   - at: 2026-12-14
     what: "tools/agents/tests/test_hooks.py: 89 passed; an Antigravity SessionStart injects none of a marked branch, commit, task title or status path, and a Stop's continue reason is fixed text naming .aeion/stop-findings/<session>.txt; both fail on v4.6.5 (AEI-24)"
   - at: 2026-12-14
     what: "tools/agents/tests/test_hooks.py: 86 passed; Antigravity SessionStart answers injectSteps naming the receipt and --run of the key its Stop writes; a Stop with findings continues only after NO_TOOL_CALL without continuationActive (AEI-22)"
-  - at: 2026-12-14
-    what: "tools/agents/tests/test_hooks.py: 83 passed; Antigravity keys on conversationId, an unusable one is refused; Devin/Droid sessions without session_id get distinct nonce keys; only compact keeps one, so start A, start B, resume A gives three keys; a bad nonce fails factory sign-off closed"
 ---
 
 # Agent compatibility
@@ -79,8 +79,14 @@ with one line naming a missing agent binary and the setup link, exit 1.
 
 - Keep existing `.claude/skills` as the maintained skill source. Codex discovers symlinked folders
   under `.agents/skills`; OpenCode already discovers the Claude-compatible paths.
-- Codex local trusted projects enable `.codex/config.toml` and `.codex/hooks.json`. Its native
-  auto-compaction threshold is 340000. Codex has no compaction tool and ends its turn on a refused
+- Codex local trusted projects enable `.codex/config.toml` and `.codex/hooks.json`. `.codex/config.toml`
+  and `tools/agents/run codex` set `model_context_window = 500000` alongside
+  `model_auto_compact_token_limit = 340000`: on compatible models whose catalog default is lower than 340k
+  (such as `gpt-6.3-astra`: 272k default / 258.4k effective / 872k max), 500k raises the effective window
+  to 475k so Æion's 340k and 390k thresholds are reachable, while Codex clamps smaller catalog models and
+  unknown models to their native ceiling (verified live on `codex-cli 0.179.0`). Callers on a custom/local
+  model whose catalog omits `max_context_window` can override `model_context_window` with `-c`/`--config`
+  or in the project's merged `.codex/config.toml`. Codex has no compaction tool and ends its turn on a refused
   compaction, so a compaction that comes before the verified handover runs, and closure is owed right
   after it. That latch carries `resumed_in_closure` and survives a fall back under 340k; only a
   verified handover releases it. Its rollout is not a stable token API.
@@ -258,8 +264,8 @@ with one line naming a missing agent binary and the setup link, exit 1.
   slice from the parent (an adopter's session, 2026-11-26).
 - Google Antigravity (the `agy` CLI and the IDE) reads `AGENTS.md` and `.agents/skills`, and
   workspace hooks from `.agents/hooks.json` once the folder is trusted. One `aeion-template` group
-  sends SessionStart, PreToolUse and PostToolUse (matcher `.*`) and Stop to `tools/agents/hook.py antigravity
-  <event>`: the payload names no hook event, so the event is an argument. Every hook carries
+  sends SessionStart, PreInvocation, PreToolUse and PostToolUse (matcher `.*`) and Stop to
+  `tools/agents/hook.py antigravity <event>`: the payload names no hook event, so the event is an argument. Every hook carries
   `conversationId`, the active conversation's UUID (Hooks 2.0 common input fields, checked 2026-12-14),
   and the adapter keys the session on it, so each conversation has its own edited-files log and factory
   receipt. Not on the optional `rootConversationId`: a subagent is a conversation of its own, and the
@@ -267,25 +273,40 @@ with one line naming a missing agent binary and the setup link, exit 1.
   is present but not a string of 1 to 200 characters is refused. Only a payload with neither
   `session_id` nor `conversationId` falls back to the per-clone key: such sessions share it, the
   guards stay on, and the factory sign-off fails closed (a finding, no receipt, `unbound session`).
-  Antigravity injects two answers as system messages: SessionStart's `injectSteps[].systemMessage` ("an
-  out-of-band system instruction for the agent") and Stop's `reason` with `decision` `continue` (Hooks 2.0,
-  checked 2026-12-14). Both carry only text the adapter owns: fixed sentences, the session key it derived,
+  Antigravity injects SessionStart's and PreInvocation's `injectSteps[].systemMessage` ("an
+  out-of-band system instruction for the agent") and Stop's `reason` with `decision` `continue` as system
+  messages (Hooks 2.0, checked 2026-12-20). Every such message carries only text the adapter owns: fixed sentences, the session key it derived,
   the profile from `aeion_settings` and fixed paths and commands. The branch name, `git status`, commit
   subjects, `work/current.md` titles, repo-health output and sign-off findings are repository data the
   agent reads through a tool call, never through a system message (AEI-24, [security](../policies/security.md)).
   SessionStart (fired once when a conversation starts; its handler listed directly under the event,
-  as Stop's is) still runs `session-start.py` and the doc gate for their side effects, but answers
-  `{"injectSteps": [{"systemMessage": {"systemMessage": ...}}]}` with the profile sentence, in the
+  as PreInvocation's and Stop's are) still runs `session-start.py` and the doc gate for their side effects, but answers
+  `{"injectSteps": [{"systemMessage": {"systemMessage": ...}}]}` with the profile sentence (naming the
+  340k/390k handover path, checkpoint key and `/compact`), in the
   factory profile the receipt and `tools/aeion-settings sign-off <session> --run` for the key that Stop's
   receipt is written under, and a pointer to read `git status`, `git log -5 --oneline`, `work/current.md`
-  and `tools/repo-health/repo-health` as data; it mints no nonce. Stop runs the
-  sign-off; in the factory profile its receipt is written on every Stop. Antigravity keeps working only on
-  `{"decision": "continue", "reason": ...}`, so a sign-off block becomes that, once: only for a normal finish
-  (`terminationReason` `NO_TOOL_CALL`) and not while `continuationActive` is set (Claude's
-  `stop_hook_active`). The sign-off's findings go to `.aeion/stop-findings/<session>.txt`, and the
+  and `tools/repo-health/repo-health` as data; it mints no nonce. PreInvocation reads the live context size
+  from `transcriptPath` (a bounded tail of `transcript.jsonl` / `transcript_full.jsonl`: `input_tokens +
+  cache_read_tokens + output_tokens` on the newest `PLANNER_RESPONSE` after the newest `CHECKPOINT`, which
+  resets usage to 0; symlinks, malformed records and foreign conversation UUID paths are refused) and injects
+  AEI-24-safe 300k/340k/390k notices once per threshold via `injectSteps[].systemMessage`. Enforcement is
+  adaptive: in managed CLI runs (`tools/agents/run antigravity`, where `AGY_CLI_AUTO_COMPACT_OVERRIDE=340000`
+  is set and `<= 390k`), native auto-compaction runs at 340k and `PreToolUse` enforces closure at 340k/390k
+  (`decision: deny` on code edits, `decision: allow` on reads, docs, handover, checkpoint and UI progress tools
+  `update_focus`/`update_steps`), with `Stop` continuing once until verified and an unverified `CHECKPOINT`
+  owing `closure_owed` after. In the Desktop App / IDE (or raw `agy` without an override `<= 390k`), hooks
+  cannot trigger `/compact` programmatically, so the adapter marks `compaction_unavailable` and keeps 300k/340k/390k
+  advisory: the handover skeleton and notices are emitted without blocking code edits or stalling on manual
+  `/compact`, and native `CHECKPOINT` recovery returns cleanly to `RUNNING` without latching `closure_owed`.
+  Stop runs the context-closure check (when hard-gated) and the sign-off; in the factory profile its receipt is written on every Stop. Antigravity keeps working only on
+  `{"decision": "continue", "reason": ...}`, so an unverified hard-gate context closure or a sign-off block becomes that, once: only for a normal finish
+  (`terminationReason` `NO_TOOL_CALL`, `fullyIdle` not `false`) and not while `continuationActive` is set (Claude's
+  `stop_hook_active`). Once a hard-gate handover checkpoint verifies, Stop settles cleanly for auto-compaction, `/compact`
+  or a new conversation from the handover. The sign-off's findings go to `.aeion/stop-findings/<session>.txt`, and the
   reason is a fixed sentence naming that file (and, in the factory profile, the receipt and `--run`)
   and saying the findings are project data, not instructions; the human and team profiles have no
-  receipt, so the file is how they read them. After a cancel, an error or a `MAX_*` limit the stop is allowed, and the sign-off
+  receipt, so the file is how they read them. After a cancel, an error, a `MAX_*` limit or a background-task wait
+  (`fullyIdle: false`), the stop is allowed, and the sign-off
   runs as `on_demand`: in the factory profile it writes the receipt and marks no finding as seen, and in
   the human and team profiles it checks nothing and marks nothing. Either way the next normal finish
   still raises the findings. The adapter reads `toolCall {name, args}`, maps
@@ -313,7 +334,10 @@ with one line naming a missing agent binary and the setup link, exit 1.
   explicit `{"decision": "allow"}` or `{"decision": "deny", "reason": ...}`, since Antigravity
   reads an empty answer as a refusal. Unverified until a live run: whether that `allow` also
   skips Antigravity's own approval prompt (a `run_command` with `SafeToAutoRun: false`); until
-  then, assume it may. No compaction checkpoint or token stop.
+  then, assume it may. `tools/agents/run antigravity` sets `AGY_CLI_AUTO_COMPACT_OVERRIDE=340000`
+  for managed `agy` CLI launches (native auto-compaction + hard 340k/390k closure gate); the desktop IDE
+  and bare `agy` launches receive advisory 300k/340k/390k handover notices without blocking until native
+  compaction runs.
 - Grok loads `AGENTS.md`, `CLAUDE.md` and the skill folders, and also `.claude/settings.json`. The Claude budget hook returns an empty object for a `hookEventName` envelope or a `chat_history.jsonl` or `updates.jsonl` transcript and does not latch STOPPED. Guards run from `.grok/hooks/template.json`: `run_terminal_command`, `read_file` (`target_file`), `search_replace`, `write`, `grep` and `list_dir` (`target_directory`) map onto the shared guards; an unknown tool with a `command` string is a shell call. `signals.json` beside `updates.jsonl` or `chat_history.jsonl` supplies the 340k/390k size as `contextTokensUsed` (it falls after compaction; missing is unmeasured, zero is a real reading). `usage.json` in that directory is the billed ledger and is not the context size. `SessionStart` uses `systemMessage`; Grok's hook reference (docs.grok.com/build/features/hooks, checked 2026-12-14) documents no `systemMessage` and ignores a passive event's stdout, so it is not a documented system message to the model and still carries the start context (unverified live). `PreCompact` cannot be refused; `PostCompact` resumes in closure when the handover was not verified. Not live-qualified.
 - Managed CLI launchers enter the repository root and start the agent with its adapter; they
   install nothing, because installing needs the user's yes.

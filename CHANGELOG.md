@@ -6,6 +6,28 @@ dates them at release time. Spec: knowledge/policies/engineering.md
 
 ## [Unreleased]
 
+- Fixed: `.claude/hooks/sign-off.py` no longer consumes findings during an intermediate wait Stop
+  (RETRO-20261219-02). A Stop paused on in-flight background work (Claude Code's `background_tasks`
+  with a running/pending entry carrying an `id`, or Antigravity's `fullyIdle: false`; malformed or
+  finished entries fail closed) exits 0 without marking findings seen (writing the factory JSON receipt
+  as before). Seen findings are also bound to the repo and session state (`aeion_settings.sign_off_inputs`),
+  so repeated Stops on an unchanged state never loop while subsequent edits re-enable reminders at the
+  final Stop.
+- Fixed: Codex context configuration now sets `model_context_window = 500000` in `.codex/config.toml`
+  and `tools/agents/run codex` alongside `model_auto_compact_token_limit = 340000`. Compatible models
+  whose catalog default is 272k (such as `gpt-6.3-astra`, 872k max) get a 475k effective window so
+  Æion's 340k/390k thresholds are reachable, while Codex clamps smaller catalog models and unknown
+  models to their native limits; callers on custom models without `max_context_window` can override with
+  `-c`/`--config model_context_window=<N>`.
+- Added: adaptive Antigravity 340k/390k context safety in `tools/agents/hook.py`, `.agents/hooks.json`
+  (`PreInvocation`), `tools/context/budget.py` and `tools/agents/run antigravity`
+  (`AGY_CLI_AUTO_COMPACT_OVERRIDE=340000`). The adapter reads live token usage (`PLANNER_RESPONSE`
+  `input_tokens + cache_read_tokens + output_tokens`, reset at `CHECKPOINT`) from `transcriptPath` and
+  delivers AEI-24-safe 300k/340k/390k notices via `PreInvocation`. Managed `tools/agents/run antigravity`
+  sessions enforce hard 340k/390k closure alongside native 340k auto-compaction; Desktop App / IDE and
+  raw `agy` runs stay advisory (`compaction_unavailable`) so sessions keep a fresh handover without
+  stalling for a manual `/compact`.
+
 ## [4.7.2] - 2026-12-18
 
 - Security: a Grep glob is read as ripgrep and the Grep tool read it (F39 follow-up). ripgrep reads every
