@@ -6,7 +6,10 @@ status: stable
 review_after: 2027-01-29
 generated:
   by: aeion-template/1.0
-  at: 2026-12-14
+  at: 2026-12-20
+verified:
+  - at: 2026-12-20
+    what: "env AEION_PROFILE=factory python3 .claude/hooks/test_hooks.py: 1452 passed, 0 failed (8 red before fix); wait Stop with background_tasks or fullyIdle:false leaves findings unseen and state-bound seen resets after edits (RETRO-20261219-02)"
 sources:
   - id: ci
     resource: ../../.github/workflows/ci.yml
@@ -91,7 +94,14 @@ never reported as clean.
 Header traceability is extension-independent and bounded; see the discovery scope in
 [specs-first](../policies/specs-first.md). The Stop reminder preserves spaces/Unicode in edited
 paths and reports an unavailable link check once; unreadable input or a session id shaped like a
-path has nothing recorded and passes. It also says once when the session changed interface files
+path has nothing recorded and passes. A Stop paused on in-flight background work — Claude Code's
+`background_tasks` carrying a running or pending entry with an `id`, or Antigravity's `fullyIdle: false`
+(malformed or already-finished entries fail closed) — neither interrupts the wait nor marks findings as
+seen (the factory profile still writes its receipt), so the final Stop still checks them. Seen findings
+in `<tmp>/claude-sign-off-<session>` are bound to a digest of the repository and session state
+(`aeion_settings.sign_off_inputs`: `head`, `state`, `edited`, `base`, `handover`): repeated Stops on an
+unchanged state never loop (and `stop_hook_active` still exits 0 immediately), while later work resets
+the seen set so findings that remain true block again at the next Stop. It also says once per state when the session changed interface files
 (the suffixes in `project_files.py`, which `knowledge-check` shares): the rendered-page evidence of
 the [UI policy](../policies/ui-ux.md) is the agent's to produce, and no hook can judge it. The path guard and after-edit also cover MultiEdit and
 NotebookEdit (`notebook_path`). `repo-health --json` exposes its source suffix

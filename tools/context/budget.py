@@ -484,7 +484,7 @@ def apply_usage(root, session, state, name, event, usage):
             # A zero is the stand-in for a harness that has measured nothing yet, never a real measurement.
             state["state"] = "RUNNING"
             state.pop("warning_pending", None)
-            if not ready(root, session, state):
+            if not ready(root, session, state) and event.get("compaction_unavailable") is not True:
                 state["closure_owed"] = "due"
         if name == "PreCompact":
             if not ready(root, session, state):

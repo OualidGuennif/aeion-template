@@ -1,19 +1,19 @@
 ---
 type: Runbook
 title: "Context safety and handover"
-description: "One 340k/390k rule for Claude, Codex, OpenCode, Pi, dsh, Grok and Droid: closure, verified handover, compaction, and its limits."
+description: "One 340k/390k rule for Claude, Codex, OpenCode, Pi, dsh, Grok, Droid and Antigravity: closure, verified handover, compaction, and its limits."
 status: stable
 review_after: 2027-01-29
 generated:
   by: aeion-template/1.1
-  at: 2026-12-08
+  at: 2026-12-20
 verified:
+  - at: 2026-12-20
+    what: "tools/template-tests PASS (test_budget.py: 55 passed, tools/agents/tests/test_hooks.py: 97 passed); advisory compaction fall no longer latches closure_owed; Codex 500k context window and Antigravity adaptive 340k/390k gate verified"
   - at: 2026-12-08
     what: "test_budget.py: 54 passed; a trailer commit with --only while code stays staged, a quoted `|` in a read, and the first calls after a compaction without usage fail on the previous budget.py"
   - at: 2026-12-07
     what: "test_budget.py: 51 passed; trailer commits with an empty index, a manual /compact without a receipt and TaskStop in closure fail on the previous budget.py"
-  - at: 2026-11-27
-    what: "tools/template-tests PASS after the Droid patch merge; test_budget.py: a commit of verified docs keeps the receipt, closure commits staged docs only, a handover over 32 KiB is refused"
 sources:
   - id: budget
     resource: ../../tools/context/budget.py
@@ -228,11 +228,12 @@ edit its own scripts/settings. Raw CLI launches outside the managed entry point 
 | Harness | Context size it measures | Compaction at 340k |
 | --- | --- | --- |
 | Claude Code | the session transcript's last request | native, `autoCompactWindow: 340000` |
-| Codex | the rollout's newest `token_count` after the newest `compacted` record | native at 340000 (`model_auto_compact_token_limit`); a compaction before the handover owes it after |
+| Codex | the rollout's newest `token_count` after the newest `compacted` record | native at 340000 (`model_auto_compact_token_limit`) with `model_context_window = 500000` (475k effective on compatible models, clamped by Codex to smaller catalog limits); a compaction before the handover owes it after |
 | OpenCode | the newest `session.step.ended` tokens (input, output, cache) | the plugin calls `session.compact` |
 | Pi | `ctx.getContextUsage().tokens` | the extension compacts at settlement in TUI/RPC; the RPC headless runner keeps the process alive for that compaction; a one-shot print/JSON run stops cleanly at the gate with the verified handover (1.9.2) |
 | dsh | `ctx.tokenMeter.measure(session).totalTokens` | the plugin compacts before the next step through the root service (headless), or runs `/compact` on idle where the web profile isolates that service inside an agent-preset group |
 | Droid | `lastCallTokenUsage` in `<session_id>.settings.json` beside the transcript | native auto-compaction at 355000 (`compactionTokenLimit` in `.factory/settings.json`) right after the 340k verified handover, resuming automatically via compact `SessionStart`; edits after that handover keep code open, and the resume names the files they changed; a compaction before the handover owes it after, as for Codex |
+| Antigravity | the newest `PLANNER_RESPONSE` (`input_tokens + cache_read_tokens + output_tokens`) after the newest `CHECKPOINT` in `transcriptPath` | adaptive: `tools/agents/run antigravity` sets `AGY_CLI_AUTO_COMPACT_OVERRIDE=340000` for native CLI auto-compaction and enables the hard 340k/390k handover gate (`PreInvocation` notices, `PreToolUse` closure admitting reads/docs/handover/checkpoint and UI status updates, `Stop` one-shot continuation; an unverified `CHECKPOINT` owes closure after). In the Desktop App / IDE (or raw `agy` without an override `<= 390k`), hooks cannot trigger `/compact`, so the 300k/340k/390k notices stay advisory (`compaction_unavailable`) and never stall work waiting for a manual `/compact` |
 
 Droid's own context meter is not that figure. On 2026-11-24 it showed "1.2M of 355K tokens, 338%"
 while `lastCallTokenUsage` stood between 340k and 355k: the 340k alert had fired five minutes
@@ -270,7 +271,7 @@ resumed agent reads a covered file's docs again before editing it; the handover 
 Verification: `python3 tools/context/tests/test_budget.py`, `tools/agents/tests/test_hooks.py`,
 `test_pi.mjs` and `test_opencode.mjs`. Synthetic fixtures prove state and
 refusal behavior; they do not establish live runtime guarantees. The existing Stop hook remains
-a once-only normal sign-off reminder, separate from the mandatory pre-compaction checkpoint.
+a per-state normal sign-off reminder (deferred while waiting on in-flight background tasks), separate from the mandatory pre-compaction checkpoint.
 
 All three managed entry points are available through `tools/agents/run <agent>`. The original
 Claude entry point remains supported and now always enters the repository root before launch.

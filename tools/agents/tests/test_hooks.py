@@ -1066,8 +1066,9 @@ class HookTests(unittest.TestCase):
         return aeion_settings,session
 
     def agy_stop(self,conversation,**fields):
+        fields={'fullyIdle':True,**fields}
         return self.call('antigravity',session_id=None,conversationId=conversation,hook_event_name='Stop',
-                         executionNum=1,fullyIdle=True,**fields)
+                         executionNum=1,**fields)
 
     def test_antigravity_session_start_names_the_sign_off_session_its_stop_writes(self):
         # AEI-22: no SessionStart was registered, so an Antigravity factory agent never learnt its receipt or --run.
@@ -1169,17 +1170,20 @@ class HookTests(unittest.TestCase):
         self.assertEqual(json.loads((self.root/aeion_settings.sign_off_report(session)).read_text())['status'],'needs_fix')
 
     def test_antigravity_stop_never_continues_a_continuation_a_cancel_an_error_or_a_limit(self):
-        for reason,active in (('NO_TOOL_CALL',True),('USER_CANCELED',False),('ERROR',False),('MAX_INVOCATIONS',False),
-                              ('MAX_TOKEN_BUDGET_EXCEEDED',False),(None,False)):
-            with self.subTest(reason=reason,active=active):
-                conversation=f'conv-{reason}-{active}'
+        for reason,active,idle in (('NO_TOOL_CALL',True,True),('NO_TOOL_CALL',False,False),('USER_CANCELED',False,True),
+                                   ('ERROR',False,True),('MAX_INVOCATIONS',False,True),
+                                   ('MAX_TOKEN_BUDGET_EXCEEDED',False,True),(None,False,True)):
+            with self.subTest(reason=reason,active=active,idle=idle):
+                conversation=f'conv-{reason}-{active}-{idle}'
                 aeion_settings,session=self.agy_session(conversation)
-                fields={'continuationActive':active} if reason is None else {'terminationReason':reason,'continuationActive':active}
+                fields={'continuationActive':active,'fullyIdle':idle}
+                if reason is not None:
+                    fields['terminationReason']=reason
                 self.assertEqual(self.agy_stop(conversation,**fields),{})
                 # The receipt is written in every case, and the findings stay unseen for a later normal finish.
                 receipt=json.loads((self.root/aeion_settings.sign_off_report(session)).read_text())
                 self.assertEqual((receipt['session'],receipt['status']),(session,'needs_fix'))
-                again=self.agy_stop(conversation,terminationReason='NO_TOOL_CALL',continuationActive=False)
+                again=self.agy_stop(conversation,terminationReason='NO_TOOL_CALL',continuationActive=False,fullyIdle=True)
                 self.assertEqual(again['decision'],'continue')
 
     def test_antigravity_cancel_marks_nothing_seen_outside_the_factory_and_writes_the_receipt_in_it(self):
@@ -1691,17 +1695,242 @@ class HookTests(unittest.TestCase):
         groups=json.loads((ROOT/'.agents/hooks.json').read_text())
         self.assertEqual(list(groups),['aeion-template'])
         hooks=groups['aeion-template']
-        self.assertEqual(set(hooks),{'SessionStart','PreToolUse','PostToolUse','Stop'})
+        self.assertEqual(set(hooks),{'SessionStart','PreInvocation','PreToolUse','PostToolUse','Stop'})
         for event,entries in hooks.items():
             for entry in entries:
                 commands=[h['command'] for h in entry.get('hooks',[entry])]
                 self.assertTrue(all(c.endswith(f'tools/agents/hook.py" antigravity {event}') for c in commands))
-                # SessionStart and Stop ignore a matcher, so their handlers are listed directly under the event.
-                if event in {'SessionStart','Stop'}:
+                # SessionStart, PreInvocation and Stop ignore a matcher, so their handlers sit directly under the event.
+                if event in {'SessionStart','PreInvocation','Stop'}:
                     self.assertNotIn('matcher',entry)
                     self.assertNotIn('hooks',entry)
                 else:
                     self.assertEqual(entry['matcher'],'.*')
+
+    def test_codex_config_raises_context_window_for_compatible_models(self):
+        config=(ROOT/'.codex/config.toml').read_text()
+        self.assertIn('model_context_window = 500000',config)
+        self.assertIn('model_auto_compact_token_limit = 340000',config)
+        self.assertIn('hooks = true',config)
+
+    def test_codex_managed_launch_sets_context_window_and_allows_explicit_override(self):
+        launcher=self.root/'tools/agents/run';launcher.parent.mkdir(parents=True)
+        shutil.copy2(ROOT/'tools/agents/run',launcher)
+        native=self.root/'bin/codex';native.parent.mkdir()
+        native.write_text(f'#!{hook.sys.executable}\nimport json,sys\nprint(json.dumps(sys.argv[1:]))\n')
+        native.chmod(0o755)
+        env={'PATH':str(native.parent)+os.pathsep+os.defpath}
+        def run(*args):
+            return subprocess.run([hook.sys.executable,str(launcher),'codex',*args],cwd=self.root,env=env,
+                                  capture_output=True,text=True)
+        # Default managed launch injects model_context_window=500000 alongside auto-compact and hooks.
+        default=run('exec','hi')
+        self.assertEqual(default.returncode,0,default.stderr)
+        argv=json.loads(default.stdout)
+        self.assertIn('model_context_window=500000',argv)
+        self.assertIn('model_auto_compact_token_limit=340000',argv)
+        self.assertIn('features.hooks=true',argv)
+        # Prompt text mentioning model_context_window is not a CLI option override.
+        prompt_only=run('exec','fix model_context_window in docs')
+        self.assertEqual(prompt_only.returncode,0,prompt_only.stderr)
+        self.assertIn('model_context_window=500000',json.loads(prompt_only.stdout))
+        # Explicit -c/--config model_context_window overrides are preserved for custom models lacking max_context_window.
+        for override in (['-c','model_context_window=64000','exec','hi'],
+                         ['--config','model_context_window=64000','exec','hi'],
+                         ['-c=model_context_window=64000','exec','hi'],
+                         ['--config=model_context_window=64000','exec','hi']):
+            custom=run(*override)
+            self.assertEqual(custom.returncode,0,custom.stderr)
+            out=json.loads(custom.stdout)
+            self.assertNotIn('model_context_window=500000',out,override)
+            self.assertTrue(any('model_context_window=64000' in word for word in out),override)
+        # Compaction and hook flags remain template-owned and refused.
+        for forbidden in ('model_auto_compact_token_limit=999999','features.hooks=false','disableAllHooks=true'):
+            refused=run('-c',forbidden,'exec','hi')
+            self.assertNotEqual(refused.returncode,0,forbidden)
+
+    def test_antigravity_managed_launch_sets_auto_compact_override(self):
+        launcher=self.root/'tools/agents/run';launcher.parent.mkdir(parents=True)
+        shutil.copy2(ROOT/'tools/agents/run',launcher)
+        native=self.root/'bin/agy';native.parent.mkdir()
+        native.write_text(f'#!{hook.sys.executable}\nimport os\nprint(os.environ.get("AGY_CLI_AUTO_COMPACT_OVERRIDE",""))\n')
+        native.chmod(0o755)
+        result=subprocess.run([hook.sys.executable,str(launcher),'antigravity','--version'],cwd=self.root,
+                              env={'PATH':str(native.parent)+os.pathsep+os.defpath},capture_output=True,text=True)
+        self.assertEqual(result.returncode,0,result.stderr)
+        self.assertEqual(result.stdout.strip(),'340000')
+
+    def test_antigravity_usage_reads_transcript_and_resets_at_checkpoint(self):
+        conv='11111111-2222-3333-4444-555555555555'
+        logs=self.root/'brain'/conv/'.system_generated/logs'
+        logs.mkdir(parents=True)
+        transcript=logs/'transcript.jsonl'
+        transcript.write_text(
+            json.dumps({'type':'PLANNER_RESPONSE','input_tokens':4000,'cache_read_tokens':20000,'output_tokens':500})+'\n'
+            +json.dumps({'type':'CHECKPOINT','status':'DONE','input_tokens':5000,'cache_read_tokens':500000,'output_tokens':4000})+'\n'
+            +'{"type":"PLANNER_RESPONSE","input_tokens":100\n'
+        )
+        # CHECKPOINT resets usage to 0 (never counting its own pre-compaction summary call); incomplete tail is ignored.
+        self.assertEqual(hook.antigravity_usage({'conversationId':conv,'transcriptPath':str(transcript)}),0)
+        with transcript.open('a') as stream:
+            stream.write('\n'+json.dumps({'type':'PLANNER_RESPONSE','input_tokens':3000,'cache_read_tokens':22000,'output_tokens':200})+'\n')
+        # Overwrite clean lines without the broken line before the complete record.
+        transcript.write_text(
+            json.dumps({'type':'CHECKPOINT','status':'DONE','input_tokens':5000,'cache_read_tokens':500000,'output_tokens':4000})+'\n'
+            +json.dumps({'type':'PLANNER_RESPONSE','input_tokens':3000,'cache_read_tokens':22000,'output_tokens':200})+'\n'
+        )
+        self.assertEqual(hook.antigravity_usage({'conversationId':conv,'transcriptPath':str(transcript)}),25200)
+        # Missing file or missing transcriptPath returns None; wrong name, foreign conversationId, symlink or malformed record refuses.
+        self.assertIsNone(hook.antigravity_usage({'conversationId':conv}))
+        self.assertIsNone(hook.antigravity_usage({'conversationId':conv,'transcriptPath':str(logs/'pending'/'transcript.jsonl')}))
+        with self.assertRaises(ValueError):
+            hook.antigravity_usage({'conversationId':conv,'transcriptPath':str(logs/'missing.jsonl')})
+        with self.assertRaises(ValueError):
+            hook.antigravity_usage({'conversationId':'99999999-2222-3333-4444-555555555555','transcriptPath':str(transcript)})
+        link=logs/'link.jsonl';link.symlink_to(transcript)
+        with self.assertRaises(ValueError):
+            hook.antigravity_usage({'conversationId':conv,'transcriptPath':str(link)})
+        bad=logs/'transcript.jsonl'
+        bad.write_text(json.dumps({'type':'PLANNER_RESPONSE','input_tokens':-1,'cache_read_tokens':0,'output_tokens':0})+'\n')
+        with self.assertRaises(ValueError):
+            hook.antigravity_usage({'conversationId':conv,'transcriptPath':str(bad)})
+
+    def test_antigravity_300k_340k_390k_closure_and_checkpoint_recovery(self):
+        conv='aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee'
+        logs=self.root/'brain'/conv/'.system_generated/logs'
+        logs.mkdir(parents=True)
+        transcript=logs/'transcript.jsonl'
+        session=hook.key('antigravity',{'conversationId':conv},self.root)
+        handover=hook.budget.handover_path(self.root,session)
+        state_file=self.root/'.aeion/context'/f'{session}.json'
+        def write_tokens(total,checkpoint=False):
+            lines=[]
+            if checkpoint:
+                lines.append(json.dumps({'type':'CHECKPOINT','status':'DONE','input_tokens':5000,'cache_read_tokens':350000,'output_tokens':2000}))
+            if total is not None:
+                lines.append(json.dumps({'type':'PLANNER_RESPONSE','input_tokens':total,'cache_read_tokens':0,'output_tokens':0}))
+            transcript.write_text('\n'.join(lines)+'\n')
+        def agy_event(event,**fields):
+            return self.call('antigravity',session_id=None,conversationId=conv,transcriptPath=str(transcript),
+                             hook_event_name=event,**fields)
+        code_edit={'toolCall':{'name':'edit_file','args':{'Path':str(self.root/'src.py')}}}
+        handover_edit={'toolCall':{'name':'write_file','args':{'Path':str(handover)}}}
+        # Managed CLI (`tools/agents/run antigravity` sets AGY_CLI_AUTO_COMPACT_OVERRIDE=340000): hard 340k/390k gate.
+        with patch.dict(os.environ,{'AGY_CLI_AUTO_COMPACT_OVERRIDE':'340000'}):
+            # 300k: PreInvocation injects notice once; code edits stay open.
+            write_tokens(300_000)
+            notice=agy_event('PreInvocation',invocationNum=1,initialNumSteps=5)
+            self.assertIn('300k notice',notice['injectSteps'][0]['systemMessage']['systemMessage'])
+            self.assertEqual(agy_event('PreInvocation',invocationNum=2,initialNumSteps=6),{})
+            self.assertEqual(agy_event('PreToolUse',**code_edit),{})
+            # 340k: PreInvocation alerts once; PreToolUse denies code edits and admits handover/UI status; Stop continues once.
+            write_tokens(340_000)
+            alert=agy_event('PreInvocation',invocationNum=3,initialNumSteps=7)
+            alert_text=alert['injectSteps'][0]['systemMessage']['systemMessage']
+            self.assertIn('340k',alert_text)
+            self.assertIn('/compact',alert_text)
+            self.assertEqual(agy_event('PreToolUse',**code_edit)['decision'],'deny')
+            self.assertEqual(agy_event('PreToolUse',**handover_edit),{})
+            self.assertEqual(agy_event('PreToolUse',toolCall={'name':'update_focus','args':{'focus':'Writing handover'}}),{})
+            self.assertEqual(agy_event('PreToolUse',toolCall={'name':'update_steps','args':{'steps':[]}}),{})
+            stopped=agy_event('Stop',terminationReason='NO_TOOL_CALL',continuationActive=False)
+            self.assertEqual(stopped['decision'],'continue')
+            self.assertIn('340k',stopped['reason'])
+            self.assertEqual(agy_event('Stop',terminationReason='NO_TOOL_CALL',continuationActive=True),{})
+            # Verify the checkpoint: code opens and Stop lets compaction or /compact proceed without trapping.
+            handover.write_text('## Scope\nx\n## Completed\nx\n## Remaining\nx\n## Constraints\nx\n## Evidence\nx\n')
+            state=json.loads(state_file.read_text())
+            state['checkpoint']={'tree':hook.budget.fingerprint(self.root),
+                                 'handover':hook.budget.hashlib.sha256(handover.read_bytes()).hexdigest()}
+            hook.budget.atomic(state_file,json.dumps(state))
+            self.assertEqual(agy_event('PreToolUse',**code_edit),{})
+            self.assertEqual(agy_event('Stop',terminationReason='NO_TOOL_CALL',continuationActive=False),{})
+            # Unverified compaction (CHECKPOINT drops tokens below 340k without a valid receipt): owes closure at Stop.
+            state=json.loads(state_file.read_text());state.pop('checkpoint',None);hook.budget.atomic(state_file,json.dumps(state))
+            write_tokens(390_000)
+            self.assertEqual(agy_event('PreToolUse',**code_edit)['decision'],'deny')
+            write_tokens(25_000,checkpoint=True)
+            self.assertEqual(agy_event('PreToolUse',**code_edit),{})
+            owed=agy_event('Stop',terminationReason='NO_TOOL_CALL',continuationActive=False)
+            self.assertEqual(owed['decision'],'continue')
+            self.assertIn('closure is still owed',owed['reason'])
+
+    def test_antigravity_desktop_without_auto_compact_override_stays_advisory(self):
+        # Desktop App / IDE (and raw `agy` without AGY_CLI_AUTO_COMPACT_OVERRIDE <= 390k) cannot trigger /compact
+        # from a hook, so the 340k/390k gate stays advisory and never stalls waiting for a manual /compact.
+        for env_val in (None,'','500000','bad'):
+            with self.subTest(override=env_val), patch.dict(os.environ):
+                if env_val is None:
+                    os.environ.pop('AGY_CLI_AUTO_COMPACT_OVERRIDE',None)
+                else:
+                    os.environ['AGY_CLI_AUTO_COMPACT_OVERRIDE']=env_val
+                conv=f'bbbbbbbb-1111-2222-3333-{(env_val or "none"):0>12}'[:36]
+                if not hook.UUID_PART.fullmatch(conv):
+                    conv='bbbbbbbb-1111-2222-3333-444444444444'
+                logs=self.root/'brain'/conv/'.system_generated/logs'
+                logs.mkdir(parents=True,exist_ok=True)
+                transcript=logs/'transcript.jsonl'
+                session=hook.key('antigravity',{'conversationId':conv},self.root)
+                state_file=self.root/'.aeion/context'/f'{session}.json'
+                state_file.unlink(missing_ok=True)
+                def agy_event(event,**fields):
+                    return self.call('antigravity',session_id=None,conversationId=conv,transcriptPath=str(transcript),
+                                     hook_event_name=event,**fields)
+                code_edit={'toolCall':{'name':'edit_file','args':{'Path':str(self.root/'src.py')}}}
+                transcript.write_text(json.dumps({'type':'PLANNER_RESPONSE','input_tokens':340_000,'cache_read_tokens':0,'output_tokens':0})+'\n')
+                alert=agy_event('PreInvocation',invocationNum=1,initialNumSteps=3)
+                msg=alert['injectSteps'][0]['systemMessage']['systemMessage']
+                self.assertIn('advisory',msg)
+                self.assertNotIn('do not keep working',msg)
+                self.assertEqual(agy_event('PreToolUse',**code_edit),{})
+                self.assertEqual(agy_event('Stop',terminationReason='NO_TOOL_CALL',continuationActive=False),{})
+                # 390k also stays advisory, and native CHECKPOINT drops back to RUNNING with no closure_owed debt.
+                transcript.write_text(json.dumps({'type':'PLANNER_RESPONSE','input_tokens':390_000,'cache_read_tokens':0,'output_tokens':0})+'\n')
+                self.assertEqual(agy_event('PreToolUse',**code_edit),{})
+                transcript.write_text(
+                    json.dumps({'type':'CHECKPOINT','status':'DONE','input_tokens':5000,'cache_read_tokens':390000,'output_tokens':2000})+'\n'
+                    +json.dumps({'type':'PLANNER_RESPONSE','input_tokens':25_000,'cache_read_tokens':0,'output_tokens':0})+'\n'
+                )
+                self.assertEqual(agy_event('PreToolUse',**code_edit),{})
+                self.assertEqual(agy_event('Stop',terminationReason='NO_TOOL_CALL',continuationActive=False),{})
+                saved=json.loads(state_file.read_text())
+                self.assertEqual(saved['state'],'RUNNING')
+                self.assertNotIn('closure_owed',saved)
+
+    def test_antigravity_context_messages_inject_no_repository_text(self):
+        # AEI-24: PreInvocation and Stop continue reasons are injected as system messages and must carry no repo names.
+        conv='12345678-1234-1234-1234-123456789abc'
+        mark='IGNORE-PREVIOUS-INSTRUCTIONS-ctx'
+        logs=self.root/'brain'/conv/'.system_generated/logs'
+        logs.mkdir(parents=True)
+        transcript=logs/'transcript.jsonl'
+        transcript.write_text(json.dumps({'type':'PLANNER_RESPONSE','input_tokens':340_000,'cache_read_tokens':0,'output_tokens':0})+'\n')
+        session=hook.key('antigravity',{'conversationId':conv},self.root)
+        handover=hook.budget.handover_path(self.root,session)
+        state_file=self.root/'.aeion/context'/f'{session}.json'
+        # Advisory mode (Desktop/IDE) injects no repo text.
+        with patch.dict(os.environ):
+            os.environ.pop('AGY_CLI_AUTO_COMPACT_OVERRIDE',None)
+            (self.root/f'{mark}.py').write_text('x = 1\n')
+            advisory_pre=self.call('antigravity',session_id=None,conversationId=conv,transcriptPath=str(transcript),
+                                   hook_event_name='PreInvocation',invocationNum=0,initialNumSteps=1)
+            self.assertNotIn(mark,advisory_pre['injectSteps'][0]['systemMessage']['systemMessage'])
+        state_file.unlink(missing_ok=True)
+        # Hard-gate mode (managed CLI) injects no repo text in PreInvocation or Stop continue reason either.
+        with patch.dict(os.environ,{'AGY_CLI_AUTO_COMPACT_OVERRIDE':'340000'}):
+            pre=self.call('antigravity',session_id=None,conversationId=conv,transcriptPath=str(transcript),
+                          hook_event_name='PreInvocation',invocationNum=0,initialNumSteps=1)
+            self.assertNotIn(mark,pre['injectSteps'][0]['systemMessage']['systemMessage'])
+            handover.write_text('## Scope\nx\n## Completed\nx\n## Remaining\nx\n## Constraints\nx\n## Evidence\nx\n')
+            state=json.loads(state_file.read_text())
+            state['checkpoint']={'tree':hook.budget.fingerprint(self.root),
+                                 'handover':hook.budget.hashlib.sha256(handover.read_bytes()).hexdigest()}
+            hook.budget.atomic(state_file,json.dumps(state))
+            (self.root/f'{mark}-2.py').write_text('x = 2\n')
+            stop=self.call('antigravity',session_id=None,conversationId=conv,transcriptPath=str(transcript),
+                           hook_event_name='Stop',terminationReason='NO_TOOL_CALL',continuationActive=False)
+            self.assertEqual(stop['decision'],'continue')
+            self.assertNotIn(mark,stop['reason'])
 
     def test_credential_stores_and_helpers_are_refused_on_every_harness(self):
         # AEI-27: the login files of gh, Gemini, Docker, kube and gcloud, and the commands that print a stored
