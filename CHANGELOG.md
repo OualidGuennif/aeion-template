@@ -6,6 +6,8 @@ dates them at release time. Spec: knowledge/policies/engineering.md
 
 ## [Unreleased]
 
+## [4.7.3] - 2026-12-20
+
 - Fixed: `.claude/hooks/sign-off.py` no longer consumes findings during an intermediate wait Stop
   (RETRO-20261219-02). A Stop paused on in-flight background work (Claude Code's `background_tasks`
   with a running/pending entry carrying an `id`, or Antigravity's `fullyIdle: false`; malformed or
