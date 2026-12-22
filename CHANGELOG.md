@@ -6,6 +6,8 @@ dates them at release time. Spec: knowledge/policies/engineering.md
 
 ## [Unreleased]
 
+## [4.7.4] - 2026-12-22
+
 - Fixed: `.claude/hooks/doc-gate.py` no longer treats an organization-mode `aeion-framework` refusal of
   `current` (including `404 NOT_FOUND` asking for a digest and `SNAPSHOT_REQUIRED`) as an unknown `@req`
   ID, failing closed instead of telling agents to remove valid annotations. Added optional
