@@ -43,6 +43,21 @@ redesign is proposed only when its gain is concrete and larger than its risk, an
 owner's yes. The owner's stated design preference comes before both. A requirement that does not
 fit the current design is said in the plan, never bolted on or rewritten silently.
 
+## Transitions and coherence
+
+Coherence degrades faster than features ship whenever a codebase holds two half-finished models of
+the same boundary. Every migration or cleanup follows four rules:
+
+- **Finish transitions.** Name the closing criterion upfront and remove the old path in the same
+  effort; do not leave permanent half-old, half-new hybrids behind.
+- **One transition per scope.** Never start a second structural migration on a component or boundary
+  before the first one closes; mixing three partial models multiplies integration paths faster than
+  any team or agent can verify.
+- **Subtract before adding.** Remove dead paths, stale flags and redundant glue before introducing
+  new abstractions, and finish a cleanup rather than stopping as soon as velocity looks acceptable.
+- **Stay human-readable.** Prefer proven standards and existing tools over bespoke layers. A change
+  that leaves code too opaque for a person to inspect and repair without an agent is a defect.
+
 ## State that survives retries and concurrency
 
 - An operation that can be retried or interrupted (a migration, a deploy step, a loop or hook
