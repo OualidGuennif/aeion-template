@@ -6,6 +6,10 @@ dates them at release time. Spec: knowledge/policies/engineering.md
 
 ## [Unreleased]
 
+- Fixed: `.claude/hooks/doc-gate.py` now also fails closed when a pinned snapshot digest is not held by
+  the `aeion-framework` service (or behind a zero-oracle gateway returning opaque `404 NOT_FOUND`),
+  instead of misclassifying the snapshot refusal as an unknown `@req` ID (detected during PR #89 review).
+
 ## [4.7.4] - 2026-12-22
 
 - Fixed: `.claude/hooks/doc-gate.py` no longer treats an organization-mode `aeion-framework` refusal of
