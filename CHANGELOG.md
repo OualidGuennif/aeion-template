@@ -6,6 +6,14 @@ dates them at release time. Spec: knowledge/policies/engineering.md
 
 ## [Unreleased]
 
+- Fixed: `.claude/hooks/doc-gate.py` no longer treats an organization-mode `aeion-framework` refusal of
+  `current` (including `404 NOT_FOUND` asking for a digest and `SNAPSHOT_REQUIRED`) as an unknown `@req`
+  ID, failing closed instead of telling agents to remove valid annotations. Added optional
+  `AEION_FRAMEWORK_SNAPSHOT` / `.aeion/settings.json` `framework_snapshot` support (validated 64-hex
+  digest or `current`, also used by `tools/framework/axiom-api` and `tools/aeion-settings framework --snapshot`).
+- Added: concise `Transitions and coherence` engineering rules in `knowledge/policies/engineering.md`
+  (finish transitions, one transition per scope, subtract before adding, keep code human-readable).
+
 ## [4.7.3] - 2026-12-20
 
 - Fixed: `.claude/hooks/sign-off.py` no longer consumes findings during an intermediate wait Stop
