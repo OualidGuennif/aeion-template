@@ -6,6 +6,9 @@ dates them at release time. Spec: knowledge/policies/engineering.md
 
 ## [Unreleased]
 
+- Fixed: `tools/agents/tests/test_hooks.py` clears the `AEION_` variables it inherits, so it passes in a shell
+  that exports `AEION_PROFILE=factory`; `tools/template-tests` now runs it that way (AEI-94).
+
 ## [4.7.6] - 2026-12-23
 
 - Fixed: the pre-push and loops test suites no longer fail on a host whose global `core.hooksPath` refuses
