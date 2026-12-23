@@ -6,6 +6,8 @@ dates them at release time. Spec: knowledge/policies/engineering.md
 
 ## [Unreleased]
 
+## [4.7.6] - 2026-12-23
+
 - Fixed: the pre-push and loops test suites no longer fail on a host whose global `core.hooksPath` refuses
   pushes to `main`; `tools/git-hooks/tests/test_host_hooks.py` runs both under such a hook (AEI-93).
 
