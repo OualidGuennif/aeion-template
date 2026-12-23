@@ -6,6 +6,8 @@ dates them at release time. Spec: knowledge/policies/engineering.md
 
 ## [Unreleased]
 
+## [4.7.7] - 2026-12-23
+
 - Fixed: `tools/agents/tests/test_hooks.py` clears the `AEION_` variables it inherits, so it passes in a shell
   that exports `AEION_PROFILE=factory`; `tools/template-tests` now runs it that way (AEI-94).
 
