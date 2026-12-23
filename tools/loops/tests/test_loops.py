@@ -104,7 +104,8 @@ IDENTITY={'GIT_AUTHOR_NAME':'t','GIT_AUTHOR_EMAIL':'t@example.invalid',
 
 
 def git(*args,cwd):
-    return subprocess.run(['git',*args],cwd=cwd,check=True,capture_output=True,text=True,
+    # No host-wide hook may refuse a fixture's push.
+    return subprocess.run(['git','-c','core.hooksPath=/dev/null',*args],cwd=cwd,check=True,capture_output=True,text=True,
                           env={**os.environ,**IDENTITY}).stdout
 
 
@@ -128,6 +129,8 @@ class LoopTests(unittest.TestCase):
         self.env={**os.environ,**IDENTITY,'PATH':str(self.bin)+os.pathsep+os.environ['PATH'],'LOOP_OUT':str(self.out)}
         # A real repository whose origin has a develop branch, as an adopted project has.
         git('init','-q','-b','main',str(self.root),cwd=base)
+        # In the repository's own config too: the orchestrator runs git itself, in worktrees that share it.
+        git('config','core.hooksPath','/dev/null',cwd=self.root)
         git('add','-A',cwd=self.root);git('commit','-q','-m','init',cwd=self.root)
         git('init','-q','--bare',str(self.origin),cwd=base)
         git('remote','add','origin',str(self.origin),cwd=self.root)

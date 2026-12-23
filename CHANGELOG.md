@@ -6,6 +6,9 @@ dates them at release time. Spec: knowledge/policies/engineering.md
 
 ## [Unreleased]
 
+- Fixed: the pre-push and loops test suites no longer fail on a host whose global `core.hooksPath` refuses
+  pushes to `main`; `tools/git-hooks/tests/test_host_hooks.py` runs both under such a hook (AEI-93).
+
 ## [4.7.5] - 2026-12-22
 
 - Fixed: `.claude/hooks/doc-gate.py` now also fails closed when a pinned snapshot digest is not held by

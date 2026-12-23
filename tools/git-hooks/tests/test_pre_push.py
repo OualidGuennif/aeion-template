@@ -25,7 +25,9 @@ class PrePushTests(unittest.TestCase):
         self.git("switch", "-q", "-c", "develop")
 
     def git(self, *args, cwd=None):
-        return subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@example.invalid", *args],
+        # No host-wide hook may refuse a fixture's push; push() starts the hook under test directly.
+        return subprocess.run(["git", "-c", "core.hooksPath=/dev/null", "-c", "user.name=t",
+                               "-c", "user.email=t@example.invalid", *args],
                               cwd=cwd or self.root, capture_output=True, text=True, check=True).stdout.strip()
 
     def commit(self, message):

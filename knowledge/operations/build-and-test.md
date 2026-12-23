@@ -6,8 +6,10 @@ status: stable
 review_after: 2027-01-29
 generated:
   by: aeion-template/1.0
-  at: 2026-12-20
+  at: 2026-12-23
 verified:
+  - at: 2026-12-23
+    what: "tools/git-hooks/tests/test_host_hooks.py: 3 passed under a global pre-push that refuses every push; red without the fixtures' core.hooksPath override (6/6 pre-push and 26/26 loops tests error) and without the loops fixture's local config (3 loops tests fail) (AEI-93)"
   - at: 2026-12-20
     what: "env AEION_PROFILE=factory python3 .claude/hooks/test_hooks.py: 1452 passed, 0 failed (8 red before fix); wait Stop with background_tasks or fullyIdle:false leaves findings unseen and state-bound seen resets after edits (RETRO-20261219-02)"
 sources:
@@ -72,6 +74,9 @@ The suites do not depend on the caller's environment. The hook suite clears ever
 inherits and sets each test's profile itself; `template-tests` runs it with `AEION_PROFILE=factory`
 exported, as an agent runner starts it. The adapter suite keeps the hooks' per-session files in a
 temporary folder of its own per run, so another user's files in a shared `/tmp` cannot refuse them.
+The pre-push and loops suites set `core.hooksPath` to `/dev/null` in their disposable repositories, so a
+host's global git hooks cannot refuse their pushes; `tools/git-hooks/tests/test_host_hooks.py` runs both
+under a global pre-push that refuses every push.
 
 The session start also names the doc gate's mode and framework mode, and, when the code carries
 `@req` IDs but no framework address is set, how the owner connects it
