@@ -13,6 +13,10 @@ import time
 import unittest
 from unittest.mock import patch
 
+# No AEION_ setting of the caller reaches a hook under test: an agent runner exports AEION_PROFILE=factory to its
+# workers, and the human-profile cases would run as factory. Each test sets the profile it covers.
+for name in [name for name in os.environ if name.startswith('AEION_')]:
+    del os.environ[name]
 # The hooks keep per-session state in the temporary folder under names a fixed test session repeats; on a shared
 # host another user's files there would refuse this run, so each run gets its own folder, its hooks included.
 PRIVATE_TMP = tempfile.mkdtemp(prefix='aeion-agent-tests-')
