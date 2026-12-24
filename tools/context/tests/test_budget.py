@@ -424,7 +424,7 @@ class BudgetTests(unittest.TestCase):
         self.assertIn("compacting now", result["systemMessage"])
         self.assertEqual(json.loads(state_file.read_text())["closure_owed"], "due")
 
-    def test_390k_stopgap_compacts_and_keeps_the_closure_owed(self):
+    def test_500k_stopgap_compacts_and_keeps_the_closure_owed(self):
         # The 500k profile freezes code, so a check that failed before this session would leave no verified
         # checkpoint and no way to repair it. The compaction runs; the closure stays owed.
         self.observe(500000)
@@ -699,7 +699,7 @@ class BudgetTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, r'lines \d+, \d+ over 1000 characters: split them'):
             budget.checkpoint(self.root, 'test-session', 'HEAD')
 
-    def test_a_300k_notice_asks_for_the_handover_once_per_climb_and_refuses_nothing(self):
+    def test_a_410k_notice_asks_for_the_handover_once_per_climb_and_refuses_nothing(self):
         self.observe(299999)
         self.assertEqual(self.call(), {})
         self.observe(410000)

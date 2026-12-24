@@ -225,7 +225,7 @@ class HookTests(unittest.TestCase):
         # decision for the harnesses that reach it, or a routine edit leaves scheduled compaction blocked.
         for provider in ('dsh','pi','opencode'):
             session=hook.key(provider,{'session_id':f'context-{provider}'})
-            self.measure(provider,350_000)
+            self.measure(provider,460_000)
             handover=hook.budget.handover_path(self.root,session)
             handover.write_text(''.join(f'## {heading}\nEvidence\n' for heading in hook.budget.HEADINGS))
             state_file=self.root/'.aeion/context'/f'{session}.json'
@@ -266,12 +266,12 @@ class HookTests(unittest.TestCase):
         # dsh web keeps compaction inside each agent preset, out of the plugin's reach: gating code on a
         # compaction the plugin cannot start would stall the session until a human typed /compact.
         edit={'tool_name':'Edit','tool_input':{'file_path':str(self.root/'src.py')}}
-        gated=self.measure('dsh',340_000,session_id='gate-dsh',**edit)
+        gated=self.measure('dsh',450_000,session_id='gate-dsh',**edit)
         self.assertEqual(gated['hookSpecificOutput']['permissionDecision'],'deny')
-        allowed=self.measure('dsh',340_000,session_id='no-service-dsh',compaction_unavailable=True,**edit)
+        allowed=self.measure('dsh',450_000,session_id='no-service-dsh',compaction_unavailable=True,**edit)
         self.assertNotEqual(allowed.get('hookSpecificOutput',{}).get('permissionDecision'),'deny')
         self.assertIn('advisory',allowed['systemMessage'])
-        stopped=self.measure('dsh',340_000,session_id='no-service-dsh',compaction_unavailable=True,hook_event_name='Stop')
+        stopped=self.measure('dsh',450_000,session_id='no-service-dsh',compaction_unavailable=True,hook_event_name='Stop')
         self.assertNotIn('continue',stopped)
 
     def test_compaction_resets_receipt_but_keeps_recovery_pointer(self):
@@ -300,7 +300,7 @@ class HookTests(unittest.TestCase):
             event['observed_tokens'] = tokens
         return hook.handle(self.root, provider, event)
 
-    def test_every_measured_harness_shares_the_340k_and_390k_rule(self):
+    def test_every_measured_harness_shares_the_450k_and_500k_rule(self):
         edit = {'tool_name': 'Edit', 'tool_input': {'file_path': str(self.root / 'src.py')}}
         tasks = {'tool_name': 'Edit', 'tool_input': {'file_path': str(self.root / 'work/current.md')}}
         denied = lambda result: result.get('hookSpecificOutput', {}).get('permissionDecision') == 'deny'
@@ -393,12 +393,12 @@ class HookTests(unittest.TestCase):
         # dsh compaction is not dependable in every profile. Once the handover, work/current.md and checkpoint are
         # verified, the safe recovery is to end the session, not to keep working against a gate that never opens.
         edit={'tool_name':'Edit','tool_input':{'file_path':str(self.root/'src.py')}}
-        denied=self.measure('dsh',340_000,**edit)
+        denied=self.measure('dsh',450_000,**edit)
         self.assertIn('stop this dsh session',denied['hookSpecificOutput']['permissionDecisionReason'])
         start=self.measure('dsh',0,hook_event_name='SessionStart',source='startup')
         self.assertIn('stop this dsh session',start['hookSpecificOutput']['additionalContext'])
         # The instruction is dsh's recovery path, not a change to every harness's gate message.
-        codex=self.measure('codex',340_000,**edit)
+        codex=self.measure('codex',450_000,**edit)
         self.assertNotIn('stop this dsh session',json.dumps(codex))
 
     def test_dsh_a_refused_compaction_also_says_to_stop_after_the_handover(self):
@@ -413,7 +413,7 @@ class HookTests(unittest.TestCase):
         codex=self.call('codex',session_id='refused-codex',hook_event_name='PreCompact')
         self.assertNotIn('stop this dsh session',json.dumps(codex))
 
-    def test_390k_stopgap_compacts_and_keeps_the_closure_owed(self):
+    def test_500k_stopgap_compacts_and_keeps_the_closure_owed(self):
         # The incident: a check that failed before the session froze code at 500k, and the checkpoint that would
         # release it failed on that same check. The compaction runs, the epoch stays editable, the debt stays owed.
         session = hook.key('dsh', {'session_id': 'context-dsh'})
@@ -436,7 +436,7 @@ class HookTests(unittest.TestCase):
         self.assertIn('closure is still owed', stop['stopReason'])
         self.assertIn('checkpoint --session', stop['stopReason'])
 
-    def test_390k_stopgap_starts_a_new_epoch_for_opencode(self):
+    def test_500k_stopgap_starts_a_new_epoch_for_opencode(self):
         # OpenCode sends no compact SessionStart, so the allowed compaction itself must leave the closure band, or
         # the closure gate would keep code frozen and the debt could never be settled.
         session = hook.key('opencode', {'session_id': 'context-opencode'})
@@ -492,7 +492,7 @@ class HookTests(unittest.TestCase):
         # Every other harness still refuses a compaction without a verified handover.
         self.assertFalse(self.measure('opencode', 231_000, hook_event_name='PreCompact')['continue'])
 
-    def test_a_verified_handover_above_340k_keeps_its_receipt_for_the_compaction(self):
+    def test_a_verified_handover_above_450k_keeps_its_receipt_for_the_compaction(self):
         session = hook.key('dsh', {'session_id': 'context-dsh'})
         handover = hook.budget.handover_path(self.root, session)
         state_file = self.root / '.aeion/context' / f'{session}.json'
@@ -1397,7 +1397,7 @@ class HookTests(unittest.TestCase):
             self.assertFalse(denied(droid(**edit('src.py'))))
             self.assertEqual(state()['state'], 'RUNNING')
 
-    def test_droid_390k_keeps_the_strict_receipt_after_a_verified_handover(self):
+    def test_droid_500k_keeps_the_strict_receipt_after_a_verified_handover(self):
         sid = 'droid-verified-limit'
         session = hook.key('droid', {'session_id': sid})
         handover = hook.budget.handover_path(self.root, session)
@@ -1417,7 +1417,7 @@ class HookTests(unittest.TestCase):
             result = droid(**edit)
             self.assertTrue(denied(result))
             self.assertIn('500k', result['hookSpecificOutput']['permissionDecisionReason'])
-    def test_droid_390k_forces_closure_and_lets_the_native_compaction_through(self):
+    def test_droid_500k_forces_closure_and_lets_the_native_compaction_through(self):
         sid = 'droid-limit'
         transcript = self.droid_session(sid, {'inputTokens': 2000, 'cacheReadTokens': 498000})
         droid = lambda **changes: self.call('droid', session_id=sid, transcript_path=str(transcript), **changes)
@@ -1799,7 +1799,7 @@ class HookTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             hook.antigravity_usage({'conversationId':conv,'transcriptPath':str(bad)})
 
-    def test_antigravity_300k_340k_390k_closure_and_checkpoint_recovery(self):
+    def test_antigravity_410k_450k_500k_closure_and_checkpoint_recovery(self):
         conv='aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee'
         logs=self.root/'brain'/conv/'.system_generated/logs'
         logs.mkdir(parents=True)
