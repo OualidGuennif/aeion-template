@@ -37,7 +37,7 @@ Adopting projects keep their existing instructions and architecture.
 Claude Code retains its native hooks. Codex, OpenCode, Pi, dsh (DeepSeek Harness), Devin, Droid
 (factory.ai), Google Antigravity and Grok load the same instructions and skills, with narrow adapters to
 the existing secret guards, edit checks and handover checkpoints (Devin has no
-compaction checkpoint; Antigravity reads `transcriptPath` adaptively—hard-gating managed CLI runs where `AGY_CLI_AUTO_COMPACT_OVERRIDE=340000` auto-compacts at 340k, and keeping Desktop/IDE notices advisory so sessions never stall waiting for manual `/compact`; Droid measures its session record and auto-compacts natively at 355k (`compactionTokenLimit`) right after the 340k verified handover, resuming automatically on compact `SessionStart`; Grok
+compaction checkpoint; Antigravity reads `transcriptPath` adaptively—hard-gating managed CLI runs where `AGY_CLI_AUTO_COMPACT_OVERRIDE=450000` auto-compacts at 450k, and keeping Desktop/IDE notices advisory so sessions never stall waiting for manual `/compact`; Droid measures its session record and auto-compacts natively at 465k (`compactionTokenLimit`) right after the 450k verified handover, resuming automatically on compact `SessionStart`; Grok
 cannot refuse compaction). Grok's hooks live in `.grok/`. During closure, plain read commands (`cat`, `head`, `sed -n`, `rg` and
 the like, without operators, globs or secret files; an operator inside quotes is text) are closure tools, because Codex reads only
 through its shell. Droid owns `.factory/`, so
@@ -98,8 +98,8 @@ Unavailable child usage stops that child's profile without contaminating the par
 | Hook adapter | Read event JSON and call a bounded local check | stdin/stdout JSON; failure blocks where supported |
 | [Doc gate](doc-gate.md) | The docs covering a file (its `Spec:` header, the docs listing it) are read in the session before it is edited; `enforce`, `warn` or `off` | `.claude/hooks/doc-gate.py`; the read set in `<tmp>/claude-doc-read-<session>`, emptied at each session start |
 | Headless Pi RPC | Keep one `pi --mode rpc` process alive through the settlement compaction and its resumed run, streaming the answer and failing closed on a failed compaction or the deadline | `tools/agents/pi-rpc`, reached through `tools/agents/run pi rpc`; the template extension supplies the guards |
-| dsh connector | Guard every tool call and drive the 340k/390k handover-compact-resume cycle | `.dsh/plugins/template/*.js`; the root compaction service (headless) or the `/compact` command on idle (web, whose service is isolated in an agent-preset group) |
-| Context budget | Usage, closure-only state, checkpoint receipt (with per-file digests, so a stale one names what changed), 390k forced compaction | `.aeion/context/<session>.json`; per-session file lock |
+| dsh connector | Guard every tool call and drive the 450k/500k handover-compact-resume cycle | `.dsh/plugins/template/*.js`; the root compaction service (headless) or the `/compact` command on idle (web, whose service is isolated in an agent-preset group) |
+| Context budget | Usage, closure-only state, checkpoint receipt (with per-file digests, so a stale one names what changed), 500k forced compaction | `.aeion/context/<session>.json`; per-session file lock |
 | Handover | Recovery facts for the current session | Ignored `work/handovers/<session>.md`, created atomically only when closure needs it |
 | Knowledge/link/health checkers | Frontmatter, caps, traceability and diff coverage | Exit code + bounded diagnostics; no provider |
 | Optional loops | Select prompt/model/tools and run a managed headless task | Off unless enabled; outer loop reads production only through its configured read path; `AEION_LOOP` keeps file tools in the project and bounds git and gh (`loop_rules.py`); writing jobs run in their own worktree with exact commands; the retro only proposes; the orchestrator publishes the watch; inner needs a maintainer-written issue that a person with write access marked `agent-ready` |
@@ -149,10 +149,10 @@ sequenceDiagram
 ```mermaid
 stateDiagram-v2
     [*] --> RUNNING
-    RUNNING --> HANDOVER_REQUIRED: 340k observed
+    RUNNING --> HANDOVER_REQUIRED: 450k observed
     HANDOVER_REQUIRED --> RECOVERING: verified handover, then compaction
     HANDOVER_REQUIRED --> RECOVERING: manual /compact, closure still owed
-    HANDOVER_REQUIRED --> COMPACT_REQUIRED: 390k observed
+    HANDOVER_REQUIRED --> COMPACT_REQUIRED: 500k observed
     COMPACT_REQUIRED --> RECOVERING: forced compaction, closure still owed
     RECOVERING --> RUNNING: new positive usage
     RUNNING --> STOPPED: invalid complete usage
@@ -161,21 +161,21 @@ Deployment remains the adopting project's own guarded procedure. Æion Template 
 
 ### Context and recovery
 
-In the Claude profile, native auto-compaction is enabled at 340k. The state machine starts RUNNING; a
-300k notice (once per climb, advisory) asks for the handover while the detail is in context, because
-Claude compacts at the same 340k that raises the alert. Observing 340k
+In the Claude profile, native auto-compaction is enabled at 450k. The state machine starts RUNNING; a
+410k notice (once per climb, advisory) asks for the handover while the detail is in context, because
+Claude compacts at the same 450k that raises the alert. Observing 450k
 latches HANDOVER_REQUIRED and emits one alert to user and agent. Code/subtask tools are refused;
 reads (files, background output, plain git reads, browser page reads), stopping the session's own
 background tasks, closure docs, `work/current.md`, a commit of staged docs (or an empty one carrying
-only `Docs-Checked:` trailers, with `--only` when code is staged) and fixed check commands remain, at 390k (COMPACT_REQUIRED) too, because the checkpoint verifies them. A checkpoint validates handover sections and size, Knowledge,
+only `Docs-Checked:` trailers, with `--only` when code is staged) and fixed check commands remain, at 500k (COMPACT_REQUIRED) too, because the checkpoint verifies them. A checkpoint validates handover sections and size, Knowledge,
 doc links, repository health and current task updates, then hashes the tree's bytes (not HEAD, so a commit of them keeps it) and the handover's.
-Any later source or handover change invalidates readiness, except that Droid keeps a 340k handover
+Any later source or handover change invalidates readiness, except that Droid keeps a 450k handover
 verified inside its closure until its native compaction 15k later ([context safety](../operations/context-safety.md)).
-An observed size back under 340k ends the
+An observed size back under 450k ends the
 latch, because a harness that compacts without the adapter seeing its compact SessionStart (dsh does)
 would otherwise stay gated at a fraction of the threshold; the closure it owed survives as
 `closure_owed`, which the settlement enforces. That debt never re-latches a later fall: a session that
-climbs over 340k again and compacts again is still under the threshold, so it is released again (Stop
+climbs over 450k again and compacts again is still under the threshold, so it is released again (Stop
 keeps the debt), never gated until the gate becomes permanent. A latch a harness set because its own
 compaction resumed it in closure (Codex, Droid) is marked `resumed_in_closure` and stays latched until
 the handover verifies. A verified receipt releases the gate: it owes
@@ -187,18 +187,18 @@ complete handover was verified and the tree moved since, it compacts and leaves 
 receipt. The native `PreCompact` in `tools/agents/hook.py` applies the same exception to dsh and
 OpenCode, with OpenCode starting its own epoch because it sends no compact SessionStart. Pi reaches that
 hook only for its own window compaction (`native`), which a refusal would cancel, so it compacts
-regardless and owes the handover and checkpoint in the new epoch, as Codex and Droid do. At 390k the
+regardless and owes the handover and checkpoint in the new epoch, as Codex and Droid do. At 500k the
 compaction runs too and leaves the closure owed, because code is already frozen
 there. A compact SessionStart begins RECOVERING
-and supplies the handover pointer; new positive native usage permits RUNNING. Resume alone does not clear STOPPED. The 340k and 390k alerts
+and supplies the handover pointer; new positive native usage permits RUNNING. Resume alone does not clear STOPPED. The 450k and 500k alerts
 name the checkpoint command; a settlement that still owes closure names the missing receipt; closure
 admits a project's own Markdown docs, never code. The suggested base is an existing ref
 (`origin/develop`, `origin/main`, else `HEAD`), and a refused checkpoint lists every `RULE`/`FAIL`
 line of the failing check (bounded at 50, the rest counted). Because dsh compaction is not dependable in every profile, its start context and
 gate messages also name the recovery: after the handover, `work/current.md` and the checkpoint
-verify, stop the session and resume from the handover instead of working past 340k.
+verify, stop the session and resume from the handover instead of working past 450k.
 
-Invalid complete usage latches STOPPED; observed usage at 390k never does, it forces the handover
+Invalid complete usage latches STOPPED; observed usage at 500k never does, it forces the handover
 and compaction. Unavailable usage after bootstrap
 blocks the current action and can recover after a valid observation. A PreCompact refusal uses
 that event's blocking decision. No extra model turn
@@ -244,7 +244,7 @@ No production migration, rollback command or availability/SLO is applicable to t
 
 1. Owner/repository instructions and canonical Knowledge remain authoritative (review and
    existing Knowledge/link checks).
-2. 339,999/340,000 and 389,999/390,000 observations have explicit boundaries; stopped state is
+2. 449,999/450,000 and 499,999/500,000 observations have explicit boundaries; stopped state is
    not reset by resume; unavailable usage is refused (`tools/context/tests/test_budget.py`).
 3. Compaction readiness binds the handover and exact source state; later edits invalidate it
    (`test_budget.py`, checkpoint/compaction tests). At the alert the checkpoint is admitted only when
@@ -255,7 +255,7 @@ No production migration, rollback command or availability/SLO is applicable to t
 Source enumeration, hashing and the checks are deterministic: same inputs, same verdict. Doc and
 diagram meaning is reviewed engineering judgment. Neither tests
 nor schema checks prove complete semantic understanding. No throughput/latency/token-saving
-measurement or live 340k/390k guarantee is asserted. No extra agents are required for execution;
+measurement or live 450k/500k guarantee is asserted. No extra agents are required for execution;
 the existing fresh PR reviewer remains.
 
 ## Acceptance checks
@@ -275,7 +275,7 @@ Native adapters validate line endings and required path/command fields before gu
 OpenCode uses the V2 directory id/setup entrypoint and native prompt/tool/compaction callbacks;
 its pre-compaction receipt is consumed per attempt; a fresh receipt was live-confirmed at 272k on 2026-11-02. Pi's extension maps `tool_call`,
 `tool_result`, `before_agent_start` and `session_before_compact` to the same guards and cancels a
-compaction without a verified handover; its 340k compaction runs at settlement in interactive and
+compaction without a verified handover; its 450k compaction runs at settlement in interactive and
 RPC runs, and a one-shot headless run now stops cleanly with the verified handover (1.9.2; see
 agent-compatibility). Loop cancellation terminates the ordinary
 child process group as well as enforcing deadlines. No SDK dependency is bundled for the plugin.

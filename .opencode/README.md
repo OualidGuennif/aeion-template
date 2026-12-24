@@ -13,8 +13,8 @@ provider through OpenCode's own UI for that separate profile; never copy stored 
 The existing user database and configuration remain yours.
 
 OpenCode 2.1.4+ uses a default id/setup plugin entrypoint and native domain callbacks. It refuses compaction without the verified
-handover and injects its recovery pointer. Use the shared sign-off skill at task completion. The plugin feeds each step's tokens to the shared 340k/390k rule and compacts itself; no invented fixed 340k
-setting or strict/observed 390k runtime cap is advertised.
+handover and injects its recovery pointer. Use the shared sign-off skill at task completion. The plugin feeds each step's tokens to the shared 450k/500k rule and compacts itself; no invented fixed 450k
+setting or strict/observed 500k runtime cap is advertised.
 
 ## Live note: compaction at the former 250k threshold (2026-11-02)
 

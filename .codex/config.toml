@@ -1,9 +1,9 @@
 # Spec: knowledge/operations/agent-compatibility.md
 # Project/hook trust is still required. Provider, account and model settings remain user-owned.
-# 500k gives compatible models (e.g. gpt-6.3-astra, default 272k / max 872k) a 475k effective window so
-# Æion's 340k/390k thresholds are reachable; Codex clamps smaller catalog models to their native ceiling.
-model_context_window = 500000
-model_auto_compact_token_limit = 340000
+# 620k gives compatible models (e.g. gpt-6.3-astra, default 272k / max 872k) a 589k effective window so
+# Æion's 450k/500k thresholds are reachable; Codex clamps smaller catalog models to their native ceiling.
+model_context_window = 620000
+model_auto_compact_token_limit = 450000
 
 [features]
 hooks = true

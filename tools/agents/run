@@ -178,7 +178,7 @@ if provider in {'codex', 'opencode'}:
     if not keep_stdin and subcommand(arguments, VALUE_OPTIONS[provider]) in one_shot:
         piped = subprocess.DEVNULL
 if '--strict' in arguments:
-    sys.exit('UNSUPPORTED: strict pre-request 390k admission is not qualified for any Æion Template adapter.')
+    sys.exit('UNSUPPORTED: strict pre-request 500k admission is not qualified for any Æion Template adapter.')
 os.chdir(root)
 os.environ['PWD'] = str(root)
 if provider == 'claude':
@@ -187,8 +187,8 @@ if provider == 'codex':
     for value in arguments:
         if any(key in value for key in ('model_auto_compact_token_limit', 'features.hooks', 'disableAllHooks')):
             sys.exit('Æion Template owns native compaction/hook settings in managed launches.')
-    window = [] if codex_has_config(arguments, 'model_context_window') else ['-c', 'model_context_window=500000']
-    arguments = ['-C', str(root), *window, '-c', 'model_auto_compact_token_limit=340000', '-c', 'features.hooks=true', *arguments]
+    window = [] if codex_has_config(arguments, 'model_context_window') else ['-c', 'model_context_window=620000']
+    arguments = ['-C', str(root), *window, '-c', 'model_auto_compact_token_limit=450000', '-c', 'features.hooks=true', *arguments]
 if provider == 'opencode' and '--isolated' in arguments:
     arguments.remove('--isolated')
     for kind in ('DATA', 'CONFIG', 'STATE', 'CACHE'):
@@ -214,7 +214,7 @@ if provider == 'pi':
     version = re.search(r'\bv?(\d+)\.(\d+)\.(\d+)\b', result.stdout + result.stderr)
     if result.returncode or not version or tuple(map(int, version.groups())) < (1, 4, 0):
         sys.exit('Æion Template requires Pi 1.4.0+ for its extension events.')
-    # `pi rpc` is the template's headless runner: it owns the RPC framing and the extension, so a 340k
+    # `pi rpc` is the template's headless runner: it owns the RPC framing and the extension, so a 450k
     # compaction can finish and the resumed run settles in the same process.
     if arguments[:1] == ['rpc']:
         launch([str(root / 'tools/agents/pi-rpc'), *arguments[1:]])
@@ -264,7 +264,7 @@ if provider == 'devin':
 if provider == 'droid':
     launch(['droid', *arguments])
 if provider == 'antigravity':
-    os.environ['AGY_CLI_AUTO_COMPACT_OVERRIDE'] = '340000'
+    os.environ['AGY_CLI_AUTO_COMPACT_OVERRIDE'] = '450000'
     launch(['agy', *arguments])
 if provider == 'grok':
     launch(['grok', *arguments])

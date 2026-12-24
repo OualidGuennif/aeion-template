@@ -41,7 +41,7 @@ GROK_KNOWN = {'Bash', 'Read', 'Edit', 'Write', 'Grep', 'Glob', 'LS', 'MultiEdit'
 ANTIGRAVITY_TOOLS = {'run_command': 'Bash', 'view_file': 'Read', 'read_file': 'Read', 'write_to_file': 'Write',
                      'write_file': 'Write', 'replace_file_content': 'Edit', 'multi_replace_file_content': 'Edit',
                      'edit_file': 'Edit', 'grep_search': 'Grep'}
-# Pure UI status tools in Antigravity: safe to keep open during 340k/390k closure, like Droid's TodoWrite.
+# Pure UI status tools in Antigravity: safe to keep open during 450k/500k closure, like Droid's TodoWrite.
 ANTIGRAVITY_CLOSURE_SAFE = {'update_focus', 'update_steps'}
 ANTIGRAVITY_PATH_KEY = re.compile(r'(paths?|files?|dirs?|directory|directories|uris?)$')
 # view_code_item's NodePaths are code symbols (Cache.key), not files.
@@ -434,7 +434,7 @@ def grok_usage(event):
     return used
 
 
-# Harnesses that report their context usage share Claude's 340k/390k rule (tools/context/budget.py).
+# Harnesses that report their context usage share Claude's 450k/500k rule (tools/context/budget.py).
 MEASURED = {'codex', 'opencode', 'pi', 'dsh', 'grok', 'droid', 'antigravity'}
 UUID_PART = re.compile(r'[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}', re.I)
 # dsh compaction is not dependable in every profile. A verified handover is enough to recover, so the user is
@@ -583,8 +583,8 @@ def observed_usage(provider, event):
 
 
 def droid_verified(root, session, state, usage):
-    """A Droid 340k closure whose handover verified inside it: code stays open until the compaction, whatever
-    moved since. Droid compacts natively at 355k, and refreezing on each edit stalled real sessions."""
+    """A Droid 450k closure whose handover verified inside it: code stays open until the compaction, whatever
+    moved since. Droid compacts natively at 465k, and refreezing on each edit stalled real sessions."""
     receipt = state.get('checkpoint') or {}
     handover = budget.handover_path(root, session)
     return (state.get('state') == 'HANDOVER_REQUIRED' and receipt.get('state') == 'HANDOVER_REQUIRED'
@@ -622,7 +622,7 @@ def factory_receipt(root, session):
 
 
 def antigravity_auto_compact():
-    """Whether managed `agy` CLI auto-compaction is active at or below the 390k ceiling."""
+    """Whether managed `agy` CLI auto-compaction is active at or below the 500k ceiling."""
     raw = os.environ.get('AGY_CLI_AUTO_COMPACT_OVERRIDE', '').strip()
     try:
         limit = int(raw)
@@ -739,7 +739,7 @@ def handle(root, provider, event):
             state['state'] = 'RECOVERING'
             # A compaction let through before its handover owes the closure first thing after it. Codex, Droid
             # and Grok resume in closure; every other provider resumes editable, because frozen code over a check
-            # that already failed is the deadlock the 390k stopgap exists to prevent.
+            # that already failed is the deadlock the 500k stopgap exists to prevent.
             if state.pop('closure_owed', None):
                 state['closure_owed'] = 'due'
                 if provider in {'codex', 'droid', 'grok'}:
@@ -752,7 +752,7 @@ def handle(root, provider, event):
                 state['warning_pending'] = True
         budget.atomic(file, json.dumps(state, sort_keys=True) + '\n')
         if name == 'PreCompact':
-            # The work after Droid's verified 340k handover was allowed, so its compaction owes no closure; the
+            # The work after Droid's verified 450k handover was allowed, so its compaction owes no closure; the
             # resume names the files that work changed.
             if provider == 'droid' and not budget.ready(root, session, state) \
                     and droid_verified(root, session, state, state.get('observed_tokens') or 0):
@@ -778,7 +778,7 @@ def handle(root, provider, event):
             if not budget.ready(root, session, state):
                 budget.ensure_handover(root, session)
                 if state['state'] == 'COMPACT_REQUIRED':
-                    # 390k stopgap: code is frozen here, so a check that failed before this session could be neither
+                    # 500k stopgap: code is frozen here, so a check that failed before this session could be neither
                     # verified nor repaired. The compaction runs, the epoch stays editable, and the debt stays owed.
                     state['closure_owed'] = 'due'
                     # OpenCode sends no compact SessionStart, so this allowed compaction starts its own epoch.
@@ -854,8 +854,8 @@ def handle(root, provider, event):
             if name == 'PreToolUse' and provider == 'droid' and droid_verified(root, session, state, usage):
                 call = {**call, 'closure_safe': True}
             # Desktop/IDE Antigravity and raw `agy` have no programmatic /compact trigger and compact natively near
-            # the model ceiling, so a hard 340k gate would stall waiting for a manual /compact. Only managed CLI
-            # launches (`tools/agents/run antigravity`, setting AGY_CLI_AUTO_COMPACT_OVERRIDE <= 390k) hard-gate.
+            # the model ceiling, so a hard 450k gate would stall waiting for a manual /compact. Only managed CLI
+            # launches (`tools/agents/run antigravity`, setting AGY_CLI_AUTO_COMPACT_OVERRIDE <= 500k) hard-gate.
             if provider == 'antigravity' and not antigravity_auto_compact():
                 call = {**call, 'compaction_unavailable': True}
             # Antigravity delivers non-blocking notices via PreInvocation injectSteps (PreToolUse allow and PostToolUse
@@ -895,17 +895,17 @@ def handle(root, provider, event):
                     reason = None
             if reason:
                 # Droid continues a turn on a Stop block, so closure work is asked of the agent once; with the handover
-                # verified, let Droid continue cleanly into its native auto-compaction (355k) without pausing for /compact.
+                # verified, let Droid continue cleanly into its native auto-compaction (465k) without pausing for /compact.
                 if provider == 'droid' and name == 'Stop':
                     if state['state'] in {'HANDOVER_REQUIRED', 'COMPACT_REQUIRED'} and (budget.ready(root, session, state)
                                                                                      or droid_verified(root, session, state, usage)):
                         return {'systemMessage': f'Æion Template {budget.WARN_K}: {handover.relative_to(root)} is verified. '
-                                                 'Native auto-compaction runs at compactionTokenLimit (355k) and resumes automatically.'}
+                                                 'Native auto-compaction runs at compactionTokenLimit (465k) and resumes automatically.'}
                     if not event.get('stop_hook_active'):
                         return {'decision': 'block', 'reason': reason}
                 return fail(provider, name, reason)
-            # Pi, OpenCode and dsh start compaction themselves: at 340k once the checkpoint is verified, and at
-            # 390k always, because that compaction is what the stopgap uses to release a frozen session. A profile
+            # Pi, OpenCode and dsh start compaction themselves: at 450k once the checkpoint is verified, and at
+            # 500k always, because that compaction is what the stopgap uses to release a frozen session. A profile
             # that gives the plugin no compaction service (dsh web) is not asked to start one it cannot reach.
             if provider != 'antigravity' and not event.get('compaction_unavailable') and (state['state'] == 'COMPACT_REQUIRED' \
                     or (state['state'] == 'HANDOVER_REQUIRED' and budget.ready(root, session, state))):
@@ -926,7 +926,7 @@ def handle(root, provider, event):
                            + (f' Changed since its verified checkpoint: {moved}; read them first.' if moved else '')
                            + '\n' + context)
             context += (f' Droid: once the {budget.WARN_K} handover is verified, code stays open; keep working cleanly into native '
-                        'auto-compaction (compactionTokenLimit: 355000 in .factory/settings.json), which compacts '
+                        'auto-compaction (compactionTokenLimit: 465000 in .factory/settings.json), which compacts '
                         'mid-turn and resumes automatically; a compaction before the verified handover owes that '
                         'closure right after. Context size is lastCallTokenUsage in the session settings file.')
         if provider == 'grok':
