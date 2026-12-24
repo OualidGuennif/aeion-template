@@ -184,8 +184,10 @@ the checkpoint command stays admitted whatever session token it carries (`ready`
 spelling). PreCompact refuses an absent checkpoint, and a stale one whose handover is incomplete; when a
 complete handover was verified and the tree moved since, it compacts and leaves the closure owed
 (`closure_owed`) instead, because the gate admits only the checkpoint command that could refresh the
-receipt. The native `PreCompact` in `tools/agents/hook.py` applies the same exception to dsh and
-OpenCode, with OpenCode starting its own epoch because it sends no compact SessionStart. Pi reaches that
+receipt. The native `PreCompact` in `tools/agents/hook.py` applies the same exception to dsh.
+It never refuses OpenCode, whose own compaction comes at 85% of the input window and whose step fails on a
+refusal: the compaction runs and starts its own editable epoch, because OpenCode sends no compact SessionStart,
+and the first tool result after it asks once for the closure it owes (`closure_notice`). Pi reaches that
 hook only for its own window compaction (`native`), which a refusal would cancel, so it compacts
 regardless and owes the handover and checkpoint in the new epoch, as Codex and Droid do. At 500k the
 compaction runs too and leaves the closure owed, because code is already frozen
@@ -273,7 +275,7 @@ runtime admission control, and automatically enabling additional agents or Super
 
 Native adapters validate line endings and required path/command fields before guard dispatch.
 OpenCode uses the V2 directory id/setup entrypoint and native prompt/tool/compaction callbacks;
-its pre-compaction receipt is consumed per attempt; a fresh receipt was live-confirmed at 272k on 2026-11-02. Pi's extension maps `tool_call`,
+a verified receipt is consumed per compaction, and one without a receipt runs and owes its closure; a fresh receipt was live-confirmed at 272k on 2026-11-02. Pi's extension maps `tool_call`,
 `tool_result`, `before_agent_start` and `session_before_compact` to the same guards and cancels a
 compaction without a verified handover; its 450k compaction runs at settlement in interactive and
 RPC runs, and a one-shot headless run now stops cleanly with the verified handover (1.9.2; see

@@ -12,7 +12,7 @@ const hooks = {};
 const register = (domain) => async (name, callback) => { hooks[`${domain}.${name}`] = callback; };
 await plugin.setup({ location: { directory: root }, tool: { hook: register('tool') }, session: { hook: register('session') } });
 const sessionID = `template-v2-plugin-test-${process.pid}`;
-guardProjectState('opencode', [sessionID, `${sessionID}-450k`, `${sessionID}-defense`]);
+guardProjectState('opencode', [sessionID, `${sessionID}-450k`, `${sessionID}-defense`, `${sessionID}-owed`]);
 
 // The plugin runs only the hook.py shipped beside it, so a stand-in project gets its own copy of the plugin.
 const copies = new Map();
@@ -69,10 +69,18 @@ test('OpenCode refuses every call when its own project has no hooks', async () =
   rmSync(folder, { recursive: true, force: true });
 });
 
-test('OpenCode V2 compaction refuses a missing checkpoint', async () => {
-  const event = { sessionID, system: [] };
-  await assert.rejects(hooks['session.compaction'](event), /checkpoint/);
-  assert.deepEqual(event.system, []);
+test('OpenCode V2 compaction without a checkpoint runs, and the next tool result asks for it once', async () => {
+  const session = `${sessionID}-owed`;
+  const event = { sessionID: session, system: [] };
+  await hooks['session.compaction'](event);
+  assert.match(event.system[0].text, /checkpoint --session/);
+  const shell = () => ({ tool: 'shell', sessionID: session, status: 'completed', input: { command: 'true' }, result: { content: 'ok' } });
+  const first = shell();
+  await hooks['tool.execute.after'](first);
+  assert.match(first.result.content.at(-1).text, /work\/handovers\/.*checkpoint --session/s);
+  const second = shell();
+  await hooks['tool.execute.after'](second);
+  assert.equal(second.result.content, 'ok');
 });
 
 test('OpenCode V2 past 450k is held to closure by its step tokens', async () => {
@@ -108,6 +116,44 @@ test('OpenCode V2 compacts itself once the hook reports a verified handover', as
   rmSync(folder, { recursive: true, force: true });
   assert.deepEqual(compactions, [{ sessionID }]);
 });
+
+for (const type of ['session.compaction.ended', 'session.compaction.failed']) {
+  test(`OpenCode V2 can compact again after ${type} without the compaction hook`, async () => {
+    // OpenCode swaps in a background summary without calling the hook, so only the event releases the session.
+    const folder = await standIn('opencode-release-', 'import json\nprint(json.dumps({"aeion": {"compact": True}}))\n');
+    const stub = {};
+    const record = (domain) => async (name, callback) => { stub[`${domain}.${name}`] = callback; };
+    const compactions = [];
+    let deliver;
+    let types;
+    async function* stream() {
+      while (true) yield await new Promise((resolve) => { deliver = resolve; });
+    }
+    const emit = async (event) => { deliver(event); await new Promise((done) => setImmediate(done)); };
+    await copies.get(folder).setup({ location: { directory: folder }, tool: { hook: record('tool') },
+      session: { hook: record('session'), compact: async (input) => { compactions.push(input); } },
+      event: { subscribe: (options) => { types = options.types; return stream(); } } });
+    await new Promise((done) => setImmediate(done));
+    const call = () => stub['tool.execute.after']({ tool: 'shell', sessionID, status: 'completed', input: { command: 'true' }, result: { content: '' } });
+    const step = (input) => emit({ type: 'session.step.ended', data: { sessionID, tokens: { input, output: 0 } } });
+    await step(460000);
+    await call();
+    await call();
+    assert.equal(compactions.length, 1);
+    // The ended event carries the summary's own cost, which is not the size of the session's context.
+    await emit({ type, data: { sessionID, reason: 'manual', tokens: { input: 460000, output: 2000 } } });
+    if (type === 'session.compaction.ended') {
+      // The first tool result after it comes before its step is counted: the session was just compacted.
+      await call();
+      assert.equal(compactions.length, 1);
+      await step(460000);
+    }
+    await call();
+    rmSync(folder, { recursive: true, force: true });
+    assert.equal(compactions.length, 2);
+    assert.ok(types.includes(type));
+  });
+}
 
 test('OpenCode forwards a fetched result and appends the prompt-defense warning', async () => {
   const event = { tool: 'webfetch', sessionID: `${sessionID}-defense`, status: 'completed', input: {},

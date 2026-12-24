@@ -174,9 +174,9 @@ with one line naming a missing agent binary and the setup link, exit 1.
   each string at any depth under `include`, `glob`, `globPattern`, `filePattern` or `includePattern`
   (any case, `_`/`-` ignored, plurals too; never `pattern`, the search regex) meets the Grep `glob`
   check ([security](../policies/security.md)); OpenCode's grep filter is `include`.
-- Both adapters enforce supported Bash/path refusals, edit feedback and a verified handover,
-  and a Pi compaction the checkpoint did not verify still runs and owes that closure after it
-  instead of trapping the session at its window; the first refused compaction creates the skeleton to fill.
+- Both adapters enforce supported Bash/path refusals, edit feedback and a verified handover past 450k,
+  and an OpenCode or native Pi compaction the checkpoint did not verify still runs and owes that closure after it
+  instead of trapping the session at its window; the first compaction without a receipt creates the skeleton to fill.
   Native token stops and strict pre-request 500k admission are unqualified.
 - dsh (DeepSeek Harness, `dsh` 0.2.1+) reads `AGENTS.md`/`CLAUDE.md` and `.agents/skills` natively. It
   loads project plugins only from a patch: `tools/agents/run dsh [web|headless]` passes
@@ -626,8 +626,10 @@ two-tool turn. Legacy 1.19.4 can discover skills but does not dispatch these V2 
 claim its guards are working from discovery alone. The plugin is a directory with a default id/setup
 entrypoint and uses no SDK dependency.
 
-OpenCode consumes a verified receipt before each compaction attempt. A retry must verify a new
-checkpoint; it never silently reuses a receipt from an earlier compaction. The plugin imports only
+OpenCode consumes the verified receipt, when there is one, at each compaction attempt, and never reuses
+it for a later compaction. Without one the compaction still runs, because a refusal would fail the step and
+every prompt after it, and the agent is asked for the handover right after it
+([context safety](context-safety.md)). The plugin imports only
 Node built-ins and does not bundle an unused SDK or its dependency graph.
 
 Malformed, non-object or oversized native input exits 2 without echoing the payload. A generic
