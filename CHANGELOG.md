@@ -6,6 +6,11 @@ dates them at release time. Spec: knowledge/policies/engineering.md
 
 ## [Unreleased]
 
+- Changed: the context rule moves to 450k/500k (was 340k/390k) in every harness, with the notice at 410k: the
+  handover and compaction at 450k, both forced at 500k. Native windows follow: Claude Code and Codex compact
+  at 450k, Droid at 465k, Antigravity's managed launch at 450k. Codex declares a 620k context window (was 500k), so
+  500k stays inside its 589k effective window.
+
 ## [4.7.7] - 2026-12-23
 
 - Fixed: `tools/agents/tests/test_hooks.py` clears the `AEION_` variables it inherits, so it passes in a shell

@@ -189,9 +189,9 @@
     ]
   },
   "autoCompactEnabled": true,
-  "autoCompactWindow": 340000,
+  "autoCompactWindow": 450000,
   "env": {
-    "CLAUDE_CODE_AUTO_COMPACT_WINDOW": "340000"
+    "CLAUDE_CODE_AUTO_COMPACT_WINDOW": "450000"
   },
   "permissions": {
     "deny": [

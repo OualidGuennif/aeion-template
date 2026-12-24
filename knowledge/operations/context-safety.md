@@ -1,7 +1,7 @@
 ---
 type: Runbook
 title: "Context safety and handover"
-description: "One 340k/390k rule for Claude, Codex, OpenCode, Pi, dsh, Grok, Droid and Antigravity: closure, verified handover, compaction, and its limits."
+description: "One 450k/500k rule for Claude, Codex, OpenCode, Pi, dsh, Grok, Droid and Antigravity: closure, verified handover, compaction, and its limits."
 status: stable
 review_after: 2027-01-29
 generated:
@@ -47,7 +47,14 @@ sources:
 execution. Intake bounds are not output virtualization: no tool result is rewritten, and these
 heuristics cannot establish an absolute context ceiling. Keep targeted reads and summary commands.
 
-The default Claude profile enables native auto-compaction at 340,000 tokens and a budget hook
+**The numbers**, the same for every harness since 2026-12-24 (owner decision, 300k/340k/390k before):
+notice at 410k, handover and compaction at 450k, both forced at 500k. Codex declares a 620k window,
+because it works with 95% of it and the forced threshold must stay reachable; Droid compacts at 465k.
+A session restarts near 100k after a compaction (instructions, tools, skills, summary), so 340k left
+240k of work between two compactions and 450k leaves 350k. A model with a smaller window still
+compacts at its own ceiling.
+
+The default Claude profile enables native auto-compaction at 450,000 tokens and a budget hook
 on session start, prompts, tools, compaction and stop (the same `.claude/settings.json` also denies
 Read of the credential stores, see [security](../policies/security.md)); `tools/context/run` names a missing `claude`
 in one line instead of a traceback. SubagentStop also checks a child's final
@@ -62,12 +69,12 @@ return an empty object and write no state, so the first Grok prompt cannot latch
 adapter reads `contextTokensUsed` from `signals.json` beside that transcript. That figure is the live window and falls after compaction. `usage.json` beside it is the billed ledger and only grows, so it is not the context size. A zero window is a real reading. An incomplete final JSONL line is
 a transient write; a malformed complete record is invalid.
 
-Every event latches the first observed 340k crossing, including PreCompact. The hook alerts both
+Every event latches the first observed 450k crossing, including PreCompact. The hook alerts both
 agent and user at the next supported event; PreCompact retains a pending alert because that event
 discards system messages. A harness that compacts without the adapter seeing its compact SessionStart
 (dsh does) would otherwise keep the latch forever: an observed size back under the threshold ends it,
 and the closure it owed survives as `closure_owed`, which the settlement still enforces. The debt
-never re-latches a later fall: a session that climbs over 340k again and compacts again is released
+never re-latches a later fall: a session that climbs over 450k again and compacts again is released
 again, because Stop enforces the debt while the threshold no longer justifies the gate. A latch a
 harness set because its own compaction resumed it in closure (Codex, Droid) is the exception:
 `resumed_in_closure` keeps it latched until the handover verifies. PreCompact refuses an absent
@@ -75,34 +82,34 @@ checkpoint, and a stale one whose handover is incomplete; a complete handover th
 the tree moved still compacts, and owes `closure_owed` until a fresh receipt, because the gate admits
 only the checkpoint command that could refresh it. A manual `/compact` (`trigger: manual`, which
 only a person types, in Claude and Droid) is never refused: it compacts, says that no receipt exists
-and owes the closure, as the 390k stopgap does, so Stop refuses until a receipt settles it. An
+and owes the closure, as the 500k stopgap does, so Stop refuses until a receipt settles it. An
 adopter's checkpoint that could not pass left the owner's `/compact` refused by the same missing
 receipt, with a hand-typed git command as the only way out (2026-12-07). Only closure work
 (reads, docs/task/handover edits and fixed verification commands) remains available. A harness tool that
 acts only through calls the gate judges one by one passes too, when its adapter marks it
 (`closure_safe`): Droid's `Script`, with `WaitForScript` and `TodoWrite`; a subagent (`Task`) stays
 closed. Without that mark a Droid session whose tools all run inside `Script` could not even write
-its handover. Droid keeps a verified 340k handover until its compaction (owner decision 2026-11-27):
+its handover. Droid keeps a verified 450k handover until its compaction (owner decision 2026-11-27):
 the receipt records the closure it was taken in, and once it verifies, a later edit (this session's or
 another session's in the same clone) no longer freezes code again. That compaction owes no closure,
 and its compact SessionStart names the files changed since the receipt. Droid compacts natively 15k
-later (355k), so the handover drifts little; 390k keeps the strict receipt. At an observed
-390k closure keeps exactly that set (code stays frozen): the checkpoint runs `doc-links --diff`
+later (465k), so the handover drifts little; 500k keeps the strict receipt. At an observed
+500k closure keeps exactly that set (code stays frozen): the checkpoint runs `doc-links --diff`
 and, in the team flow, requires `work/current.md`, so narrowing it to the handover left a doc a check
 named unrepairable before compaction. Stop is refused, and the message asks for the handover and
-compaction now. 390k never stops the run: once the checkpoint is
+compaction now. 500k never stops the run: once the checkpoint is
 verified, compaction runs again and the session continues from its handover. A failing check does not
-recreate that stop at 390k: code is frozen there, so a check that failed before the session could be
-neither verified nor repaired. At 390k the hook signals the adapters to compact whether or not the
+recreate that stop at 500k: code is frozen there, so a check that failed before the session could be
+neither verified nor repaired. At 500k the hook signals the adapters to compact whether or not the
 checkpoint verifies, lets that compaction through, records that the closure is still owed
 (`closure_owed`), and admits code edits in the new epoch with a warning that names the checkpoint
 command; Stop stays refused until a verified receipt settles the debt on the next event that reads the
-receipt. That settlement keeps the receipt while the session is still at or above 340k: the same event
+receipt. That settlement keeps the receipt while the session is still at or above 450k: the same event
 re-latches the alert, and dropping the receipt would close the gate before the compaction it owes.
 Codex and Droid keep their own early-compaction path, which still resumes in closure; a Pi
 compaction the checkpoint did not verify runs too, resumes editable and owes its receipt, because
 freezing code over a check that already failed is the deadlock the stopgap exists to prevent. Below
-390k the refusal is unchanged, so a session that must repair code compacts at 390k. The checkpoint
+500k the refusal is unchanged, so a session that must repair code compacts at 500k. The checkpoint
 itself is not weakened: it still runs every check over the whole tree and refuses on any failure. The
 session state and active handover survive restart. Each session has its own file lock and atomic state.
 Tool events carrying `agent_id` use a separate parent/agent key and that child's transcript,
@@ -111,13 +118,13 @@ including the documented nested `subagents/agent-<id>.jsonl` layout and a workfl
 the child; it never reads the parent's counters or changes the parent's stop state. Child
 handover/checkpoint commands use the separate key printed by the guard.
 
-Claude Code compacts natively at 340k, the same size as the alert, so there the compaction can land
+Claude Code compacts natively at 450k, the same size as the alert, so there the compaction can land
 right after the alert, before the handover is written. The handover is then written after it from the
 harness summary, and the closure is owed (`closure_owed`) until its checkpoint passes. One live
 desktop-app session in an adopting project took exactly that path on 2026-11-26 and recovered with
-nothing lost. A **300k notice** therefore comes first. It is sent once per climb, at the first tool or
-prompt event at or over 300k, and it refuses nothing. It creates the handover skeleton and asks for
-it to be filled while the agent still holds the detail. A fall back under 300k re-arms it.
+nothing lost. A **410k notice** therefore comes first. It is sent once per climb, at the first tool or
+prompt event at or over 410k, and it refuses nothing. It creates the handover skeleton and asks for
+it to be filled while the agent still holds the detail. A fall back under 410k re-arms it.
 
 Before any compaction, fill `work/handovers/<session-id>.md`, update `work/current.md` and affected
 docs, and run `python3 tools/context/budget.py checkpoint --session <id> --base <git-ref> --verify`
@@ -128,7 +135,7 @@ The command runs knowledge/link/health checks and binds readiness to the bytes o
 and untracked files, ignored ones and `work/handovers/` aside) and the handover hash, never to the
 commit HEAD names: committing the verified bytes, or deleting a file and committing the deletion,
 keeps the receipt, so the team flow can commit its docs without re-entering closure (adopters
-reported that loop). Later edits invalidate it, except for Droid's verified 340k handover (above). A refused check names the check and lists every
+reported that loop). Later edits invalidate it, except for Droid's verified 450k handover (above). A refused check names the check and lists every
 `RULE …`/`FAIL …` line it printed, whole and one per line (past 50 the rest are counted), so the agent
 fixes them in one pass instead of retrying a bare exit status; output that names no rule keeps a
 bounded tail. Compaction is
@@ -161,12 +168,12 @@ plain command. The checkpoint is admitted from any working directory when its pa
 to this root's `budget.py` (relative to the shell's folder, absolute, or after a `cd <root> &&`
 prefix), and a bare `cd <root>` is admitted; any other `cd`, chain or session is denied. The
 handover has the exact lines `## Scope`, `## Completed`, `## Remaining`, `## Constraints` and
-`## Evidence`; the 340k and 390k messages name the checkpoint command and those lines, and a
+`## Evidence`; the 450k and 500k messages name the checkpoint command and those lines, and a
 refused checkpoint names each missing heading and any remaining TODO. A handover over 32 KiB, or
 with a line over 1,000 characters, is no checkpoint either: the next context must read it whole
 under [bounded intake](../policies/bounded-intake.md)'s 64 KiB, and an adopter's grew to 70 KB. A
 refused call lists what closure admits and, when a receipt exists, the paths changed since it.
-The skeleton appears only when closure needs it (the 300k notice, the 340k alert, the 390k forced
+The skeleton appears only when closure needs it (the 410k notice, the 450k alert, the 500k forced
 closure, a refused compaction or the first checkpoint command), so ordinary sessions and subagents
 leave none; replace each TODO. Keep outcomes, remaining
 work, constraints and evidence concise. These local handovers are ignored by Git; durable facts
@@ -194,7 +201,7 @@ task-list update was denied), the first count ends that grace, and a transcript 
 usage is denied from the 21st call. A PostToolUse warning from the prompt-defense scan travels in the same assistant
 context and changes no budget decision. Invalid complete records remain terminal: that is an
 integrity failure, not a size. A `compact_boundary` or compact SessionStart clears the
-old observation and ends a 340k or 390k closure. Smaller model windows retain
+old observation and ends a 450k or 500k closure. Smaller model windows retain
 their native earlier limit. The guard does not expand a model's capacity. On the native path (dsh and
 OpenCode), `PreCompact` makes the same stale-receipt exception as the Claude hook: a complete handover
 that verified before an edit may compact and keeps `closure_owed = due`; a missing receipt or an
@@ -202,16 +209,16 @@ incomplete handover is still refused. Pi reaches that hook only for its own wind
 (`native`), which a refusal would cancel, so it compacts regardless and owes the handover and
 checkpoint in the new epoch, as Codex and Droid do.
 
-**Guarantee:** this is checkpoint-based enforcement, not a proof of an absolute 390k ceiling.
+**Guarantee:** this is checkpoint-based enforcement, not a proof of an absolute 500k ceiling.
 Claude Code exposes no qualified before-every-request admission callback here. A large tool
 result or response may cross a threshold before another hook runs. `tools/context/run --strict`
 therefore refuses execution rather than advertising unsupported strict protection. Codex, OpenCode, Pi, Grok and Droid apply the same rule through `tools/agents/hook.py`, from the context size
 each harness measures; see [compatibility](agent-compatibility.md). A Pi settlement that still owes
 closure is continued three times, then settles with the reason shown instead of repeating one alert.
-A live Claude 340k run has been reported once, by an adopting project on 2026-11-26. It ran in the
+A live Claude run past the first threshold (340k then) has been reported once, by an adopting project on 2026-11-26. It ran in the
 desktop app, which loads `.claude/settings.json` (the hooks and `autoCompactWindow`) without
 `tools/context/run`. It compacted, resumed in the same session and verified its checkpoint, through
-the handover-after-compaction path above. The 390k path remains unverified live.
+the handover-after-compaction path above. The forced path (500k) remains unverified live.
 
 The [2026-10-26 OpenCode experiment](../references/opencode-context-qualification.md) exercised a
 real paid DeepSeek V4.1 Flash call with 278,859 input tokens and a native refusal after a tool result
@@ -220,23 +227,23 @@ an isolated profile; it does not enable Æion Template strict mode or qualify ha
 auxiliary-call coverage.
 
 Use `tools/context/run [claude arguments]` for managed interactive/headless runs. It passes
-`--autocompact 340000` and refuses explicit compaction overrides. Hooks are an accidental-behavior guard, not isolation against malicious code that can
+`--autocompact 450000` and refuses explicit compaction overrides. Hooks are an accidental-behavior guard, not isolation against malicious code that can
 edit its own scripts/settings. Raw CLI launches outside the managed entry point are not qualified.
 
 ## One rule, five harnesses
 
-| Harness | Context size it measures | Compaction at 340k |
+| Harness | Context size it measures | Compaction at 450k |
 | --- | --- | --- |
-| Claude Code | the session transcript's last request | native, `autoCompactWindow: 340000` |
-| Codex | the rollout's newest `token_count` after the newest `compacted` record | native at 340000 (`model_auto_compact_token_limit`) with `model_context_window = 500000` (475k effective on compatible models, clamped by Codex to smaller catalog limits); a compaction before the handover owes it after |
+| Claude Code | the session transcript's last request | native, `autoCompactWindow: 450000` |
+| Codex | the rollout's newest `token_count` after the newest `compacted` record | native at 450000 (`model_auto_compact_token_limit`) with `model_context_window = 620000` (589k effective on compatible models, clamped by Codex to smaller catalog limits); a compaction before the handover owes it after |
 | OpenCode | the newest `session.step.ended` tokens (input, output, cache) | the plugin calls `session.compact` |
 | Pi | `ctx.getContextUsage().tokens` | the extension compacts at settlement in TUI/RPC; the RPC headless runner keeps the process alive for that compaction; a one-shot print/JSON run stops cleanly at the gate with the verified handover (1.9.2) |
 | dsh | `ctx.tokenMeter.measure(session).totalTokens` | the plugin compacts before the next step through the root service (headless), or runs `/compact` on idle where the web profile isolates that service inside an agent-preset group |
-| Droid | `lastCallTokenUsage` in `<session_id>.settings.json` beside the transcript | native auto-compaction at 355000 (`compactionTokenLimit` in `.factory/settings.json`) right after the 340k verified handover, resuming automatically via compact `SessionStart`; edits after that handover keep code open, and the resume names the files they changed; a compaction before the handover owes it after, as for Codex |
-| Antigravity | the newest `PLANNER_RESPONSE` (`input_tokens + cache_read_tokens + output_tokens`) after the newest `CHECKPOINT` in `transcriptPath` | adaptive: `tools/agents/run antigravity` sets `AGY_CLI_AUTO_COMPACT_OVERRIDE=340000` for native CLI auto-compaction and enables the hard 340k/390k handover gate (`PreInvocation` notices, `PreToolUse` closure admitting reads/docs/handover/checkpoint and UI status updates, `Stop` one-shot continuation; an unverified `CHECKPOINT` owes closure after). In the Desktop App / IDE (or raw `agy` without an override `<= 390k`), hooks cannot trigger `/compact`, so the 300k/340k/390k notices stay advisory (`compaction_unavailable`) and never stall work waiting for a manual `/compact` |
+| Droid | `lastCallTokenUsage` in `<session_id>.settings.json` beside the transcript | native auto-compaction at 465000 (`compactionTokenLimit` in `.factory/settings.json`) right after the 450k verified handover, resuming automatically via compact `SessionStart`; edits after that handover keep code open, and the resume names the files they changed; a compaction before the handover owes it after, as for Codex |
+| Antigravity | the newest `PLANNER_RESPONSE` (`input_tokens + cache_read_tokens + output_tokens`) after the newest `CHECKPOINT` in `transcriptPath` | adaptive: `tools/agents/run antigravity` sets `AGY_CLI_AUTO_COMPACT_OVERRIDE=450000` for native CLI auto-compaction and enables the hard 450k/500k handover gate (`PreInvocation` notices, `PreToolUse` closure admitting reads/docs/handover/checkpoint and UI status updates, `Stop` one-shot continuation; an unverified `CHECKPOINT` owes closure after). In the Desktop App / IDE (or raw `agy` without an override `<= 500k`), hooks cannot trigger `/compact`, so the 410k/450k/500k notices stay advisory (`compaction_unavailable`) and never stall work waiting for a manual `/compact` |
 
 Droid's own context meter is not that figure. On 2026-11-24 it showed "1.2M of 355K tokens, 338%"
-while `lastCallTokenUsage` stood between 340k and 355k: the 340k alert had fired five minutes
+while `lastCallTokenUsage` stood between 340k and 355k (the thresholds then): the 340k alert had fired five minutes
 before, and the native compaction came two minutes later, at 355k on the same count. Between the
 two compactions 27 screenshots (4.1 million base64 characters) sat in the context; text alone came to
 about 353k tokens, and counting the base64 as text gives about 1.38M, so the meter appears to count
@@ -259,7 +266,7 @@ refused compaction and retries it before every turn, so it would stall: when Cod
 handover is verified (owner decision 2026-10-28), the compaction runs and the session resumes in closure,
 allowed only the handover, `work/current.md`, docs and the checkpoint until the checkpoint passes. A live
 2026-11-02 OpenCode 2.2.0 run compacted at 272k on a two-tool turn; a one-tool turn can miss the
-step-usage event, which arrives after the tool hook. Pi's headless 340k run no longer crashes:
+step-usage event, which arrives after the tool hook. Pi's headless 450k run no longer crashes:
 1.9.2 stops `pi -p` cleanly at the gate with the verified handover, and
 `tools/agents/run pi rpc` compacts at settlement and resumes in one process (live 2026-11-02 at
 288,668 tokens; the TUI path was not re-tested; see [agent compatibility](agent-compatibility.md)).

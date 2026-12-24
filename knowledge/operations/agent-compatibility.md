@@ -80,18 +80,18 @@ with one line naming a missing agent binary and the setup link, exit 1.
 - Keep existing `.claude/skills` as the maintained skill source. Codex discovers symlinked folders
   under `.agents/skills`; OpenCode already discovers the Claude-compatible paths.
 - Codex local trusted projects enable `.codex/config.toml` and `.codex/hooks.json`. `.codex/config.toml`
-  and `tools/agents/run codex` set `model_context_window = 500000` alongside
-  `model_auto_compact_token_limit = 340000`: on compatible models whose catalog default is lower than 340k
-  (such as `gpt-6.3-astra`: 272k default / 258.4k effective / 872k max), 500k raises the effective window
-  to 475k so Æion's 340k and 390k thresholds are reachable, while Codex clamps smaller catalog models and
+  and `tools/agents/run codex` set `model_context_window = 620000` alongside
+  `model_auto_compact_token_limit = 450000`: on compatible models whose catalog default is lower than 450k
+  (such as `gpt-6.3-astra`: 272k default / 258.4k effective / 872k max), 620k raises the effective window
+  to 589k so Æion's 450k and 500k thresholds are reachable, while Codex clamps smaller catalog models and
   unknown models to their native ceiling (verified live on `codex-cli 0.179.0`). Callers on a custom/local
   model whose catalog omits `max_context_window` can override `model_context_window` with `-c`/`--config`
   or in the project's merged `.codex/config.toml`. Codex has no compaction tool and ends its turn on a refused
   compaction, so a compaction that comes before the verified handover runs, and closure is owed right
-  after it. That latch carries `resumed_in_closure` and survives a fall back under 340k; only a
+  after it. That latch carries `resumed_in_closure` and survives a fall back under 450k; only a
   verified handover releases it. Its rollout is not a stable token API.
 - OpenCode 2.1.4+ loads root `opencode.json` and `.opencode/plugins/template/index.js`. The plugin reads each
-  step's tokens (`session.step.ended`) and compacts itself at 340k once the handover is verified. A live
+  step's tokens (`session.step.ended`) and compacts itself at 450k once the handover is verified. A live
   2.2.0 run on 2026-11-02 compacted a 272k step on a turn with two tool calls; a one-tool turn can miss the
   trigger because that event arrives after the tool hook, so the next tool or turn sees it. See
   [the OpenCode integration note](../../.opencode/README.md).
@@ -138,8 +138,8 @@ with one line naming a missing agent binary and the setup link, exit 1.
   the run waits through the settlement compaction and the resumed run, so headless Pi can compact and
   continue without a TUI; a Pi that exits before reading the prompt is one `pi-rpc:` line, exit 1.
   Print/JSON mode still does not compact (see the Pi note).
-  The extension sends `ctx.getContextUsage()` to the shared rule and calls `ctx.compact()` at 340k once
-  the handover is verified; the 340k alert names the checkpoint command, and closure admits a project's
+  The extension sends `ctx.getContextUsage()` to the shared rule and calls `ctx.compact()` at 450k once
+  the handover is verified; the 450k alert names the checkpoint command, and closure admits a project's
   Markdown docs. `agent_before_settle` sends Stop: a sign-off finding becomes a displayed
   `custom_message` entry with `continue: true` (one more request); the hook shows each finding once, so
   the next settlement passes. A terminal stop (`continue: false`: a stopped run, invalid or unavailable
@@ -177,7 +177,7 @@ with one line naming a missing agent binary and the setup link, exit 1.
 - Both adapters enforce supported Bash/path refusals, edit feedback and a verified handover,
   and a Pi compaction the checkpoint did not verify still runs and owes that closure after it
   instead of trapping the session at its window; the first refused compaction creates the skeleton to fill.
-  Native token stops and strict pre-request 390k admission are unqualified.
+  Native token stops and strict pre-request 500k admission are unqualified.
 - dsh (DeepSeek Harness, `dsh` 0.2.1+) reads `AGENTS.md`/`CLAUDE.md` and `.agents/skills` natively. It
   loads project plugins only from a patch: `tools/agents/run dsh [web|headless]` passes
   `--patch .dsh/template.patch.yml`, which loads `.dsh/plugins/template/index.js` (the guards) and
@@ -244,21 +244,21 @@ with one line naming a missing agent binary and the setup link, exit 1.
   and output tokens) in `<session_id>.settings.json` beside the hook's `transcript_path`
   (`~/.factory/sessions/<project>/<session_id>.jsonl`, live 2026-11-23). That file is Droid's own
   session record, not a documented API: another session's file or a symlink is refused, and a missing
-  or half-written one keeps the last count. Droid then shares the 340k/390k rule. At 340k code is
+  or half-written one keeps the last count. Droid then shares the 450k/500k rule. At 450k code is
   frozen; Stop asks Droid once (`decision: block`) to write the handover and verify the checkpoint, and
   a second Stop (`stop_hook_active`) hands the turn back with the reason. Once the handover verifies,
-  Stop allows the turn to continue into Droid's native auto-compaction (`compactionTokenLimit: 355000`
+  Stop allows the turn to continue into Droid's native auto-compaction (`compactionTokenLimit: 465000`
   in `.factory/settings.json`), which compacts mid-turn and injects an auto-resume directive on compact
   `SessionStart` so Droid reads the handover and continues without manual `/compact`. Edits after that
-  verification keep code open until the compaction, whoever made them: the receipt records the 340k
+  verification keep code open until the compaction, whoever made them: the receipt records the 450k
   closure it was taken in, and the handover must stay complete. That compaction owes no closure, and
-  its compact `SessionStart` names the files changed since the receipt; 390k keeps the strict receipt. A compaction
+  its compact `SessionStart` names the files changed since the receipt; 500k keeps the strict receipt. A compaction
   before a verified handover runs, whether automatic (Droid cannot refuse it) or a manual `/compact`
   (the owner's call, as in Claude), and its compact SessionStart then allows only closure (handover,
   `work/current.md`, docs, checkpoint) until the checkpoint passes. Closure judges the calls made
   inside Droid's `Script`, each of which reaches the adapter on its own PreToolUse: the `Script`
   wrapper, `WaitForScript` and `TodoWrite` pass, and a subagent (`Task`) stays closed.
-  A Droid subagent is a session of its own, with its own 340k closure: a resumed subagent was
+  A Droid subagent is a session of its own, with its own 450k closure: a resumed subagent was
   refused before its first edit because its earlier context already counted. Give each subagent one
   fresh task of bounded size (a page, one refactor step), never resume a large one, and verify each
   slice from the parent (an adopter's session, 2026-11-26).
@@ -282,20 +282,20 @@ with one line naming a missing agent binary and the setup link, exit 1.
   SessionStart (fired once when a conversation starts; its handler listed directly under the event,
   as PreInvocation's and Stop's are) still runs `session-start.py` and the doc gate for their side effects, but answers
   `{"injectSteps": [{"systemMessage": {"systemMessage": ...}}]}` with the profile sentence (naming the
-  340k/390k handover path, checkpoint key and `/compact`), in the
+  450k/500k handover path, checkpoint key and `/compact`), in the
   factory profile the receipt and `tools/aeion-settings sign-off <session> --run` for the key that Stop's
   receipt is written under, and a pointer to read `git status`, `git log -5 --oneline`, `work/current.md`
   and `tools/repo-health/repo-health` as data; it mints no nonce. PreInvocation reads the live context size
   from `transcriptPath` (a bounded tail of `transcript.jsonl` / `transcript_full.jsonl`: `input_tokens +
   cache_read_tokens + output_tokens` on the newest `PLANNER_RESPONSE` after the newest `CHECKPOINT`, which
   resets usage to 0; symlinks, malformed records and foreign conversation UUID paths are refused) and injects
-  AEI-24-safe 300k/340k/390k notices once per threshold via `injectSteps[].systemMessage`. Enforcement is
-  adaptive: in managed CLI runs (`tools/agents/run antigravity`, where `AGY_CLI_AUTO_COMPACT_OVERRIDE=340000`
-  is set and `<= 390k`), native auto-compaction runs at 340k and `PreToolUse` enforces closure at 340k/390k
+  AEI-24-safe 410k/450k/500k notices once per threshold via `injectSteps[].systemMessage`. Enforcement is
+  adaptive: in managed CLI runs (`tools/agents/run antigravity`, where `AGY_CLI_AUTO_COMPACT_OVERRIDE=450000`
+  is set and `<= 500k`), native auto-compaction runs at 450k and `PreToolUse` enforces closure at 450k/500k
   (`decision: deny` on code edits, `decision: allow` on reads, docs, handover, checkpoint and UI progress tools
   `update_focus`/`update_steps`), with `Stop` continuing once until verified and an unverified `CHECKPOINT`
-  owing `closure_owed` after. In the Desktop App / IDE (or raw `agy` without an override `<= 390k`), hooks
-  cannot trigger `/compact` programmatically, so the adapter marks `compaction_unavailable` and keeps 300k/340k/390k
+  owing `closure_owed` after. In the Desktop App / IDE (or raw `agy` without an override `<= 500k`), hooks
+  cannot trigger `/compact` programmatically, so the adapter marks `compaction_unavailable` and keeps 410k/450k/500k
   advisory: the handover skeleton and notices are emitted without blocking code edits or stalling on manual
   `/compact`, and native `CHECKPOINT` recovery returns cleanly to `RUNNING` without latching `closure_owed`.
   Stop runs the context-closure check (when hard-gated) and the sign-off; in the factory profile its receipt is written on every Stop. Antigravity keeps working only on
@@ -334,11 +334,11 @@ with one line naming a missing agent binary and the setup link, exit 1.
   explicit `{"decision": "allow"}` or `{"decision": "deny", "reason": ...}`, since Antigravity
   reads an empty answer as a refusal. Unverified until a live run: whether that `allow` also
   skips Antigravity's own approval prompt (a `run_command` with `SafeToAutoRun: false`); until
-  then, assume it may. `tools/agents/run antigravity` sets `AGY_CLI_AUTO_COMPACT_OVERRIDE=340000`
-  for managed `agy` CLI launches (native auto-compaction + hard 340k/390k closure gate); the desktop IDE
-  and bare `agy` launches receive advisory 300k/340k/390k handover notices without blocking until native
+  then, assume it may. `tools/agents/run antigravity` sets `AGY_CLI_AUTO_COMPACT_OVERRIDE=450000`
+  for managed `agy` CLI launches (native auto-compaction + hard 450k/500k closure gate); the desktop IDE
+  and bare `agy` launches receive advisory 410k/450k/500k handover notices without blocking until native
   compaction runs.
-- Grok loads `AGENTS.md`, `CLAUDE.md` and the skill folders, and also `.claude/settings.json`. The Claude budget hook returns an empty object for a `hookEventName` envelope or a `chat_history.jsonl` or `updates.jsonl` transcript and does not latch STOPPED. Guards run from `.grok/hooks/template.json`: `run_terminal_command`, `read_file` (`target_file`), `search_replace`, `write`, `grep` and `list_dir` (`target_directory`) map onto the shared guards; an unknown tool with a `command` string is a shell call. `signals.json` beside `updates.jsonl` or `chat_history.jsonl` supplies the 340k/390k size as `contextTokensUsed` (it falls after compaction; missing is unmeasured, zero is a real reading). `usage.json` in that directory is the billed ledger and is not the context size. `SessionStart` uses `systemMessage`; Grok's hook reference (docs.grok.com/build/features/hooks, checked 2026-12-14) documents no `systemMessage` and ignores a passive event's stdout, so it is not a documented system message to the model and still carries the start context (unverified live). `PreCompact` cannot be refused; `PostCompact` resumes in closure when the handover was not verified. Not live-qualified.
+- Grok loads `AGENTS.md`, `CLAUDE.md` and the skill folders, and also `.claude/settings.json`. The Claude budget hook returns an empty object for a `hookEventName` envelope or a `chat_history.jsonl` or `updates.jsonl` transcript and does not latch STOPPED. Guards run from `.grok/hooks/template.json`: `run_terminal_command`, `read_file` (`target_file`), `search_replace`, `write`, `grep` and `list_dir` (`target_directory`) map onto the shared guards; an unknown tool with a `command` string is a shell call. `signals.json` beside `updates.jsonl` or `chat_history.jsonl` supplies the 450k/500k size as `contextTokensUsed` (it falls after compaction; missing is unmeasured, zero is a real reading). `usage.json` in that directory is the billed ledger and is not the context size. `SessionStart` uses `systemMessage`; Grok's hook reference (docs.grok.com/build/features/hooks, checked 2026-12-14) documents no `systemMessage` and ignores a passive event's stdout, so it is not a documented system message to the model and still carries the start context (unverified live). `PreCompact` cannot be refused; `PostCompact` resumes in closure when the handover was not verified. Not live-qualified.
 - Managed CLI launchers enter the repository root and start the agent with its adapter; they
   install nothing, because installing needs the user's yes.
 - Raw command/MCP paths, host-managed/cloud orchestration and deliberate local modification are
@@ -569,7 +569,7 @@ Real model-driven qualification is separate: it must show actual file changes an
 native guard denial in a disposable repository, not merely an agent's completion statement.
 The [dated OpenCode experiment](../references/opencode-context-qualification.md) covers a native
 278k-input call and refusal of an over-budget tool continuation in an isolated primary-HTTP profile.
-No full 340k handover/compaction cycle or absolute Æion Template admission ceiling is claimed. Local hook failures
+No full 450k handover/compaction cycle or absolute Æion Template admission ceiling is claimed. Local hook failures
 can be advisory in some native events; retain native sandbox/permissions and check actual dispatch.
 Hosted/cloud orchestration and optional scheduled native actions require separate qualification.
 
@@ -603,9 +603,9 @@ does not fire PostToolUse for those inner calls, so the adapter records the docs
 writes at its PreToolUse, once every guard let it through; with the gate in `enforce`, docs read
 inside a `Script` then opened an edit of `tools/context/budget.py` (live, the same day). Edit
 feedback (`after-edit`) and the edited-file list for sign-off are still lost for inner edits. On
-2026-11-24 a live session latched at 340k (352,935 tokens) and wrote and verified its handover inside
+2026-11-24 a live session latched at 340k (352,935 tokens, the threshold then) and wrote and verified its handover inside
 `Script`; its next code edit froze code again, because the receipt pins the whole tree, and a
-parallel session's edits did the same. A handover verified inside the 340k closure now keeps code
+parallel session's edits did the same. A handover verified inside the 450k closure now keeps code
 open until the compaction. On 2026-11-24 a live transcript showed two native compactions, each a few
 minutes after a 340k alert, with the user's and the project's `compactionTokenLimit` both at 355000;
 which of the two Droid reads is still not witnessed. Droid's context meter read 338% between them,
