@@ -775,18 +775,31 @@ def handle(root, provider, event):
                 budget.atomic(file, json.dumps(state, sort_keys=True) + '\n')
                 return {'systemMessage': f'Æion Template: compaction before a verified handover; after it, write '
                                          f'{handover.relative_to(root)} and verify the checkpoint before any other work.'}
+            if provider == 'opencode' and not budget.ready(root, session, state):
+                # OpenCode compacts by itself at 85% of the input window, often before 450k. A refusal fails the step
+                # and every prompt after it, so the compaction always runs and its closure is owed after it. OpenCode
+                # sends no compact SessionStart, so the epoch starts here, editable: frozen code over a check that
+                # already failed is the deadlock the 500k stopgap exists to prevent.
+                budget.ensure_handover(root, session)
+                stale = state.get('checkpoint') and not budget.handover_faults(handover)
+                state.pop('checkpoint', None)
+                state.pop('observed_tokens', None)
+                state['closure_owed'] = 'due'
+                state['closure_notice'] = True
+                state['epoch'] += 1
+                state['state'] = 'RECOVERING'
+                budget.atomic(file, json.dumps(state, sort_keys=True) + '\n')
+                why = ('was verified and the tree moved since; compacting now, and the closure stays owed until a fresh '
+                       'checkpoint' if stale else 'is not verified; compacting now, and the closure stays owed until it is '
+                       'filled and its checkpoint verified')
+                return {'systemMessage': f'Æion Template: {handover.relative_to(root)} {why}: '
+                                         + budget.checkpoint_command(root, session)}
             if not budget.ready(root, session, state):
                 budget.ensure_handover(root, session)
                 if state['state'] == 'COMPACT_REQUIRED':
                     # 500k stopgap: code is frozen here, so a check that failed before this session could be neither
                     # verified nor repaired. The compaction runs, the epoch stays editable, and the debt stays owed.
                     state['closure_owed'] = 'due'
-                    # OpenCode sends no compact SessionStart, so this allowed compaction starts its own epoch.
-                    if provider == 'opencode':
-                        state.pop('checkpoint', None)
-                        state.pop('observed_tokens', None)
-                        state['epoch'] += 1
-                        state['state'] = 'RECOVERING'
                     budget.atomic(file, json.dumps(state, sort_keys=True) + '\n')
                     return {'systemMessage': f'Æion Template {budget.LIMIT_K}: compacting before a verified checkpoint; the closure '
                                              f'stays owed until the failing check is fixed and '
@@ -798,12 +811,6 @@ def handle(root, provider, event):
                     # here left a routine edit blocking compaction. Compact, keep the debt, and let Stop refuse
                     # until a fresh receipt settles it; an incomplete handover still refuses below.
                     state['closure_owed'] = 'due'
-                    # OpenCode sends no compact SessionStart, so this allowed compaction starts its own epoch.
-                    if provider == 'opencode':
-                        state.pop('checkpoint', None)
-                        state.pop('observed_tokens', None)
-                        state['epoch'] += 1
-                        state['state'] = 'RECOVERING'
                     budget.atomic(file, json.dumps(state, sort_keys=True) + '\n')
                     return {'systemMessage': f'Æion Template {budget.WARN_K}: {handover.relative_to(root)} was verified and the '
                                              f'tree moved since; compacting now, and the closure stays owed until a '
@@ -818,6 +825,7 @@ def handle(root, provider, event):
                 budget.atomic(file, json.dumps(state, sort_keys=True) + '\n')
             # OpenCode sends no compact SessionStart, so the verified compaction itself ends the closure.
             if provider == 'opencode':
+                state.pop('closure_notice', None)
                 state.pop('checkpoint', None)
                 state.pop('observed_tokens', None)
                 state['epoch'] += 1
@@ -825,6 +833,7 @@ def handle(root, provider, event):
                 budget.atomic(file, json.dumps(state, sort_keys=True) + '\n')
             return {'systemMessage': f'Æion Template verified handover: {handover.relative_to(root)}'}
         measured = {}
+        owed_notice = None
         context_reason = None
         if provider in MEASURED and name in {'PreToolUse', 'PostToolUse', 'Stop', 'PreInvocation'}:
             usage = observed_usage(provider, event)
@@ -841,6 +850,14 @@ def handle(root, provider, event):
                     for field in ('checkpoint', 'warning_pending', 'resumed_in_closure'):
                         state.pop(field, None)
                     state['state'] = 'RUNNING'
+            # OpenCode's compaction message reaches only the summary request, and it has no Stop callback: the first tool
+            # result after that compaction tells the agent, once, unless the debt was settled in the meantime.
+            if state.get('closure_owed') != 'due':
+                state.pop('closure_notice', None)
+            elif name == 'PostToolUse' and state.pop('closure_notice', None):
+                owed_notice = (f'Æion Template: OpenCode compacted this session, or is about to, without a handover verified '
+                               f'for the current tree. Closure is owed now: complete {handover.relative_to(root)}, then '
+                               f'verify the checkpoint: ' + budget.checkpoint_command(root, session))
             # Closure judges a file edit by `file_path`; native tools name it `path`, `filePath` or a patch header.
             call = normalized
             if name == 'PreToolUse' and event.get('tool_name') in {'Edit', 'Write', 'apply_patch'}:
@@ -980,7 +997,7 @@ def handle(root, provider, event):
         remember_before_call(root, normalized, event, provider, measured)
         return alert({}, measured)
     if name == 'PostToolUse':
-        messages = [measured['systemMessage']] if measured.get('systemMessage') else []
+        messages = [text for text in (owed_notice, measured.get('systemMessage')) if text]
         edited = edit_paths(event, provider) if event.get('tool_name') in {'apply_patch', 'Edit', 'Write'} else []
         for raw in edited:
             path = Path(raw)

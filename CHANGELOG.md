@@ -9,7 +9,10 @@ dates them at release time. Spec: knowledge/policies/engineering.md
 - Changed: the context rule moves to 450k/500k (was 340k/390k) in every harness, with the notice at 410k: the
   handover and compaction at 450k, both forced at 500k. Native windows follow: Claude Code and Codex compact
   at 450k, Droid at 465k, Antigravity's managed launch at 450k. Codex declares a 620k context window (was 500k), so
-  500k stays inside its 589k effective window.
+  500k stays inside its 589k effective window. OpenCode's own compaction, at 85% of the input window and so often
+  before 450k, is no longer refused without a verified handover, which failed the step and every prompt after it: it
+  runs, and the next tool result asks once for the handover and checkpoint it owes. Its plugin also reads the end or
+  failure of a compaction, so one that finishes without the hook no longer stops later ones.
 
 ## [4.7.7] - 2026-12-23
 

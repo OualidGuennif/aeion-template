@@ -202,10 +202,12 @@ usage is denied from the 21st call. A PostToolUse warning from the prompt-defens
 context and changes no budget decision. Invalid complete records remain terminal: that is an
 integrity failure, not a size. A `compact_boundary` or compact SessionStart clears the
 old observation and ends a 450k or 500k closure. Smaller model windows retain
-their native earlier limit. The guard does not expand a model's capacity. On the native path (dsh and
-OpenCode), `PreCompact` makes the same stale-receipt exception as the Claude hook: a complete handover
+their native earlier limit. The guard does not expand a model's capacity. On dsh's native
+path, `PreCompact` makes the same stale-receipt exception as the Claude hook: a complete handover
 that verified before an edit may compact and keeps `closure_owed = due`; a missing receipt or an
-incomplete handover is still refused. Pi reaches that hook only for its own window compaction
+incomplete handover is still refused. OpenCode is never refused: with no receipt, a stale one or an
+incomplete handover, at any size, the compaction runs, the session resumes editable and
+`closure_owed = due`. Pi reaches that hook only for its own window compaction
 (`native`), which a refusal would cancel, so it compacts regardless and owes the handover and
 checkpoint in the new epoch, as Codex and Droid do.
 
@@ -236,7 +238,7 @@ edit its own scripts/settings. Raw CLI launches outside the managed entry point 
 | --- | --- | --- |
 | Claude Code | the session transcript's last request | native, `autoCompactWindow: 450000` |
 | Codex | the rollout's newest `token_count` after the newest `compacted` record | native at 450000 (`model_auto_compact_token_limit`) with `model_context_window = 620000` (589k effective on compatible models, clamped by Codex to smaller catalog limits); a compaction before the handover owes it after |
-| OpenCode | the newest `session.step.ended` tokens (input, output, cache) | the plugin calls `session.compact` |
+| OpenCode | the newest `session.step.ended` tokens (input, output, cache) | the plugin calls `session.compact`; OpenCode's own compaction, at 85% of the input window, is never refused and owes the handover after it (below) |
 | Pi | `ctx.getContextUsage().tokens` | the extension compacts at settlement in TUI/RPC; the RPC headless runner keeps the process alive for that compaction; a one-shot print/JSON run stops cleanly at the gate with the verified handover (1.9.2) |
 | dsh | `ctx.tokenMeter.measure(session).totalTokens` | the plugin compacts before the next step through the root service (headless), or runs `/compact` on idle where the web profile isolates that service inside an agent-preset group |
 | Droid | `lastCallTokenUsage` in `<session_id>.settings.json` beside the transcript | native auto-compaction at 465000 (`compactionTokenLimit` in `.factory/settings.json`) right after the 450k verified handover, resuming automatically via compact `SessionStart`; edits after that handover keep code open, and the resume names the files they changed; a compaction before the handover owes it after, as for Codex |
@@ -258,7 +260,20 @@ is verified, so the context never waits for the model window. OpenCode did so li
 compacts at settlement when the run is interactive or driven through `tools/agents/run pi rpc`; a
 one-shot print run stops cleanly at the gate instead (1.9.2). Pi never cancels its own compaction at
 the model window: it runs and the closure is owed after it. OpenCode sends no compact SessionStart, so
-its allowed compaction itself ends the closure (state RECOVERING, usage cleared). dsh web runs
+its compaction itself starts the new epoch (state RECOVERING, usage cleared).
+
+OpenCode also compacts by itself, by default at 85% of the model's input window, and a refusal there
+fails the step and every prompt after it, so its compaction always runs. OpenCode 2.6.7 caps 1M Claude
+models at a 432k window (compaction at 367k) and most GPT-6.1 and later models, with a ChatGPT sign-in or
+in the Sol and Terra lines, at 500k of input (425k): on these the 450k rule is not reached and the closure
+comes after the compaction. The first tool result after it names the handover and the checkpoint command,
+once, unless the debt was settled first. OpenCode has no Stop callback here, so that debt is asked for, not
+enforced at the end of a turn. OpenCode also runs the compaction hook for a summary it writes in the
+background, up to 60k tokens early, and swaps it in later without calling the hook: the size measured in between
+follows the normal rule, and the plugin reads `session.compaction.ended` and `session.compaction.failed`
+to know that a compaction is over. This paragraph was read in the OpenCode source (2026-12-24), not measured live.
+
+dsh web runs
 `/compact` once the agent is idle, so its gate holds like the others; a hard gate owes one verified
 handover and stops denying once the receipt matches, so a compaction that never lands cannot hold
 the session. A profile with no compaction service gets the advisory gate. Codex ends its turn on a
