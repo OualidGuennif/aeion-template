@@ -47,14 +47,26 @@ function contextTokens(tokens) {
   return [tokens.input, tokens.output, cache.read, cache.write].reduce((sum, value) => sum + (Number.isInteger(value) ? value : 0), 0);
 }
 
+const EVENTS = ['session.step.ended', 'session.compaction.ended', 'session.compaction.failed'];
+
 // OpenCode reports each step's tokens when the step ends; the newest one is the session's context size.
-async function measure(ctx, usage) {
+async function measure(ctx, usage, compacting) {
   try {
-    for await (const event of ctx.event.subscribe({ types: ['session.step.ended'] })) {
-      if (event.data?.sessionID && event.data.tokens) usage.set(event.data.sessionID, contextTokens(event.data.tokens));
+    for await (const event of ctx.event.subscribe({ types: EVENTS })) {
+      const session = event.data?.sessionID;
+      if (!session) continue;
+      if (event.type === 'session.step.ended') {
+        if (event.data.tokens) usage.set(session, contextTokens(event.data.tokens));
+        continue;
+      }
+      // OpenCode swaps in a summary it wrote in the background without calling the compaction hook, so the end of
+      // the compaction releases the session too. Its tokens are the summary's cost, not the context size: 0 stands
+      // for "compacted, not measured yet".
+      compacting.delete(session);
+      if (event.type === 'session.compaction.ended') usage.set(session, 0);
     }
   } catch {
-    // Without the stream the shared rule keeps the last count, and native compaction still needs a verified handover.
+    // Without the stream the shared rule keeps the last count, and OpenCode still compacts at its own ceiling.
   }
 }
 
@@ -63,7 +75,7 @@ export default {
   async setup(ctx) {
     const usage = new Map();
     const compacting = new Set();
-    if (ctx.event?.subscribe) measure(ctx, usage);
+    if (ctx.event?.subscribe) measure(ctx, usage, compacting);
     await ctx.session.hook('prompt', async (event) => {
       const { reason } = invoke({ session_id: event.sessionID, hook_event_name: 'SessionStart', source: 'startup' });
       if (reason) throw new Error(reason);
@@ -75,8 +87,9 @@ export default {
     await ctx.tool.hook('execute.after', async (event) => {
       if (event.status !== 'completed') return;
       const { reason, output } = invoke(toolEvent(event, 'PostToolUse', usage, event.result));
-      // A verified handover past 450k compacts now, not when the model window is nearly full.
-      if (output.aeion?.compact && !compacting.has(event.sessionID)) {
+      // A verified handover past 450k compacts now, not when the model window is nearly full. A session compacted
+      // since its last count waits for the next one, or the hook's older count would compact it twice.
+      if (output.aeion?.compact && usage.get(event.sessionID) !== 0 && !compacting.has(event.sessionID)) {
         compacting.add(event.sessionID);
         await ctx.session.compact({ sessionID: event.sessionID });
       }

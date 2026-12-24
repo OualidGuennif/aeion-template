@@ -201,8 +201,8 @@ class HookTests(unittest.TestCase):
             self.call('opencode',tool_name='Grep',tool_input={'pattern':'x','path':'.','include':1})
 
     def test_before_compaction_refuses_missing_and_changed_checkpoint(self):
-        # Codex instead compacts and owes the closure after it (owner decision, tested below).
-        for provider in ('opencode','pi'):
+        # Codex and OpenCode instead compact and owe the closure after it (tested below).
+        for provider in ('dsh','pi'):
             key=hook.key(provider,self.event)
             self.call(provider)
             self.assertFalse(hook.budget.handover_path(self.root,key).exists())
@@ -317,8 +317,8 @@ class HookTests(unittest.TestCase):
             native = {'tool_name': 'Write', 'tool_input': {'path': str(handover.relative_to(self.root)), 'content': 'x'}}
             self.assertFalse(denied(self.measure(provider, 450_000, **native)), provider)
             early = self.measure(provider, 450_000, hook_event_name='PreCompact')
-            # Codex would stall on a refusal, so it compacts and owes the closure; the others refuse.
-            if provider == 'codex':
+            # Codex and OpenCode would stall on a refusal, so they compact and owe the closure; Pi refuses.
+            if provider in {'codex', 'opencode'}:
                 self.assertNotIn('continue', early)
             else:
                 self.assertFalse(early['continue'], provider)
@@ -489,8 +489,86 @@ class HookTests(unittest.TestCase):
         hook.budget.atomic(state_file, json.dumps(state))
         self.assertFalse(denied(self.measure('codex', 20_000, **edit)))
         self.assertEqual(json.loads(state_file.read_text())['state'], 'RUNNING')
-        # Every other harness still refuses a compaction without a verified handover.
-        self.assertFalse(self.measure('opencode', 231_000, hook_event_name='PreCompact')['continue'])
+        # A harness whose refusal stalls nothing still refuses a compaction without a verified handover.
+        self.assertFalse(self.measure('dsh', 231_000, hook_event_name='PreCompact')['continue'])
+
+    def opencode(self):
+        """The OpenCode session `measure` drives: its key, its state reader and an edit of a code file."""
+        session = hook.key('opencode', {'session_id': 'context-opencode'})
+        state = lambda: json.loads((self.root / '.aeion/context' / f'{session}.json').read_text())
+        return session, state, {'tool_name': 'Edit', 'tool_input': {'file_path': str(self.root / 'src.py')}}
+
+    def verify_opencode(self, session):
+        """Fill the handover and take a real receipt, with the checks stubbed."""
+        hook.budget.handover_path(self.root, session).write_text(
+            ''.join(f'## {heading}\nEvidence\n' for heading in hook.budget.HEADINGS))
+        with patch.object(hook.budget, 'CHECKS', ((sys.executable, '-c', 'pass'),)), \
+                patch.object(hook.budget, 'git_active', lambda root: False):
+            hook.budget.checkpoint(self.root, session, None)
+
+    def test_opencode_never_has_its_own_compaction_refused(self):
+        # OpenCode compacts at 85% of the input window, often before the 450k alert, and a refusal fails the step and
+        # every prompt after it. Whatever the size, the compaction runs and its closure is owed after it.
+        session, state, edit = self.opencode()
+        denied = lambda result: result.get('hookSpecificOutput', {}).get('permissionDecision') == 'deny'
+        for epoch, tokens in enumerate((231_000, 367_200, 425_000, 435_200, 450_000), 1):
+            with self.subTest(tokens=tokens):
+                self.measure('opencode', tokens, **edit)
+                result = self.measure('opencode', tokens, hook_event_name='PreCompact')
+                self.assertNotIn('continue', result)
+                self.assertIn(f'work/handovers/{session}.md', result['systemMessage'])
+                self.assertIn(f'checkpoint --session {session}', result['systemMessage'])
+                self.assertNotIn('500k', result['systemMessage'])
+                self.assertEqual((state()['state'], state()['closure_owed'], state()['epoch']), ('RECOVERING', 'due', epoch))
+                self.assertNotIn('observed_tokens', state())
+                self.assertFalse(denied(self.measure('opencode', 1_000, **edit)))
+
+    def test_opencode_still_measures_normally_after_a_background_summary(self):
+        # The hook also runs for a background summary, up to 60k tokens before the compaction lands: the context is
+        # still large then, so the next count decides, as in any other epoch.
+        session, state, edit = self.opencode()
+        denied = lambda result: result.get('hookSpecificOutput', {}).get('permissionDecision') == 'deny'
+        self.measure('opencode', 440_000, hook_event_name='PreCompact')
+        self.assertFalse(denied(self.measure('opencode', 449_999, **edit)))
+        self.assertTrue(denied(self.measure('opencode', 450_000, **edit)))
+        self.assertEqual(state()['state'], 'HANDOVER_REQUIRED')
+
+    def test_opencode_tells_the_agent_once_that_the_closure_is_owed(self):
+        # The compaction message only reaches the summary request, and OpenCode has no Stop callback: the first tool
+        # result after it carries the debt, once.
+        session, state, edit = self.opencode()
+        after = lambda: self.measure('opencode', 1_000, hook_event_name='PostToolUse').get(
+            'hookSpecificOutput', {}).get('additionalContext', '')
+        self.assertNotIn('checkpoint --session', after())
+        self.measure('opencode', 367_200, hook_event_name='PreCompact')
+        # A call before the first result does not consume it, and neither does a restart between them.
+        self.measure('opencode', 1_000, **edit)
+        self.call('opencode', session_id='context-opencode', hook_event_name='SessionStart', source='startup')
+        told = after()
+        self.assertIn(f'work/handovers/{session}.md', told)
+        self.assertIn(f'checkpoint --session {session}', told)
+        self.assertNotIn('checkpoint --session', after())
+        self.assertEqual(state()['closure_owed'], 'due')
+        self.verify_opencode(session)
+        self.measure('opencode', 1_000, **edit)
+        self.assertNotIn('closure_owed', state())
+
+    def test_opencode_says_nothing_once_the_debt_is_settled_or_was_never_owed(self):
+        session, state, edit = self.opencode()
+        after = lambda: self.measure('opencode', 1_000, hook_event_name='PostToolUse').get(
+            'hookSpecificOutput', {}).get('additionalContext', '')
+        # Settled before the first tool result.
+        self.measure('opencode', 367_200, hook_event_name='PreCompact')
+        self.verify_opencode(session)
+        self.assertNotIn('checkpoint --session', after())
+        self.assertNotIn('closure_owed', state())
+        # A second compaction finds a verified receipt before the first one's notice was delivered.
+        self.measure('opencode', 367_200, hook_event_name='PreCompact')
+        self.verify_opencode(session)
+        self.assertIn('verified handover:', self.measure('opencode', 367_200, hook_event_name='PreCompact')['systemMessage'])
+        self.assertNotIn('closure_owed', state())
+        self.assertNotIn('checkpoint --session', after())
+        self.assertNotIn('closure_notice', state())
 
     def test_a_verified_handover_above_450k_keeps_its_receipt_for_the_compaction(self):
         session = hook.key('dsh', {'session_id': 'context-dsh'})
