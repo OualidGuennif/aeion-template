@@ -6,6 +6,8 @@ dates them at release time. Spec: knowledge/policies/engineering.md
 
 ## [Unreleased]
 
+## [4.8.0] - 2026-12-24
+
 - Changed: the context rule moves to 450k/500k (was 340k/390k) in every harness, with the notice at 410k: the
   handover and compaction at 450k, both forced at 500k. Native windows follow: Claude Code and Codex compact
   at 450k, Droid at 465k, Antigravity's managed launch at 450k. Codex declares a 620k context window (was 500k), so
