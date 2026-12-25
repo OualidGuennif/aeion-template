@@ -258,4 +258,4 @@ Until the agent has read both in the current session, and again after a compacti
 Æion Template works on its own. Optional [Æion modules](https://github.com/OualidGuennif/aeion-spaceship/blob/main/docs/modules.md)
 cover security, audit, observability and integration.
 
-[MIT license](LICENSE) · [Credits](CREDITS.md) · [Security](SECURITY.md)
+[Contributing](CONTRIBUTING.md) · [Security](SECURITY.md) · [Credits](CREDITS.md) · [MIT license](LICENSE)

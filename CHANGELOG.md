@@ -11,6 +11,7 @@ dates them at release time. Spec: knowledge/policies/engineering.md
   `--new-project` adds the adapt task without dropping yours. A `develop` push that changes only that file no longer
   skips the review. **In a project that tracks it:** copy the file aside in every clone first, since pulling the commit
   that untracks it deletes it there; then run `git rm --cached work/current.md` and commit.
+- Added: `CONTRIBUTING.md`, issue forms and a pull request template, and `SECURITY.md` names a real private channel.
 - Docs: Agent compatibility no longer calls Devin, Droid and Antigravity untested: the owner uses them and Grok with the
   template and reports no bug (2026-12-25). The README says so, and drops its link to `aeion-core`.
 

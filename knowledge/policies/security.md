@@ -261,7 +261,7 @@ program, no remote but `origin`, no forced add; no raw API, no other repository,
 only from `.aeion/loop-bodies/`, no readiness or high-severity label, no comment thread read (pull
 request review comments excepted for `middle` and `retro`), CI runs only through fixed JSON fields.
 The jobs that read outside text and publish (`middle`, `outer`, `docs`, `security`, `watch`, the CI
-`review`) read no ignored or local-state file: `.aeion/`, `work/handovers/`, `*.sqlite*`,
+`review`) read no ignored or local-state file: `.aeion/`, `work/`, `*.sqlite*`,
 `tools/evals/results.jsonl` (by name, so a project whose `.gitignore` lacks it still refuses it, and no
 Grep of a folder holding it unignored), whatever `git check-ignore` reports, nor list one with a Glob pattern.
 A Grep `glob` reaches ripgrep as `--glob`, which wins over `.gitignore`: a Grep of a folder is refused
