@@ -16,7 +16,9 @@ dates them at release time. Spec: knowledge/policies/engineering.md
 - Added: `tools/framework/serve check|up|down` serves a project's own `spec/spec.json` with aeion-framework in Docker, on
   this machine only. The tested framework release is now 1.1.11.
 - Changed: a shorter README with a demo; its reference tables moved to the setups, the architecture and `command.md`.
-- Fixed: an agent can look at a screenshot over 64 KiB; the intake guard sized pictures as if they were text.
+- Fixed: an agent can look at a screenshot over 64 KiB, except in Droid, which resends it whole; the intake guard sized
+  pictures as if they were text.
+- Added: a test that every command, action and section the public docs name exists.
 - Fixed: `command.md` named `tools/aeion-settings show`, which does not exist, and left out four skills.
 - Removed: the `docs/` folder. Its slides described an older workflow; the Superpowers license notice it held is now in
   `CREDITS.md`. An update leaves a project's own `docs/` files alone.

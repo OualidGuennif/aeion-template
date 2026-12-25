@@ -433,7 +433,7 @@ with tempfile.TemporaryDirectory() as wt_tmp:
                 ["git", "-C", str(wt_main), "worktree", "add", "-q", "--detach", str(wt_link)]):
         subprocess.run(cmd, check=True, env={**os.environ, **_g})
     (wt_link / ".claude/hooks").mkdir(parents=True)
-    for fn in ("guard-path.py", "secret_names.py"):
+    for fn in ("guard-path.py", "secret_names.py", "project_files.py"):
         shutil.copy2(HOOKS / fn, wt_link / ".claude/hooks" / fn)
     _slug = lambda p: Path.home().resolve() / ".claude/projects" / "".join(c if c.isalnum() or c == "-" else "-" for c in str(p))
     _run_wt = lambda t, fp, lp: subprocess.run([sys.executable, str(wt_link / ".claude/hooks/guard-path.py")],

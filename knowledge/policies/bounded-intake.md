@@ -47,8 +47,9 @@ context: on 2026-11-24, previews of 18 to 57 KB on disk arrived as 52 to 152 KB 
 size check never applied, and every image is resent with each later call. A Droid session therefore
 admits at most **4 image Reads** (`.png`, `.jpg`, `.jpeg`, `.gif`, `.webp`) per context epoch; the
 count restarts with the epoch at the compact `SessionStart`. A read that another guard or the
-context gate refused is not counted. In every harness a Read of an image of at most 5 MiB passes the size check: a
-picture costs what it shows, not its bytes, and the [UI policy](ui-ux.md) asks for rendered screens.
+context gate refused is not counted, and one over 64 KiB is refused. In the other harnesses a Read of an image of at
+most 5 MiB passes the size check: a picture costs what it shows, not its bytes, and the [UI policy](ui-ux.md) asks for
+rendered screens.
 
 ## Outputs and refusals
 

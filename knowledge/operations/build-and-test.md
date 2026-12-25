@@ -57,6 +57,7 @@ CI action revisions are pinned to upstream commit SHAs; review upstream changes 
 | Knowledge freshness | `tools/knowledge/stale`: a `review_after` date that has passed | the root |
 | Knowledge reachability | `tools/knowledge/orphans`: a document nothing links | the root |
 | Docs and code links | `tools/knowledge/doc-links` (`--diff origin/develop` before a push) | the root |
+| Public docs: every tool path, action and `#section` they name exists | `tools/knowledge/tests/test_public_docs.py` | the root |
 | Comments, file size, caps | `tools/repo-health/repo-health` | the root |
 | Cryptography in a change | `tools/security/crypto-check --diff BASE`: a forbidden algorithm, or a compatibility-only one without its ADR ([crypto policy](../policies/crypto.md); skill `security-scan`) | the root, in git |
 | A repository from another account | `tools/security/repo-check FOLDER`, before any of its code runs ([untrusted repositories](../policies/untrusted-repositories.md)) | the root |

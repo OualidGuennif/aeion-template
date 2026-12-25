@@ -1603,8 +1603,9 @@ class HookTests(unittest.TestCase):
             (self.root / name).write_bytes(b'x')
         (self.root / 'big.png').write_bytes(b'x' * 70000)
         # A read the intake guard refused never entered the context, so it spends nothing.
-        with self.assertRaisesRegex(hook.GuardRefusal, 'bounded intake'):
-            read('big.png')
+        big = read('big.png')
+        self.assertTrue(denied(big))
+        self.assertIn('bounded intake', big['hookSpecificOutput']['permissionDecisionReason'])
         # Droid re-encodes each image and resends it with every call: four fit in one epoch, the fifth is refused.
         for name in ('a.png', 'b.jpg', 'c.JPEG', 'd.webp'):
             self.assertFalse(denied(read(name)), name)
