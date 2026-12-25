@@ -6,6 +6,8 @@ dates them at release time. Spec: knowledge/policies/engineering.md
 
 ## [Unreleased]
 
+- Docs: the README drops its link to the Æion modules, which visitors could not open.
+
 ## [5.0.0] - 2026-12-25
 
 - Changed: `work/` is ignored by git, so the open tasks in `work/current.md` stay on each machine (owner, 2026-12-25).
