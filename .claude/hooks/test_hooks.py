@@ -39,6 +39,14 @@ def expect(label, result, code, stdout_has=None, stderr_has=None):
         failures.append(f"{label}: exit {result.returncode}, stdout {result.stdout!r}, stderr {result.stderr!r}")
 
 
+# An event a hook cannot read is refused or ignored, never a crash: a crash is not a refusal in every harness.
+for name, event, code in (("guard-bash.py", {}, 2), ("guard-path.py", {}, 2), ("guard-bash.py", {"tool_input": []}, 2),
+                          ("after-edit.py", {"tool_input": {"file_path": "x" * 5000}, "session_id": f"odd-{RUN}"}, 0)):
+    result = subprocess.run([sys.executable, str(HOOKS / name)], input=json.dumps(event), capture_output=True, text=True, cwd=ROOT)
+    expect(f"{name} answers an odd event", result, code)
+    if "Traceback" in result.stderr:
+        failures.append(f"{name} crashed on an odd event: {result.stderr!r}")
+
 # guard-bash: refused, asked, allowed.
 for command in ["cat .env", "cat env.local", "printenv", "cat /proc/1/environ", "python3 -c 'import os; print(os.environ)'", "node -e 'console.log(process.env)'",
                 "python3 <<'EOF'\nimport os\nprint(os.environ)\nEOF", "echo 'print(dict(os.environ))' | python3",

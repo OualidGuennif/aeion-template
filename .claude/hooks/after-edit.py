@@ -60,7 +60,8 @@ file_path = event["tool_input"].get("file_path", event["tool_input"].get("notebo
 if not isinstance(file_path, str) or not file_path or "\0" in file_path:
     fail("After-edit requires a nonempty file_path string.")
 path = Path(file_path).resolve()
-if ROOT not in path.parents or not path.is_file():
+# os.path.isfile answers no for a name the system refuses, where Path.is_file raises.
+if ROOT not in path.parents or not os.path.isfile(path):
     sys.exit(0)
 rel = path.relative_to(ROOT).as_posix()
 problems = []

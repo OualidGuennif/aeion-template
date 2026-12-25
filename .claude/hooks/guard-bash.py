@@ -1061,7 +1061,7 @@ def intake_dump(command, base, changed_directory=False):
 
 try:
     event = json.load(sys.stdin)
-    command = event.get("tool_input", {}).get("command", "")
+    command = event["tool_input"].get("command", "")
     if not isinstance(command, str):
         raise TypeError("command is not a string")
 except Exception:
