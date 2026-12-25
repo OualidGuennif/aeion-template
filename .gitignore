@@ -11,8 +11,9 @@ tools/evals/results.jsonl
 .factory/*
 !.factory/settings.json
 !.factory/README.md
-# Active local recovery files; durable facts remain in knowledge/.
-work/handovers/
+# Local task state and recovery files, created on each machine; durable facts remain in knowledge/. The whole folder:
+# a search skips an ignored folder, but reads an ignored file its glob names.
+/work/
 /state_of_the_art research/
 CLAUDE-SECURITY-*/
 __pycache__/

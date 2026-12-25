@@ -6,6 +6,19 @@ dates them at release time. Spec: knowledge/policies/engineering.md
 
 ## [Unreleased]
 
+## [5.0.0] - 2026-12-25
+
+- Changed: `work/` is ignored by git, so the open tasks in `work/current.md` stay on each machine (owner, 2026-12-25).
+  Session start creates an empty list when a clone or worktree has none, `knowledge-check` fails when git tracks it, and
+  `--new-project` adds the adapt task without dropping yours. A `develop` push that changes only that file no longer
+  skips the review. **In a project that tracks it:** `template-update` names the step. Copy the file aside in every other
+  clone first, since pulling the change deletes it there; then run `git rm --cached work/current.md` and commit.
+- Changed: the passive skill pool is sorted into folders, `skills/<source>/[<plugin>/]<name>/`, instead of 525 folders
+  side by side; catalog ids and `pool.py search` are unchanged. agent-skills moves to 0.6.19, and the two Anthropic
+  plugin repositories to their latest commit at least 14 days old; ECC v2.2.3 is still the latest release.
+- Added: `CONTRIBUTING.md`, issue forms and a pull request template, and `SECURITY.md` points to GitHub's private
+  vulnerability reports.
+
 ## [4.9.2] - 2026-12-25
 
 - Docs: Agent compatibility no longer calls Devin, Droid and Antigravity untested: the owner uses them and Grok with the

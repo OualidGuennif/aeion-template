@@ -300,7 +300,9 @@ if check_links:
         findings.append("doc-links could not verify this change: run it directly and resolve the check error.")
 if code:
     if not is_factory and complete:
-        if "work/current.md" not in changed:
+        # Git does not track the task list, so its save time stands in for a diff.
+        handovers.ensure_task_list(ROOT)
+        if not handovers.task_list_updated(ROOT, base):
             findings.append("work/current.md did not change: update the task's entry, or delete it if the task is done.")
         # The release notes are written as the work lands, not reconstructed at release time.
         if (ROOT / "CHANGELOG.md").exists() and "CHANGELOG.md" not in changed:

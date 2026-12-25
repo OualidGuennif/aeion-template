@@ -457,7 +457,7 @@ expect("path allow: retro writes a proposal",
 # F39: a loop that reads outside text and publishes reads no ignored or local-state file.
 for loop_name in ("middle", "outer", "docs", "security", "watch", "review"):
     for path in [".aeion/handover.md", "work/handovers/h.md", "state.sqlite", "data/app.sqlite3",
-                 "tools/evals/results.jsonl", ".aeion"]:
+                 "tools/evals/results.jsonl", "work/current.md", ".aeion"]:
         expect(f"path deny: {loop_name} reads {path}",
                run_loop_path("Read", {"file_path": str(ROOT / path)}, loop_name), 2, stderr_has="ignored")
     expect(f"path deny: {loop_name} greps local state",
@@ -1786,21 +1786,23 @@ shutil.rmtree(parent)
 
 # session-start: at most 25 lines, and it names the flow mode.
 # The mode is read from the repository's local config, so each run gets a throwaway repository.
-def session_start(mode, global_mode=None, git=True, tasks=1, hooks_path=None, files=None, env=None):
+def session_start(mode, global_mode=None, git=True, tasks=1, hooks_path=None, files=None, env=None, after=None):
     repo = Path(tempfile.mkdtemp())
     for rel in (".claude/hooks/session-start.py", ".claude/hooks/project_files.py", ".claude/hooks/aeion_settings.py",
                 ".claude/hooks/handovers.py", "tools/repo-health/repo-health"):
         (repo / rel).parent.mkdir(parents=True, exist_ok=True)
         shutil.copy(ROOT / rel, repo / rel)
-    (repo / "work").mkdir()
-    (repo / "work/current.md").write_text("# Current work\n" + "".join(
-        f"\n## Probe task{'' if n == 0 else f' {n + 1}'} — ACTIVE\n- State: x\n" for n in range(tasks)))
+    if tasks:
+        (repo / "work").mkdir()
+        (repo / "work/current.md").write_text("# Current work\n" + "".join(
+            f"\n## Probe task{'' if n == 0 else f' {n + 1}'} — ACTIVE\n- State: x\n" for n in range(tasks)))
+    (repo / "README.md").write_text("# Probe\n")
     for rel, text in (files or {}).items():
         (repo / rel).parent.mkdir(parents=True, exist_ok=True)
         (repo / rel).write_text(text)
     git_env = {**os.environ, "GIT_CONFIG_GLOBAL": str(repo / "global.cfg"), "GIT_CONFIG_NOSYSTEM": "1", **(env or {})}
     (repo / "global.cfg").write_text(f"[aeion]\n\tmode = {global_mode}\n" if global_mode else "")
-    tracked = ["work"] + [rel for rel in (files or {}) if not rel.startswith(".aeion/")]
+    tracked = ["README.md"] + [rel for rel in (files or {}) if not rel.startswith(".aeion/")]
     for args in (["init", "-q", "-b", "main"], ["add", "--", *tracked],
                  ["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "Probe commit"]) if git else ():
         subprocess.run(["git"] + args, cwd=repo, capture_output=True, check=True, env=git_env)
@@ -1810,6 +1812,8 @@ def session_start(mode, global_mode=None, git=True, tasks=1, hooks_path=None, fi
         subprocess.run(["git", "config", "core.hooksPath", hooks_path], cwd=repo, capture_output=True, check=True, env=git_env)
     result = subprocess.run([sys.executable, str(repo / ".claude/hooks/session-start.py")], capture_output=True, text=True,
                             cwd=repo, env=git_env)
+    if after:
+        after(repo)
     shutil.rmtree(repo)
     return result
 
@@ -1838,20 +1842,41 @@ if "Probe task 6" in result.stdout or len(result.stdout.strip().split("\n")) > 2
     failures.append("session-start listed more than five of eight tasks or printed more than 25 lines")
 
 
+# The task list is not in git: a clone without one gets an empty one that no check refuses, and one that is there stays.
+def created_task_list(repo):
+    (repo / "tools/knowledge").mkdir(parents=True, exist_ok=True)
+    shutil.copy(ROOT / "tools/knowledge/knowledge-check", repo / "tools/knowledge/knowledge-check")
+    created = repo / "work/current.md"
+    if not created.is_file() or "\n## " in created.read_text(encoding="utf-8") or created.stat().st_mtime != 0:
+        failures.append("session-start did not create an empty task list that reads as not updated")
+    expect("the created task list passes the checks", subprocess.run(
+        [sys.executable, str(repo / "tools/knowledge/knowledge-check"), "--root", str(repo)], capture_output=True, text=True), 0, "PASS")
+
+
+for with_git in (True, False):
+    expect(f"session-start creates a missing task list (git {with_git})",
+           session_start(None, git=with_git, tasks=0, after=created_task_list), 0,
+           "work/current.md: created, empty; git ignores it")
+
+
 def session_start_with_history(event):
-    """A repository whose work/current.md was committed 40 days ago, a week-old skeleton, a handover saved before."""
+    """A repository committed 40 days ago, entries dated then, a week-old skeleton, a handover saved before."""
     repo = Path(tempfile.mkdtemp())
     for rel in (".claude/hooks/session-start.py", ".claude/hooks/project_files.py", ".claude/hooks/aeion_settings.py",
                 ".claude/hooks/handovers.py", "tools/repo-health/repo-health"):
         (repo / rel).parent.mkdir(parents=True, exist_ok=True)
         shutil.copy(ROOT / rel, repo / rel)
     (repo / "work/handovers").mkdir(parents=True)
-    (repo / "work/current.md").write_text("# Current work\n\n## Moving — ACTIVE\n- State: x\n\n## Waits — WAITING-OWNER\n"
-                                          "- State: x\n\n## Someday — BACKLOG\n- State: x\n")
     old = time.time() - 40 * 86400
+    day, older = (time.strftime("%Y-%m-%d", time.localtime(old - extra * 86400)) for extra in (0, 9))
+    (repo / "README.md").write_text("# Probe\n")
+    # The latest date counts, and one still to come does not make a task look fresh.
+    (repo / "work/current.md").write_text(
+        f"# Current work\n\n## Moving — ACTIVE\n- Owner decision: {older}, x\n- State: {day}, due 2999-01-01\n\n"
+        f"## Waits — WAITING-OWNER\n- Owner decision: {older}, x\n\n## Someday — BACKLOG\n- State: undated\n")
     env = {**os.environ, "GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1",
            "GIT_COMMITTER_DATE": f"@{int(old)} +0000", "GIT_AUTHOR_DATE": f"@{int(old)} +0000"}
-    for args in (["init", "-q", "-b", "main"], ["add", "work/current.md"], ["-c", "user.name=t", "-c", "user.email=t@t",
+    for args in (["init", "-q", "-b", "main"], ["add", "README.md"], ["-c", "user.name=t", "-c", "user.email=t@t",
                                                                             "commit", "-qm", "Probe commit"]):
         subprocess.run(["git"] + args, cwd=repo, capture_output=True, check=True, env=env)
     skeleton = repo / "work/handovers/pi-old.md"
@@ -1864,13 +1889,13 @@ def session_start_with_history(event):
                             text=True, cwd=repo, input=json.dumps(event))
     left = sorted(p.name for p in (repo / "work/handovers").iterdir())
     shutil.rmtree(repo)
-    return result, left
+    return result, left, day, older
 
 
-result, left = session_start_with_history({"session_id": "probe-session"})
-expect("session-start lists the moving task with its age", result, 0, "  Moving — ACTIVE (unchanged since ")
+result, left, day, older = session_start_with_history({"session_id": "probe-session"})
+expect("session-start lists the moving task with its age", result, 0, f"  Moving — ACTIVE (last dated {day})")
 expect("session-start counts the waiting tasks", result, 0, "3 open task(s); 2 waiting on the owner or in backlog, "
-       "oldest unchanged since ")
+       f"oldest last dated {older}")
 if "Waits — WAITING-OWNER" in result.stdout or "Someday" in result.stdout:
     failures.append("session-start listed a waiting task instead of counting it")
 expect("session-start prunes a week-old unfilled skeleton", result, 0, "handovers: removed 1 unfilled skeleton(s)")
@@ -1878,7 +1903,7 @@ if left != ["probe-session.md"]:
     failures.append(f"session-start pruned the wrong handovers: {left}")
 expect("session-start says the session's handover is behind", result, 0,
        "handover: work/handovers/probe-session.md is behind (HEAD and work/current.md moved after it was saved)")
-result, _ = session_start_with_history({"session_id": "another-session"})
+result, *_ = session_start_with_history({"session_id": "another-session"})
 if "is behind" in result.stdout:
     failures.append("session-start reported another session's handover as behind")
 # A parent that writes the event and keeps stdin open must not hold the start.

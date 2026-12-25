@@ -31,7 +31,7 @@ LOOP_INPUTS = {(".aeion", "loop-bodies"), (".aeion", "tmp", "pr.diff")}
 # entry (a consumer that never merged it) must not let a publishing loop read it because git says "not ignored".
 LOCAL_STATE_FILES = {("tools", "evals", "results.jsonl")}
 # Local-state folders, refused by name; like the files above, compared case folded.
-LOCAL_STATE_DIRS = {(".aeion",), ("work", "handovers")}
+LOCAL_STATE_DIRS = {(".aeion",), ("work",)}
 # ripgrep applies these over .gitignore, in the searched folder, below it and in every parent: a negation re-includes.
 RG_IGNORE_FILES = (".ignore", ".rgignore")
 # Past this many ignored entries or glob variants, a Grep glob is not checked but refused.

@@ -569,7 +569,7 @@ def template_has(ref):
 @unittest.skipUnless(template_has('v2.1.1') and template_has('HEAD'), 'needs the template history with tag v2.1.1')
 class ReleaseUpdateTests(unittest.TestCase):
     """A project adopted at an earlier release, untouched, updated to this commit: it must commit again
-    after the one step the update names (the AGENTS.md proposal)."""
+    after the two steps the update names (the AGENTS.md proposal, the task list leaving git)."""
 
     def test_a_2_1_1_project_takes_this_release(self):
         with tempfile.TemporaryDirectory() as folder:
@@ -596,7 +596,11 @@ class ReleaseUpdateTests(unittest.TestCase):
             # The owner's step, then the project's own commit gate.
             shutil.copyfile(project / '.aeion/template-update/HEAD/AGENTS.md', project / 'AGENTS.md')
             git('add', '-A')
-            hook = subprocess.run(['sh', 'tools/git-hooks/pre-commit'], cwd=project, capture_output=True, text=True)
+            # The other step the update names: the task list leaves git and stays on disk.
+            self.assertIn('git rm --cached work/current.md', done.stdout)
+            git('rm', '-q', '--cached', 'work/current.md')
+            self.assertTrue((project / 'work/current.md').is_file())
+            hook = subprocess.run(['tools/git-hooks/pre-commit'], cwd=project, capture_output=True, text=True)
             self.assertEqual(hook.returncode, 0, hook.stdout + hook.stderr)
 
 
@@ -628,7 +632,11 @@ class ReleaseUpdateTests(unittest.TestCase):
             self.assertTrue((project / 'docs/README.md').is_file())
             shutil.copyfile(project / '.aeion/template-update/HEAD/AGENTS.md', project / 'AGENTS.md')
             git('add', '-A')
-            hook = subprocess.run(['sh', 'tools/git-hooks/pre-commit'], cwd=project, capture_output=True, text=True)
+            # The other step the update names: the task list leaves git and stays on disk.
+            self.assertIn('git rm --cached work/current.md', done.stdout)
+            git('rm', '-q', '--cached', 'work/current.md')
+            self.assertTrue((project / 'work/current.md').is_file())
+            hook = subprocess.run(['tools/git-hooks/pre-commit'], cwd=project, capture_output=True, text=True)
             self.assertEqual(hook.returncode, 0, hook.stdout + hook.stderr)
 
 

@@ -154,7 +154,7 @@ above, within the limits [Agent compatibility](knowledge/operations/agent-compat
 
 | Hook | Runs | What it does |
 | --- | --- | --- |
-| `session-start` | Session start, resume, compaction | Shows the mode, the doc gate and framework mode, branch, git status, last commits, open tasks and repo health |
+| `session-start` | Session start, resume, compaction | Creates `work/current.md` when it is missing; shows the mode, the doc gate and framework mode, branch, git status, last commits, open tasks and repo health |
 | `doc-gate` | Before each edit; after each read | **Refuses** editing a file until the docs that cover it were read in the session (again after a compaction); in framework mode, also the briefs of its `@req` requirements |
 | `guard-bash` | Before every shell command | **Refuses** secret reads (also through globs, and through recursive searches, links included), force-push, skipping git hooks, switching the flow mode or your settings, writing `.git/config`, unbounded dumps |
 | `guard-path` | Before Read, Edit, Write, Grep | **Refuses** secret files (a link judged by its target), writing `.git/config` or `.aeion/settings.json`, oversized reads |
@@ -199,7 +199,7 @@ flowchart TB
 ```
 
 `AGENTS.md` sets the rules, `knowledge/` says what the product must do and how, a skill guides each
-task, the hooks check the work as it happens, and `work/current.md` lists the open tasks. You approve
+task, the hooks check the work as it happens, and `work/current.md` lists the open tasks, on your machine only. You approve
 the plans that matter, and the agent reports the checks it actually ran.
 
 ### Principles
@@ -258,4 +258,4 @@ Until the agent has read both in the current session, and again after a compacti
 Æion Template works on its own. Optional [Æion modules](https://github.com/OualidGuennif/aeion-spaceship/blob/main/docs/modules.md)
 cover security, audit, observability and integration.
 
-[MIT license](LICENSE) · [Credits](CREDITS.md) · [Security](SECURITY.md)
+[Contributing](CONTRIBUTING.md) · [Security](SECURITY.md) · [Credits](CREDITS.md) · [MIT license](LICENSE)

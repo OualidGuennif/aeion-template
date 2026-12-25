@@ -1,11 +1,12 @@
 # Security policy
 
-Security fixes go to the default branch; older releases are not maintained unless stated here.
+Security fixes go to the default branch and the next release; older releases are not maintained.
 
 ## Reporting a vulnerability
 
-Report it privately to the maintainers (a private advisory on the forge, or the private channel
-named here: `<fill in>`). Never put exploit details, credentials, personal data or raw production
+Report it privately: on GitHub, open the repository's **Security** tab and choose **Report a
+vulnerability** (an owner turns it on once, in the repository settings). Name the version, the steps
+and the impact. Never put exploit details, credentials, personal data or raw production
 logs in an issue, a pull request or a commit. If a credential may have leaked, say so at once
 without copying it: it is rotated, not just deleted.
 
@@ -15,8 +16,7 @@ without copying it: it is rotated, not just deleted.
   scans and reviews.
 - [Engineering policy](knowledge/policies/engineering.md): how changes are made and reviewed.
 
-
-## Supply Chain Security & 14-Day Quarantine Policy
+## Supply chain: a 14-day quarantine
 
 To defend against cascading supply-chain compromises across PyPI, npm, Docker Hub, and GitHub Actions:
 

@@ -26,6 +26,8 @@ SOURCES = {
     'knowledge-work-plugins': ('anthropics/knowledge-work-plugins', 'knowledge-work-plugins',
                                ('*/skills/*/SKILL.md',), ('*/agents/*.md',)),
 }
+# Third-party plugins, and Anthropic ones about running a factory or promoting Claude inside a company.
+LEFT_OUT = ('partner-built/', 'plugins/claude-for-manufacturing/', 'plugins/champion-kit/')
 
 
 def digest(path):
@@ -107,6 +109,13 @@ def license_for(path, root):
         directory = directory.parent
 
 
+def location_for(source, stem, kind):
+    """Source, then the upstream plugin when there is one, then the name: upstream's own layout, so nothing to sort by hand."""
+    parts = [re.sub(r'[^a-z0-9-]+', '-', part.lower()).strip('-')
+             for part in stem.split('/') if part not in {'plugins', 'skills', 'agents'}]
+    return '/'.join(['agents', source, *parts]) + '.md' if kind == 'agent' else '/'.join([source, *parts])
+
+
 def source_pins():
     lock = json.loads((WORKSPACE / 'third-party/sources.lock.json').read_text())
     pins = {}
@@ -130,7 +139,7 @@ def source_catalog():
         for kind, patterns in (('skill', skill_patterns), ('agent', agent_patterns)):
             for path in sorted({p for pattern in patterns for p in root.glob(pattern)}):
                 relative = path.relative_to(root).as_posix()
-                if relative.startswith('partner-built/'):
+                if relative.startswith(LEFT_OUT):
                     continue
                 inside(path, root)
                 label, license_path = license_for(path, root)
@@ -138,7 +147,7 @@ def source_catalog():
                 stem = relative.removesuffix('/SKILL.md').removesuffix('.md')
                 identifier = source + '--' + re.sub(r'[^a-z0-9-]+', '-', stem.lower()).strip('-')
                 portable = label in {'MIT', 'Apache-2.0'}
-                location = ('agents/' + identifier + '.md' if kind == 'agent' else identifier) if portable else None
+                location = location_for(source, stem, kind) if portable else None
                 files = {}
                 if portable:
                     candidates = sorted(path.parent.rglob('*')) if kind == 'skill' else [path]
@@ -164,8 +173,9 @@ def source_catalog():
         if bound['file'] not in materialized:
             raise ValueError(f"A security patch or annotation matches no source file: {bound['file']}")
     entries.sort(key=lambda e: (e['source'], e['kind'], e['id']))
-    if len({e['id'] for e in entries}) != len(entries):
-        raise ValueError('Catalog identifier collision')
+    links = [e['link'] for e in entries if e['link']]
+    if len({e['id'] for e in entries}) != len(entries) or len(set(links)) != len(links):
+        raise ValueError('Catalog identifier or folder collision')
     return {'generator': GENERATOR, 'sources': pins, 'entries': entries}
 
 
@@ -190,11 +200,13 @@ def inventory(data):
     counts = Counter((e['source'], e['kind']) for e in data['entries'] if e['portable_reference'])
     lines = ['# Local skill and agent files', '',
              'These are real versioned files, including resources and upstream licenses. No source symlinks.',
+             'Skills are in `<source>/[<plugin>/]<name>/`, agent profiles in `agents/<source>/[<plugin>/]<name>.md`.',
              'Read README.md first. Agent profiles are passive documents; nothing is launched automatically.', '',
              "From Template: `python3 tools/skills/pool.py search 'code reviewer' --source ecc --kind agent`", '',
-             '| Source | Skills | Agent profiles |', '| --- | ---: | ---: |']
+             '| Source | Version | Skills | Agent profiles |', '| --- | --- | ---: | ---: |']
     for source in SOURCES:
-        lines.append(f'| {source} | {counts[source, "skill"]} | {counts[source, "agent"]} |')
+        pin = data['sources'][source]
+        lines.append(f'| [{source}]({source}/) | {pin.get("tag") or pin["commit"][:7]} | {counts[source, "skill"]} | {counts[source, "agent"]} |')
     lines += ['', 'Restricted/unreviewed definitions are metadata-only; they are not materialized.',
               'Refreshing needs the four third-party sources. Reading, searching and checking do not.', '']
     return '\n'.join(lines)

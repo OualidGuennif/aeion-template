@@ -118,9 +118,7 @@ tests for what changed still run.
 - Before each push of `develop`, the skill `pr-review` reviews `origin/develop..HEAD`, verifies every finding and records `Review: OK` or `Review: NOT OK` (at most five findings)
   for the exact commit in `.aeion/reviews/<sha>.md`, then posts it on the commit. The hook
   `tools/git-hooks/pre-push` (`git config core.hooksPath tools/git-hooks`) refuses a push of `develop`
-  without `Review: OK` and any direct push to `main`. One push needs no review: a fast-forward from
-  the remote `develop` that changes only `work/current.md`, because task state is not code, and a
-  review run per status line kept the file stale. CI runs only for `main` and for pull requests,
+  without `Review: OK` and any direct push to `main`. CI runs only for `main` and for pull requests,
   so pushes stay free. A loop's pull request into `develop` merges after its `Review: OK` comment and a
   green CI; then the local `develop` pulls it before new commits.
 - A release (skill `ship`): `tools/release/release <part>` bumps `VERSION` (SemVer) and dates the
@@ -130,7 +128,7 @@ tests for what changed still run.
   release is named exactly `vX.Y.Z` — never a sentence, never a summary — and its body is that section,
   unedited: the same simple bullet list as the first releases.
 - A new project starts with `tools/release/release --new-project`: `VERSION` 0.1.0, an
-  empty `Unreleased`, and `work/current.md` holding only the "Adapt Æion Template to this project" entry,
+  empty `Unreleased`, and the "Adapt Æion Template to this project" entry first in the local `work/current.md`,
   dated today; `.aeion-template` records the template release copied
   (`v<VERSION>`), which `tools/agents/template-update` reads as the update baseline. It refuses in
   Æion Template's own clone (origin `OualidGuennif/aeion-template`, or the former `aeion-factory` a clone

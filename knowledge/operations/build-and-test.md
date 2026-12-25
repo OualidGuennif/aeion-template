@@ -128,8 +128,15 @@ thresholds, misleading limiters and preserved native edit/range fields. SessionS
 short intake instructions and the flow mode within its existing 25-line cap. In the team flow it
 names git hooks that are off (`core.hooksPath` not `tools/git-hooks`) and team work on `main`; past
 six changed paths or listed tasks it lists five and says how many more. It lists the moving tasks and
-counts the `WAITING-OWNER` and `BACKLOG` ones with the date the oldest was last changed. An entry's
-date is its heading line's last commit (`git blame`), and one unchanged for 30 days shows that date.
+counts the `WAITING-OWNER` and `BACKLOG` ones with the oldest one's date. An entry's date is the latest
+one its lines name, today at most, and an entry 30 days old shows it.
+
+`work/` is ignored by git, so the task list never reaches a commit, a branch or a release (owner,
+2026-12-25). Session start creates an empty `work/current.md` when the clone or worktree has none, in every
+harness, and never touches one that exists; the sign-off creates it too. `knowledge-check` fails when git
+tracks the file and names the fix. Git cannot say whether it changed, so the sign-off and the checkpoint
+compare its save time with the base commit; a list nobody wrote in yet counts as not updated. Each clone,
+worktree and cloud session has its own list: what others must know goes to an issue, `knowledge/` or the commit.
 It also removes unfilled handover skeletons older than seven days and says when this session's
 handover is behind ([context safety](context-safety.md)); the Stop sign-off says so once too.
 

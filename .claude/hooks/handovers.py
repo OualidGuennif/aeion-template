@@ -1,7 +1,10 @@
 # Spec: knowledge/operations/context-safety.md
-"""Handover files: the skeleton closure creates, whether anyone wrote into one, pruning, and whether one is behind."""
+"""The local state a session keeps under work/, ignored by git. Handovers: the skeleton closure creates, whether anyone
+wrote into one, pruning, and whether one is behind. The task list, work/current.md: created when missing, and whether
+it was saved since the commit the work is compared with."""
 import hashlib
 import json
+import os
 import subprocess
 import time
 
@@ -15,6 +18,36 @@ PROMPTS = {"Scope": "the task, what the owner asked and what is out of scope",
            "Constraints": "the owner's rules and decisions a summary would drop",
            "Evidence": "check results, review and run ids, links"}
 PRUNE_DAYS = 7
+TASK_HEADER = """# Current work
+
+Task state only, on this machine: git ignores this file and session start creates it when it is missing.
+One entry per open task, newest first. At most 150 lines, 10 per entry.
+Finished tasks are deleted: the commit message and knowledge/ keep what matters.
+Status: ACTIVE, WAITING-OWNER, MEASURING, BLOCKED, BACKLOG. An entry is `## <title> — <STATUS>`, then the
+lines `- Owner decision:`, `- State:`, `- Next:` (with who), `- Blocker:`, `- Evidence:`.
+`- Owner decision:` holds the latest decision only, dated: session start reads an entry's age from its latest date.
+"""
+
+
+def ensure_task_list(root):
+    """Create an empty work/current.md when this clone or worktree has none; whether it did. What exists is never touched."""
+    path = root / "work/current.md"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        with path.open("x", encoding="utf-8") as stream:
+            stream.write(TASK_HEADER)
+    except FileExistsError:
+        return False
+    # Nobody wrote in it yet, so its save time must not read as a task update.
+    os.utime(path, (0, 0))
+    return True
+
+
+def task_list_updated(root, base):
+    """Whether work/current.md was saved after the base commit. Git does not track it, so its save time is the evidence."""
+    path = root / "work/current.md"
+    dated = subprocess.run(["git", "log", "-1", "--format=%ct", base], cwd=root, capture_output=True, text=True, check=False)
+    return path.is_file() and dated.returncode == 0 and path.stat().st_mtime > int(dated.stdout)
 
 
 def folder(root):

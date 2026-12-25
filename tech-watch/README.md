@@ -6,7 +6,8 @@ primary sources, and to hand it over as one small, dated package. Run it with th
 
 ## 1. Start from current evidence
 
-- Read `AGENTS.md`, `knowledge/index.md`, the concepts the topic touches, and `work/current.md`.
+- Read `AGENTS.md`, `knowledge/index.md`, the concepts the topic touches, and the local `work/current.md` (the
+  scheduled loop has none and may not read it).
 - Record the branch, whether the working tree is clean, the commit you inspected, and a cutoff date.
 - Inspect the real code: callers, contracts, tests, configuration, the versions actually pinned
   (lockfiles, images, the CI matrix). State what you could not inspect.

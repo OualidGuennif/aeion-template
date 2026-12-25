@@ -21,5 +21,5 @@ Open only what the task needs. Each folder has its own `index.md`.
 | External material worth keeping | [references/index.md](references/index.md) |
 | A volatile state summary (check `stale_after`) | [current/index.md](current/index.md) |
 
-Task state lives in [`../work/current.md`](../work/current.md), never here. The story of a change
+Task state lives in the local `work/current.md`, never here. The story of a change
 lives in its commit message.

@@ -4,7 +4,7 @@
 
     tools/release/release minor            bump VERSION, date the Unreleased lines, print the release PR body
     tools/release/release --notes 1.3.0    print one version's section (the GitHub release notes)
-    tools/release/release --new-project    reset VERSION, CHANGELOG.md and work/current.md in a fresh copy;
+    tools/release/release --new-project    reset VERSION and CHANGELOG.md in a fresh copy, open the adapt task;
                                            record the template release in .aeion-template for template-update
 
 A '## ' line is a heading; when an example or a code block makes that uncertain, the tool refuses and changes nothing.
@@ -22,9 +22,19 @@ import tempfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / ".claude/hooks"))
+from handovers import TASK_HEADER  # noqa: E402 - the one text of an empty task list.
+
 SEMVER = re.compile(r"(\d+)\.(\d+)\.(\d+)")
 UNRELEASED = "## [Unreleased]"
 ADAPT = "## Adapt Æion Template to this project"
+ADAPT_ENTRY = f"""{ADAPT} — ACTIVE
+- Owner decision: <date>, started from Æion Template (knowledge/decisions/ADR-001).
+- State: the structure is in place; AGENTS.md still describes Æion Template, not the project.
+- Next: write the project's paragraph and build commands in AGENTS.md; walk the adopt skill's phases 1 to 7 (who: agent, with the owner's yes per phase).
+- Blocker: none.
+- Evidence: .claude/skills/adopt/SKILL.md
+"""
 # A line that opens or closes a code block, in a list or a quote too.
 FENCE = re.compile(r"^(?:[ \t>]|[-*+][ \t]|\d+[.)][ \t])*(?:`{3,}[^`\n]*|~{3,}.*)$", re.M)
 RELEASED = re.compile(r"## \[(\d+\.\d+\.\d+)\]")
@@ -33,7 +43,7 @@ TEMPLATE_ORIGIN = re.compile(r"[/:]OualidGuennif/aeion-(template|factory)(\.git)
 
 
 def template_clone(root):
-    """Whether root is Æion Template's own clone, whose task state and history are the template's to keep."""
+    """Whether root is Æion Template's own clone, whose history is the template's to keep."""
     def git(*args):
         done = subprocess.run(["git", "-C", str(root), *args], capture_output=True, text=True, timeout=10)
         return done.stdout.strip() if done.returncode == 0 else ""
@@ -48,16 +58,20 @@ def new_project(root, date):
     if template_clone(root):
         return fail("this is Æion Template's own clone; --new-project runs in a copy made from it")
     tasks_file, changelog_file = root / "work/current.md", root / "CHANGELOG.md"
-    tasks, changelog = tasks_file.read_text(encoding="utf-8"), changelog_file.read_text(encoding="utf-8")
-    adapt = only_section(tasks, ADAPT, "work/current.md")
+    tasks = tasks_file.read_text(encoding="utf-8") if tasks_file.is_file() else TASK_HEADER
+    changelog = changelog_file.read_text(encoding="utf-8")
     unreleased = only_section(changelog, UNRELEASED, "CHANGELOG.md")
-    # The header up to the first entry stays; only the adapt entry follows, dated the first time.
-    header, entry = tasks[:sections(tasks)[0][1]], f"{adapt[0]}\n{body(tasks, adapt).replace('<date>', date)}\n"
     # The template release this copy came from is template-update's baseline; a second run keeps it.
     marker = root / ".aeion-template"
     if not marker.exists():
         replace_whole(marker, f"v{(root / 'VERSION').read_text(encoding='utf-8').strip()}\n")
-    replace_whole(tasks_file, header + entry)
+    # The adapt task goes first, once. Git keeps no copy of this file, so an entry already in it is never dropped.
+    entries = sections(tasks)
+    if not any(heading.startswith(ADAPT) for heading, _, _ in entries):
+        first = entries[0][1] if entries else len(tasks)
+        header, rest = tasks[:first].rstrip("\n"), tasks[first:]
+        tasks_file.parent.mkdir(exist_ok=True)
+        replace_whole(tasks_file, f"{header}\n\n{ADAPT_ENTRY.replace('<date>', date)}" + (f"\n{rest}" if rest else ""))
     replace_whole(changelog_file, changelog[:unreleased[1]] + UNRELEASED + "\n")
     replace_whole(root / "VERSION", "0.1.0\n")
     print("New project: VERSION 0.1.0, CHANGELOG.md restarted at Unreleased, work/current.md holds the adapt task, "
