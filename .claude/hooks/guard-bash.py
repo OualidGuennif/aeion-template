@@ -13,8 +13,10 @@ import os
 import posixpath
 import re
 import shlex
+import subprocess
 import sys
 from pathlib import Path, PurePosixPath
+from foreign_repo import refusal as foreign_refusal
 from loop_rules import loop_refusal, read_only_refusal
 from secret_names import (brace_variants, inside_git, is_secret, joined_stores, named_secrets, named_stores,
                           secret_store, secret_under, shell_pattern)
@@ -367,8 +369,9 @@ def shell_script(args):
     return None
 
 
-def program(words):
-    """The program a simple command runs, after assignments and wrappers; a nested script is checked whole."""
+def program(words, containers=True):
+    """The program a simple command runs, after assignments and wrappers; a nested script is checked whole. Without
+    containers, a docker run or exec is the program itself, not the command it gives its container."""
     words = list(words)
     while words:
         w = PurePosixPath(words[0]).name
@@ -382,7 +385,7 @@ def program(words):
                 words.pop(0)
         elif w in ("docker", "docker-compose", "podman"):
             sub, rest = docker_subcommand(words)
-            if sub not in ("exec", "run"):
+            if not containers or sub not in ("exec", "run"):
                 break
             words = skip_options(rest, "docker")[1:]
         elif w == "env":
@@ -416,13 +419,16 @@ def program(words):
     return words
 
 
-def loop_commands(command):
-    """Every simple command the shell would run, a nested script (sh -c, ssh) included, as program sees it."""
+def loop_commands(command, docker=False):
+    """Every simple command the shell would run, a nested script (sh -c, ssh) included, as program sees it; with
+    docker, a docker run or exec too, before the command it gives its container."""
     found = []
     for words in simple_commands(command):
-        words = program(words)
+        outer, words = program(words, containers=False), program(words)
+        if docker and outer != words:
+            found.append(outer)
         if words and words[0] == "<script>":
-            found += loop_commands(words[1])
+            found += loop_commands(words[1], docker)
         elif words:
             found.append(words)
     return found
@@ -1150,4 +1156,13 @@ try:
              + INTAKE_REASON.removeprefix("bounded intake: "))
 except (OSError, TypeError, RecursionError):
     deny("the dump size could not be verified; " + INTAKE_REASON)
+
+# Code somebody else wrote: a person agrees first, unless repo-check read these files.
+try:
+    foreign = foreign_refusal(without_written_text(command), loop_commands(command, docker=True), bases,
+                              Path(__file__).resolve().parents[2])
+except (OSError, ValueError, RecursionError, subprocess.SubprocessError):
+    foreign = "it could not be checked whether it runs another project's code"
+if foreign:
+    ask(f"Untrusted code: {foreign} (knowledge/policies/untrusted-repositories.md).")
 sys.exit(0)

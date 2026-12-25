@@ -37,6 +37,7 @@ CONTRACT = (
     ".claude/hooks/aeion_settings.py",
     ".claude/hooks/context-budget.py",
     ".claude/hooks/doc-gate.py",
+    ".claude/hooks/foreign_repo.py",
     ".claude/hooks/guard-bash.py",
     ".claude/hooks/guard-path.py",
     ".claude/hooks/handovers.py",
