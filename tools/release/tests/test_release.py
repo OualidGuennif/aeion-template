@@ -14,10 +14,14 @@ from unittest import mock
 
 TOOL = Path(__file__).resolve().parents[1] / "release"
 HEAD = "# Changelog\n\n## [Unreleased]\n"
-# Text that names the headings: a sentence, then a code block.
+# Text that names the headings: a sentence, then an example.
 INTRO = ("# Changelog\n\nA change adds its line under `## [Unreleased]`, above ## [1.2.0] - 2026-10-01.\n\n"
-         "```text\n## [Unreleased]\n- Added: x.\n## [9.9.9] - 2026-01-01\n```\n\n")
+         "```text\n ## [Unreleased]\n - Added: x.\n ## [9.9.9] - 2026-01-01\n```\n\n")
 OLD = "\n## [1.2.0] - 2026-10-01\n\n- Old.\n"
+# The same example with its headings at the margin, where only Markdown's rules tell them from real ones.
+SHOWN = "## [Unreleased]\n- Added: x.\n"
+EXAMPLES = (f"```text\n{SHOWN}```\n", f"  ```text\n{SHOWN}  ```\n", f"   ~~~~\n~~~\n{SHOWN}~~~~~\n",
+            f"- ```sh\n  x\n  ```\n\n```\n{SHOWN}```\n", f"- Item.\n  ```\n{SHOWN}```\n", f"<!--\n{SHOWN}-->\n")
 
 
 class ReleaseTests(unittest.TestCase):
@@ -66,11 +70,19 @@ class ReleaseTests(unittest.TestCase):
         self.write("v1.2\n", HEAD + "- Fix.\n")
         self.assertIn("not MAJOR.MINOR.PATCH", self.release("patch").stderr)
         self.assertEqual(self.release("--notes", "9.9.9").returncode, 1)
+        # A repeated run never writes a second section for the same version.
+        self.write("1.2.0\n", HEAD + "- Fix.\n\n## [1.3.0] - 2026-10-01\n\n- Cut.\n")
+        self.assertIn("already has a section for 1.3.0", self.release("minor").stderr)
+        self.assertEqual((self.root / "VERSION").read_text(), "1.2.0\n")
         for changelog, message in (
-                (HEAD + "- Fix.\n" + OLD + "\n## [1.3.0] - 2026-10-01\n\n- Cut.\n", "already has a section for 1.3.0"),
-                (HEAD + "- Fix.\n\n## [1.2.1] - 2026-10-02\n\n- Cut.\n" + OLD, "the release of 1.2.1 is started"),
-                (HEAD + "- Fix.\n\n## [Unreleased]\n\n- Lost.\n" + OLD, "2 ## [Unreleased] headings"),
-                (INTRO + OLD, "no lines under")):
+                # VERSION was put back the same day: the planned lines are not in the release that stands.
+                (HEAD + "- Fix.\n\n## [1.3.0] - 2026-10-28\n\n- Cut.\n" + OLD, "already has a section for 1.3.0\n"),
+                (HEAD + "\n## [1.3.0] - 2026-10-01\n\n- Cut.\n" + OLD, "stopped another day, add --date"),
+                (HEAD + "- Fix.\n" + OLD + "\n## [1.3.0] - 2026-10-28\n\n- Cut.\n", "already has a section for 1.3.0"),
+                (HEAD + "- Fix.\n\n## [1.2.1] - 2026-10-02\n\n- Cut.\n" + OLD, "is at 1.2.1 and VERSION at 1.2.0"),
+                (INTRO + OLD, "has 0 '## [Unreleased]' lines and needs one\n"),
+                (HEAD + "- Fix:\n\n  ```\n## x\n  ```\n" + OLD, "'## [Unreleased]' ends inside a code block"),
+                ("```\n" + HEAD + "- Added: x.\n```\n" + OLD, "line inside a code block")):
             self.write("1.2.0\n", changelog)
             self.assertIn(message, self.release("minor").stderr)
             self.assertEqual(self.state(), ("1.2.0\n", changelog))
@@ -79,8 +91,22 @@ class ReleaseTests(unittest.TestCase):
         self.assertEqual(missing.returncode, 1)
         self.assertIn("FAIL VERSION and CHANGELOG.md", missing.stderr)
 
+    def test_a_second_unreleased_line_is_refused_wherever_it_is(self):
+        (self.root / "work").mkdir()
+        (self.root / "work/current.md").write_text(self.TASKS)
+        for example in (*EXAMPLES, SHOWN):
+            for changelog in (f"# Changelog\n\n{example}\n## [Unreleased]\n\n- Real.\n{OLD}",
+                              f"{HEAD}\n- Real:\n\n{example}{OLD}"):
+                self.write("1.2.0\n", changelog)
+                for option in ("minor", "--new-project"):
+                    with self.subTest(changelog=changelog, option=option):
+                        self.assertIn("has 2 '## [Unreleased]' lines", self.release(option).stderr)
+                        self.assertEqual(self.state(), ("1.2.0\n", changelog))
+        self.assertEqual((self.root / "work/current.md").read_text(), self.TASKS)
+        self.assertFalse((self.root / ".aeion-template").exists())
+
     def test_a_heading_named_in_the_text_is_not_a_heading(self):
-        lines = "- Fix:\n\n```\n## not a heading\n```\n\n- Last.\n"
+        lines = "- Fix:\n\n```\n ## not a heading\n```\n\n- ```x``` and `## [Unreleased]`.\n"
         self.write("1.2.0\n", INTRO + "## [Unreleased]\n\n" + lines + OLD)
         result = self.release("minor")
         self.assertEqual((result.returncode, result.stdout), (0, "Release v1.3.0\n\n" + lines), result.stderr)
@@ -143,11 +169,6 @@ class ReleaseTests(unittest.TestCase):
                         self.assertIn(text, (before.get(name), after[name]))
                     self.assertEqual(run(option)[:2], (0, message))
                     self.assertEqual(files(), after)
-        # A line added in between waits for the next release, and no version gets a second section.
-        self.write("1.2.0\n", HEAD + "\n- Later.\n\n## [1.3.0] - 2026-10-28\n\n- Fix.\n" + OLD)
-        changelog = self.state()[1]
-        self.assertEqual(run("minor")[:2], (0, "Release v1.3.0\n\n- Fix.\n"))
-        self.assertEqual(self.state(), ("1.3.0\n", changelog))
 
     def test_new_project_keeps_only_the_adapt_task(self):
         self.write("1.4.0\n", INTRO + "## [Unreleased]\n\n## [1.4.0] - 2026-10-28\n\n- Old.\n")

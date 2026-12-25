@@ -7,10 +7,10 @@ dates them at release time. Spec: knowledge/policies/engineering.md
 ## [Unreleased]
 
 - Fixed: `tools/release/release` took the first text that looks like a heading for the heading, so a changelog that
-  names `## [Unreleased]` in its introduction or in a code block was cut at the wrong place, and so were the release
-  notes. Only real heading lines count now, and two Unreleased headings are refused. Each file is replaced in one
-  step: a full disk no longer leaves half a changelog, and a release or a `--new-project` that stopped on the way is
-  finished by the same command, where a release was refused before (AEI-133).
+  names `## [Unreleased]` in its introduction was cut at the wrong place, and so were the release notes. Only a line
+  that starts with it counts now. A second such line, even in an example, or a section cut by a code block is refused
+  and nothing changes; indent the example by one space. Each file is replaced in one step: a full disk no longer leaves
+  half a changelog, and the same command finishes a release or a `--new-project` that stopped on the way (AEI-133).
 
 ## [4.9.0] - 2026-12-25
 
