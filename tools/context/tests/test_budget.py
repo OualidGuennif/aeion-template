@@ -653,6 +653,8 @@ class BudgetTests(unittest.TestCase):
         (self.root / 'tool.py').write_text('x = 1\n')
         budget.git(self.root, 'add', 'tool.py')
         budget.git(self.root, *commit, 'a code file')
+        # That commit is the base now, so the closure's task update comes after it.
+        (self.root / 'work/current.md').write_text('# Current work\nTask updated.\n')
         budget.git(self.root, 'mv', 'tool.py', 'knowledge/tool.md')
         self.assertTrue(denied(bash('git commit -m x')))
         budget.git(self.root, 'mv', 'knowledge/tool.md', 'tool.py')

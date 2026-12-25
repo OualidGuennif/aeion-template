@@ -202,8 +202,18 @@ def with_a_spec(root):
     return (root / "knowledge/spec/spec.json").is_file()
 
 
-# (release, applies to this project, what the owner runs): the tool never runs these itself.
+def tracks_the_task_list(root):
+    """work/ became local to each machine; a project adopted before that still commits its task list."""
+    return bool(local_git(root, "ls-files", "work/current.md"))
+
+
+# (release, or None when the project's own state decides; applies to this project; what the owner runs): the tool
+# never runs these itself.
 MIGRATIONS = (
+    (None, tracks_the_task_list,
+     "work/ is now local to each machine and ignored by git, and knowledge-check refuses a tracked work/current.md. "
+     "Copy it aside in every other clone, since pulling the change deletes it there, then the owner runs "
+     "`git rm --cached work/current.md` here and commits"),
     ("2.0.0", develop_without_team_mode,
      "the git lifecycle is now off unless aeion.mode is team; this project has a develop branch, so the "
      "owner runs `git config aeion.mode team` in each clone to keep the team flow"),
@@ -463,7 +473,7 @@ def update(root, repo, ref, from_ref, check, force):
     if any(label == "review" and relative.startswith(REVIEWED_FOLDERS) for label, relative, *_ in decisions):
         print(f"          your knowledge/ edits stay; compare: git -C {repo} diff {base} {ref} -- knowledge/")
     hints = [message for release, applies, message in MIGRATIONS
-             if old and semver(release) > old and (not new or semver(release) <= new) and applies(root)]
+             if old and (release is None or semver(release) > old and (not new or semver(release) <= new)) and applies(root)]
     for message in hints:
         print(f"migrate   {message}")
     skipped = counts.get("skipped", 0) + counts.get("kept-deleted", 0)
