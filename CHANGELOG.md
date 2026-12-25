@@ -6,6 +6,12 @@ dates them at release time. Spec: knowledge/policies/engineering.md
 
 ## [Unreleased]
 
+- Fixed: `tools/release/release` took the first text that looks like a heading for the heading, so a changelog that
+  names `## [Unreleased]` in its introduction or in a code block was cut at the wrong place, and so were the release
+  notes. Only real heading lines count now, and two Unreleased headings are refused. Each file is replaced in one
+  step: a full disk no longer leaves half a changelog, and a release or a `--new-project` that stopped on the way is
+  finished by the same command, where a release was refused before (AEI-133).
+
 ## [4.9.0] - 2026-12-25
 
 - Security: protection against booby-trapped repositories (owner, 2026-12-25, after the Hermes study).
