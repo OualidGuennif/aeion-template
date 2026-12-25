@@ -16,13 +16,17 @@ Done means proven and documented, not "the code is written". Reasons: `AGENTS.md
    (`knowledge/policies/ui-ux.md`).
 2. `tools/knowledge/doc-links --diff origin/develop --worktree` (`origin/main` without a develop branch; skipped without git): for each L3, update the doc (skill `okf-update`) or add `Docs-Checked: knowledge/<doc>.md -- <why no fact changed>` to a commit message.
 3. `CHANGELOG.md`: a line under `## [Unreleased]` for what users will notice. `work/current.md`: update the task's entry, or delete it when done.
-4. `AGENTS.md`: when a top-level folder, a command or a rule changed. Framework mode on:
+4. A repository with an `axiom.lock.json`: `tools/framework/spec-signoff --worktree --report <JUnit files>`
+   (`knowledge/components/spec-signoff.md`). Read every rule it lists before you go on. Exit 1 is a stop: fix it. Exit 3 is
+   unknown: run the named tests, or report the rule as not proven; never as passed. When it says that
+   only the owner approves the change of a core rule, say so in the report and in the pull request: their code is asked at the merge.
+5. `AGENTS.md`: when a top-level folder, a command or a rule changed. Framework mode on:
    `tools/framework/axiom-api gaps --phase implementation`, reported as advice (skill `framework`).
-5. A sensitive diff (auth, infrastructure, CI, secrets): skill `security-scan` on the changes.
+6. A sensitive diff (auth, infrastructure, CI, secrets): skill `security-scan` on the changes.
    Match each completion claim to fresh relevant command output and its exit status. A model's
    report, partial check or stale result is not verification; inspect the actual diff/artifact.
    Update the architecture spec when its facts change.
-6. Team flow (`aeion.mode team`): skill `pr-review` on `origin/develop..HEAD`, then push `develop`; its verdict lists the checks run. A release goes through skill `ship`. Local mode, the default: a local commit; pushing is the owner's call. Without git: the tests and docs are the whole sign-off.
+7. Team flow (`aeion.mode team`): skill `pr-review` on `origin/develop..HEAD`, then push `develop`; its verdict lists the checks run. A release goes through skill `ship`. Local mode, the default: a local commit; pushing is the owner's call. Without git: the tests and docs are the whole sign-off.
 
 ## Red flags
 "Tests pass" without the command; a PR body that lists no checks; a doc left for "later".
@@ -39,4 +43,4 @@ paths are covered. Summarize what changed, why, exact checks and unverified runt
 A syntax pass is not a behavioral qualification; a synthetic replay is not production evidence.
 Distinguish local assessment from independent review and installed configuration from trusted
 activation. If no push/release was authorized, stop at local delivery after the appropriate
-checks rather than performing step 6 automatically. No automatic agent launch is part of sign-off.
+checks rather than performing step 7 automatically. No automatic agent launch is part of sign-off.

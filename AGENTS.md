@@ -62,7 +62,7 @@ A skill is `.agents/skills/<name>/SKILL.md`; open it when your agent does not of
 | Any change | `knowledge/index.md`, then the doc of the area; `.agents/skills/plan/SKILL.md` |
 | A feature or component | `knowledge/policies/specs-first.md`; `.agents/skills/spec/SKILL.md`; the component doc |
 | Tracing code before changing it | its `Spec:` header; `tools/knowledge/doc-links --for FILE` names the docs the [doc gate](knowledge/components/doc-gate.md) asks you to read first |
-| Framework mode (optional; session start says on) | `.agents/skills/framework/SKILL.md`; [Framework mode](knowledge/components/framework-mode.md); `tools/framework/axiom-api` |
+| Framework mode (optional; session start says on) | `.agents/skills/framework/SKILL.md`; [Framework mode](knowledge/components/framework-mode.md); `tools/framework/axiom-api`. With an `axiom.lock.json`: [Spec sign-off](knowledge/components/spec-signoff.md), [writing a spec](knowledge/operations/write-an-axiomspec.md) |
 | A bug or a failing check | `.agents/skills/debug/SKILL.md`, then `.agents/skills/test/SKILL.md` |
 | Finishing a task | `.agents/skills/sign-off/SKILL.md` (team flow) |
 | Security-sensitive code | `knowledge/policies/security.md`; `knowledge/policies/crypto.md` for hashes, signatures and keys; `knowledge/policies/untrusted-repositories.md` before running another account's code; `.agents/skills/security-scan/SKILL.md` |

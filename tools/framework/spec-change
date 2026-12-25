@@ -1,0 +1,516 @@
+#!/usr/bin/env python3
+"""Say who may approve a change of an AxiomSpec specification: ordinary (an agent), core (the owner) or invalid (nobody).
+
+    python3 -I spec-change --base BASE.json --head HEAD.json --lock LOCK.json [--import TEXT.json]...
+                           [--files FILES.txt [--before DIR --after DIR]] [--json]
+
+A core rule is one whose risk is critical, in the base or in the head. The answer is core as soon as such a rule, or
+anything it relies on, is added, changed, removed or leaves its band; as soon as anything changes that is not an ordinary
+rule with its own tests, components and links; and for a first version. LOCK is the lock of the head. --base - is a first
+version. --import gives each text the head imports: its core rules count like the others, and one that lacks is invalid.
+--files lists the paths the change touches, one per line: a test file bound to a core rule is then core too. With --before
+and --after, two folders that hold those test files as they were and as they become, it is core only when the test is gone,
+renamed, skipped or cannot be read.
+
+What no program can judge is a list in the answer, for each reviewer; the owner decides when one does not clearly say yes:
+  tests   a test file of a core rule whose words changed: does it still prove these rules?
+  rules   an ordinary rule that is new, changed or gone: does every core rule stay as it is?
+  parts   what changed and is no rule (a decision, a migration note, a component, a test, a link): the same question.
+To answer, they read `core_rules`: the core rules in force, of this text and of those it imports.
+
+It reads these files only, alone and with the standard library: a program that merges runs its own copy, never the one of
+the change, and sets its own time limit, because a file can be made to be slow. Exit 0 ordinary or nothing changed, 10 core,
+20 invalid; anything else, as the 2 of this help or of a wrong call, is no verdict and is to be taken as invalid.
+Spec: knowledge/components/spec-change.md"""
+import argparse
+import ast
+from bisect import bisect_left
+from collections import Counter
+import hashlib
+import json
+from pathlib import Path
+import posixpath
+import re
+import sys
+import unicodedata
+import warnings
+
+ID = re.compile(r"[A-Z][A-Z0-9_]*-[0-9]{3,6}")
+BYTES, TEST_BYTES = 20_000_000, 1_000_000
+# The bands an agent may change, with the highest weight of the last one. Any other word is core.
+ORDINARY, HIGHEST = ("low", "medium", "high"), 75
+# What an agent may add, change or remove when no core rule relies on it, with every field each may hold.
+COMMON = {"id", "kind", "revision", "status", "title", "owner", "created_by", "source_ids", "data"}
+KINDS = {
+    "Requirement": {"category", "priority", "risk", "verification_mode", "pattern", "conditions", "trigger", "feature", "subject",
+                    "response", "weight_minor", "flag_id"},
+    "TestCase": {"level", "oracle", "state", "runner", "negative", "witness_scenario_ids", "flag_states"},
+    "Component": {"responsibility", "boundary"},
+    "Decision": {"question", "options", "answer", "blocking", "rationale"},
+}
+LINKS = {"satisfies", "verifies", "implements", "governs"}
+SECTIONS = ("nodes", "edges", "bindings", "sources")
+PROOFS = {"test", "enforcement"}
+# The words an ordinary rule takes to make an exception to another one, and the fields that hold words.
+EXCEPTION = re.compile(r"\b(?:unless|except\w*|overrid\w+|overrul\w+|supersed\w+|precedence|prevail\w*|notwithstanding|regardless|"
+                       r"instead of|exempt\w*|bypass\w*|waive\w*|suspend\w*|does not apply|no longer)\b")
+SPOKEN = ("title", "conditions", "trigger", "feature", "subject", "response", "question", "options", "answer", "rationale", "oracle",
+          "responsibility", "boundary", "migration")
+# The letters of French and English. Any other one can pass for one of them.
+LETTERS = {*"abcdefghijklmnopqrstuvwxyzàâäæçéèêëîïôöœùûüÿ"}
+# Control and format characters, lone halves, private and unassigned ones, line and paragraph separators.
+HIDDEN = {"Cc", "Cf", "Cs", "Co", "Cn", "Zl", "Zp"}
+UNREADABLE = (ArithmeticError, AttributeError, LookupError, RecursionError, TypeError, ValueError)
+# The ways a test is skipped, disabled or given up, in the languages below, and those that stop the whole file or leave one test
+# alone in it, wherever they stand. They are looked for in the raw text, so that nothing can pass for a comment.
+ALONE = (r"[.@]only\b|[{,]\s*[\"']?only[\"']?\s*:|\b(?:fit|fdescribe)\s*\(|^[ \t]*[\w.]*\b_?exit\s*\(\s*(?:0\s*)?\)")
+SKIP = (rf"{ALONE}|[.@](?:skip\w*|todo\w*|fails|failing|runIf|xfail|Disabled\w*|Enabled\w*|Ignore\w*)\b|\.if\s*\("
+        r"|\bimport\b(?:(?!\bimport\b)[^\n])*?\bskip|\b(?:SkipTest|TestAbortedException|importorskip|expectedFailure|__test__|load_tests"
+        r"|collect_ignore\w*)\b|\bAssumptions\.abort\b|[{,]\s*[\"']?(?:skip|todo)[\"']?\s*:|\bassum(?:e|ing)\w*\s*\(|\bxdescribe\s*\(")
+SHELL_SKIP = rf"{SKIP}|\bexit(?:[ \t]+(?:0|77))?[ \t]*(?=$|[;&|}}#])"
+# Strings and comments of the languages that write // and /* */. One that never closes goes to its end: nothing is read twice.
+STRING_OR_COMMENT = re.compile(r'"""(?:\\.|[^\\])*?(?:"""|\\?\Z)|"(?:\\.|[^"\\\n])*"?|\'(?:\\.|[^\'\\\n])*\'?|`(?:\\.|[^`\\])*`?|//[^\n]*|/\*.*?(?:\*/|\Z)', re.DOTALL)
+JAVA_MARK = r"@(?:Test|ParameterizedTest|RepeatedTest|TestFactory|TestTemplate)\b"
+JAVA_TEST = re.compile(rf"{JAVA_MARK}(?:(?!{JAVA_MARK})[^{{}};]|\{{[^{{}}]*\}})*?\b(?P<name>\w+)\s*"
+                       r"\((?:[^()]|\([^()]*\))*\)\s*(?:throws\b[^{};]*)?(?P<body>\{)")
+SCRIPT_TEST = re.compile(r"\b(?:it|test|describe|suite)\b(?:\.\w+(?:\((?:[^()]|\([^()]*\))*\))?){0,9}\s*(?P<body>\()\s*"
+                         r"(?P<quote>[\"'`])(?P<name>[ \n]*)(?P=quote)")
+SHELL_TEST = re.compile(r"^[ \t]*(?:function[ \t]+)?([\w-]+)[ \t]*\([ \t]*\)", re.MULTILINE)
+CODES = {"ordinary": 0, "core": 10, "invalid": 20}
+
+
+def canonical(value):
+    """The exact bytes aeion-framework fingerprints. Python takes 1, 1.0 and true for equal; these bytes do not."""
+    return json.dumps(value, ensure_ascii=False, sort_keys=True, separators=(",", ":"), allow_nan=False).encode("utf-8")
+
+
+def fingerprint(value):
+    return hashlib.sha256(canonical(value)).hexdigest()
+
+
+def load(raw):
+    """Strict JSON: a name given twice would let two programs read two different texts."""
+    def once(pairs):
+        found = dict(pairs)
+        if len(found) != len(pairs):
+            raise ValueError("a name is there twice")
+        return found
+    if len(raw) > BYTES:
+        raise ValueError("too long")
+    return json.loads(raw.decode("utf-8"), object_pairs_hook=once)
+
+
+def shown(text):
+    """One line where nothing hides: a character that is neither ASCII, a Latin letter nor usual punctuation is spelled out."""
+    usual = lambda char: " " <= char <= "~" or char in "«»’‘“”–—…°€×→\u00a0\u202f" or unicodedata.name(char, "").startswith("LATIN ")
+    return "".join(char if usual(char) else f"\\u{ord(char):04x}" for char in str(text))
+
+
+def strings(value):
+    if isinstance(value, dict):
+        for name, held in value.items():
+            yield name
+            yield from strings(held)
+    elif isinstance(value, list):
+        for held in value:
+            yield from strings(held)
+    elif isinstance(value, str):
+        yield value
+
+
+def plain(text):
+    """The same words, however they are written."""
+    return " ".join(unicodedata.normalize("NFKC", text).casefold().split())
+
+
+def spoken(part):
+    """All the words of a part, None and a retired one say nothing."""
+    held = {**part, **part.get("data", {})} if part and part.get("status") != "retired" else {}
+    return " ".join(strings([held.get(field) for field in SPOKEN]))
+
+
+def described(part):
+    """A part whole, one field on each line."""
+    held = {**part, **part.get("data", {})}
+    return "\n".join(f"{name}: {shown('; '.join(map(str, value)) if isinstance(value, list) else value)}" for name, value in held.items()
+                     if name != "data" and value not in (None, [], ""))
+
+
+def sentence(rule):
+    """The sentence the fields of a rule render to, as aeion-framework writes it (AX-M-006)."""
+    data = rule["data"]
+    held, when = " and ".join(data["conditions"]), data["trigger"]
+    opening = {"ubiquitous": "", "event": f"When {when}, ", "state": f"While {held}, ", "unwanted": f"If {when}, then ",
+               "optional": f"Where {data['feature']}, ", "composite": f"While {held}, when {when}, "}[data["pattern"]]
+    text = f"{opening}the {data['subject']} shall {data['response']}."
+    return shown(text[0].upper() + text[1:])
+
+
+def moment(rule):
+    """Who acts, and when: two rules that share both can contradict each other. None when the rule holds at all times."""
+    data = rule["data"]
+    if not (data["conditions"] or data["trigger"] or data["feature"]):
+        return None
+    return plain("|".join((data["subject"], *data["conditions"], data["trigger"] or "", data["feature"] or "")))
+
+
+class Text:
+    """One specification, read whole: whatever has not the expected shape raises."""
+
+    def __init__(self, raw):
+        self.spec = load(raw)
+        self.sha256, release = fingerprint(self.spec), self.spec["release"]
+        self.project, self.version, self.previous = self.spec["project"]["id"], release["version"], release["previous"]
+        self.number = tuple(int(part) for part in self.version.split("."))
+        self.notes = {canonical(entry): entry for entry in release["compatibility"]}
+        self.agents = {actor["id"] for actor in self.spec["actors"] if actor["type"] != "human_role"}
+        self.parts = {}
+        for section in SECTIONS:
+            for part in self.spec[section]:
+                if not ID.fullmatch(part["id"]) or (section, part["id"]) in self.parts:
+                    raise ValueError(f"an identifier of {section} is wrong, or there twice")
+                self.parts[section, part["id"]] = part
+        # All that is no list of parts, name by name.
+        self.exports = set(self.spec["exports"])
+        self.rest = {**{name: held for name, held in self.spec.items() if name not in SECTIONS and name != "exports"},
+                     "release": {name: held for name, held in release.items() if name not in ("version", "previous", "compatibility")}}
+        self.nodes = nodes = {name: part for (section, name), part in self.parts.items() if section == "nodes"}
+        self.rules = {name: node for name, node in nodes.items() if node["kind"] == "Requirement"}
+        self.sentences = {name: sentence(rule) for name, rule in self.rules.items()}
+        top = HIGHEST * self.spec["project"]["weight_minor_units"]
+        self.core = {name for name, rule in self.rules.items() if rule["data"]["risk"] not in ORDINARY or rule["data"]["weight_minor"] > top}
+        edges = [(edge["from"], edge["to"]) for edge in self.spec["edges"]]
+        self.links = edges + [(entry["decision_id"], entry["subject_id"]) for entry in release["compatibility"]]
+        self.proofs = [bound for bound in self.spec["bindings"] if bound["kind"] in PROOFS]
+        self.cited = {name: set(node["source_ids"]) for name, node in nodes.items()}
+        if lost := ({name for ends in edges for name in ends} | {bound["node_id"] for bound in self.spec["bindings"]}
+                    | {entry["decision_id"] for entry in release["compatibility"]}) - set(nodes):
+            raise ValueError(f"{', '.join(sorted(lost))}: named, and not there")
+
+    def decided(self, name):
+        """What a part is linked to: the rules a decision is about, the one a test proves."""
+        return {end for start, end in self.links if start == name}
+
+
+def compare(old, new, law, files, read):
+    """(why the owner must approve, the core rules whose support changed, what the reviewers must judge) between two texts."""
+    why, touched, core, rules_of_both = [], set(), old.core | new.core, {*old.rules, *new.rules}
+    rules_shown, parts = [], []
+    # Every node linked to a core rule, before or after, carries it: its test, its component, its goal, a rule it depends on,
+    # the decision about it.
+    leans = {}
+    for start, end in [*old.links, *new.links]:
+        for rule, other in ((start, end), (end, start)):
+            if rule in core and other not in core:
+                leans.setdefault(other, set()).add(rule)
+    carried = lambda names: set().union(*({name} if name in core else leans.get(name, set()) for name in names))
+
+    def note(name, what, rules=()):
+        touched.update(rules)
+        why.append(f"{', '.join(sorted(rules))}{': ' if rules else ''}{name} {what}")
+
+    for name in sorted({*old.rest, *new.rest}):
+        if name not in old.rest or name not in new.rest or canonical(old.rest[name]) != canonical(new.rest[name]):
+            note(name, "changed")
+    if any(name not in rules_of_both or carried({name}) for name in old.exports ^ new.exports):
+        note("exports", "changed")
+    for entry in (entry for key, entry in new.notes.items() if key not in old.notes):
+        if rules := carried({entry["subject_id"], entry["decision_id"]}):
+            note("a compatibility note", "changed", rules)
+        parts.append({"id": entry["subject_id"], "kind": "Note", "change": "added", "text": described(entry)})
+        contradiction(f"the note about {entry['subject_id']}", None, entry, {entry["subject_id"]}, law, note)
+    for name in sorted(name for name, node in old.nodes.items() if node["kind"] == "Decision" and name in new.nodes):
+        if new.decided(name) - old.decided(name) and not old.decided(name) & (set(old.rules) - core):
+            note(name, "was about no ordinary rule, and is linked to another part")
+    for section, name in sorted({*old.parts, *new.parts}):
+        was, now = old.parts.get((section, name)), new.parts.get((section, name))
+        if was and now and canonical(was) == canonical(now):
+            continue
+        held, what = [part for part in (was, now) if part], "is new" if not was else "is gone" if not now else "changed"
+        if name not in rules_of_both or section != "nodes":
+            parts.append({"id": name, "kind": held[-1]["kind"] if section == "nodes" else {"edges": "Link", "bindings": "Binding", "sources": "Source"}[section],
+                          "change": "added" if not was else "changed" if now else "removed", "text": described(now) if now else ""})
+        elif name not in core:
+            there, here = [bool(rule) and rule["status"] != "retired" for rule in (was, now)]  # retired is as good as gone
+            change = "removed" if not now or there and not here else "added" if not was or here and not there else "changed"
+            rules_shown.append({"id": name, "change": change, "title": shown(held[-1]["title"]), "text": new.sentences[name] if change != "removed" else "",
+                                "before": old.sentences[name] if change != "added" else ""})
+        if section == "nodes":
+            if name in core:
+                left = name in old.core and name in new.rules and name not in new.core
+                note(name, "leaves core" if left else "enters core" if name in old.rules and name not in old.core else what)
+            elif name in leans:
+                note(name, what, leans[name])
+            elif any(part["kind"] not in KINDS or set(part) - COMMON or set(part["data"]) - KINDS[part["kind"]] for part in held):
+                note(name, f"{what}, and it is no ordinary rule, test, component or decision")
+            elif any(part["created_by"] not in new.agents for part in held):
+                note(name, f"{what}, in the name of a person")
+            elif any(not text.decided(name) or text.decided(name) - rules_of_both for text, part in ((old, was), (new, now)) if part and part["kind"] == "Decision"):
+                note(name, f"{what}, and it decides on no ordinary rule")
+            else:
+                contradiction(name, was, now, {name} if name in rules_of_both else new.decided(name), law, note)
+        elif section == "edges":
+            if rules := {end for part in held for end in (part["from"], part["to"])} & core:
+                note(name, what, rules)
+            elif any(part["relation"] not in LINKS or part["relation"] == "governs" and part["to"] not in rules_of_both for part in held):
+                note(name, f"{what}, and its relation is not one of an ordinary rule")
+            else:
+                contradiction(name, was, now, {end for part in held for end in (part["from"], part["to"])}, law, note)
+        elif section == "bindings":
+            if rules := carried({part["node_id"] for part in held}):
+                note(name, what, rules)
+        elif rules := carried({user for user, cited in new.cited.items() if name in cited}):
+            note(name, what, rules)
+    bodies = {}
+    for bound in new.proofs:
+        path, rules = posixpath.normpath(bound["path"]), carried({bound["node_id"]})
+        for file in sorted(file for file in files if rules and (file == path or file.startswith(f"{path}/"))):
+            alarm, said = (True, "changed, and its test is there") if read is None else judged(file, bound, read) or (False, "")
+            if alarm:
+                note(file, said, rules)
+            elif said:
+                bodies.setdefault((file, said), set()).update(rules)
+    tests = [{"path": shown(file), "rules": sorted(rules), "why": said} for (file, said), rules in sorted(bodies.items())]
+    return why, touched, {"tests": tests, "rules": rules_shown, "parts": parts}
+
+
+def contradiction(name, was, now, about, law, note):
+    """New words of an ordinary rule, or of a part about one, that name a core rule or make an exception, and a rule that speaks of
+    the same moment as a core one. Free words can still contradict a core rule: the specification says which one wins, and the
+    reviewers are asked."""
+    before, after = plain(spoken(was)), plain(spoken(now))
+    if before == after:
+        return
+    # REQ-001 is also "req 1". A core number is that rule, except the one these words are about, unless they name the other project.
+    called = lambda number: re.search(r"(?<![^\W_]){}[\W_]{{0,3}}0*{}(?!\d)".format(number.rsplit("-", 1)[0].casefold(), int(number.rsplit("-", 1)[1])), after)
+    if named := {label for label, (text, other) in law.items() if plain(text.rules[other]["title"]) in after
+                 or called(other) and (other not in about or called(text.project))}:
+        note(name, "is ordinary and names it", named)
+    if now and now.get("kind") == "Requirement" and (same := {label for label, (text, other) in law.items() if moment(now) and moment(text.rules[other]) == moment(now)}):
+        note(name, "is ordinary and speaks of the same moment", same)
+    if found := {*EXCEPTION.findall(before), *EXCEPTION.findall(after)} if after else ():
+        note(name, f"is ordinary, its words changed and it makes an exception: {', '.join(sorted(found))}")
+
+
+def python_tests(text, symbol):
+    """The tests of a Python file, each with its classes and what they inherit from, and what the file calls when it is run; then its
+    code without a string, whole and without the other tests. The last definition of a name counts, as for Python."""
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        tree = ast.parse(text)
+    found, defined = set(), (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)
+
+    def walk(body, name, place):
+        scope = {}
+        for node in body:
+            if isinstance(node, defined):
+                scope[node.name] = node
+            elif isinstance(node, (ast.Assign, ast.Delete)):
+                for target in node.targets:
+                    scope.pop(getattr(target, "id", None), None)
+        for held, node in scope.items():
+            if isinstance(node, ast.ClassDef):
+                walk(node.body, f"{name}{held}.", f"{place}{held}({', '.join(map(ast.unparse, node.bases))}).")
+            elif f".{name}{held}".endswith(f".{symbol}") if symbol else held.startswith("test"):
+                found.add(place + held)
+    walk(tree.body, "", "")
+    mine, texts = symbol and symbol.rsplit(".", 1)[-1], [node for node in ast.walk(tree) if isinstance(node, ast.Constant) and isinstance(node.value, str)]
+    if symbol and not mine.startswith("test") and any(node.value == symbol for node in texts):
+        found.add(repr(symbol))  # A script that names its checks.
+    if found or not symbol:
+        found |= {f"its call of {ast.unparse(call.func)}" for node in tree.body if isinstance(node, ast.If) and "__name__" in ast.unparse(node.test)
+                  for call in ast.walk(node) if isinstance(call, ast.Call)}
+    for node in texts:
+        node.value = ""
+    code = ast.unparse(tree)
+    tree, lines = ast.parse(code), code.split("\n")
+    used = {getattr(node, "id", getattr(node, "attr", None)) for node in ast.walk(tree)}
+    for node in ast.walk(tree):
+        if symbol and isinstance(node, defined) and node.name not in used and (isinstance(node, ast.ClassDef) or node.name.startswith("test")) \
+                and not any(getattr(inner, "name", None) == mine for inner in ast.walk(node)):
+            first = min([node.lineno, *(mark.lineno for mark in node.decorator_list)]) - 1
+            lines[first:node.end_lineno] = [""] * (node.end_lineno - first)
+    return found, code, "\n".join(lines)
+
+
+def other_tests(path, text, symbol):
+    """The same for a language with braces."""
+    java, tests, opened, ends = path.endswith((".java", ".kt")), [], [], {}
+    # Each character keeps its place, so that a name is read in the text itself.
+    empty = lambda held: re.sub(r"[^\n]", " ", held)
+    code = STRING_OR_COMMENT.sub(lambda part: empty(part[0]) if part[0][0] == "/" else part[0][0] + empty(part[0][1:-1]) + part[0][0] * (len(part[0]) > 1), text)
+    for mark in re.finditer(r"[(){}]", code):
+        if mark[0] in "({":
+            opened.append(mark.start())
+        elif opened:
+            ends[opened.pop()] = mark.end()
+    # The annotations of a method stand before its mark.
+    cuts = [0, *(mark.end() for mark in re.finditer(r"[{};]", code))]
+    for test in (JAVA_TEST if java else SCRIPT_TEST).finditer(code):
+        name = re.sub(r"\\(.)", r"\1", text[slice(*test.span("name"))])
+        tests.append((cuts[bisect_left(cuts, test.start() + 1) - 1] if java else test.start(), ends.get(test.start("body"), test.start()), name))
+    mine = symbol.rsplit(".", 1)[-1] if symbol and java else symbol
+    places, rest, done = sorted(start for start, _, name in tests if name == mine), [], 0
+    for start, end, _ in sorted(tests) if symbol else ():
+        if bisect_left(places, start) == bisect_left(places, end):
+            rest.append(text[done:start])
+            done = max(done, end)
+    return {name for *_, name in tests if not symbol or name == mine}, text, "".join(rest) + text[done:]
+
+
+def tests_of(path, raw, symbol):
+    """(the tests a file holds, or the one a binding names; the lines that skip it, its group or the whole file)."""
+    if raw is None:
+        return set(), Counter()
+    if len(raw) > TEST_BYTES:
+        raise ValueError("too long")
+    text, kind, skip = raw.decode("utf-8"), posixpath.splitext(path)[1], SKIP
+    if kind == ".py":
+        found, whole, rest = python_tests(text, symbol)
+    elif kind in (".java", ".kt", ".js", ".mjs", ".cjs", ".jsx", ".ts", ".tsx"):
+        found, whole, rest = other_tests(path, text, symbol)
+    elif kind == ".sh":
+        found, whole, rest, skip = {test[1] for test in SHELL_TEST.finditer(text) if symbol in (None, test[1])}, text, text, SHELL_SKIP
+    else:
+        raise ValueError("a file of a kind this tool does not read")
+
+    def lines(marks, held):
+        """How often each line is marked, no more than its neighbourhood when it is long."""
+        found = Counter()
+        for mark in re.finditer(marks, held, re.MULTILINE):
+            start, end = mark.span()
+            first, last = held.rfind("\n", max(0, start - 200), start), held.find("\n", end, end + 200)
+            found[held[first + 1 if first >= 0 else max(0, start - 200):last if last >= 0 else end + 200].strip()] += 1
+        return found
+    return found, lines(skip, rest) | lines(ALONE, whole)
+
+
+def judged(path, bound, read):
+    """(whether the owner must see it, what to say) of a changed file that holds a test of a core rule; None for nothing."""
+    symbol = bound["symbol"] if posixpath.normpath(bound["path"]) == path else None
+    planned = bound["expected_resolution"] == "planned"
+    if planned and not symbol:
+        return None
+    try:
+        before, after = read(path)
+        if after is None:
+            return True, "is gone"
+        if before == after:
+            return None
+        (had, skipped), (has, skips) = tests_of(path, before, symbol), tests_of(path, after, symbol)
+    except (OSError, SyntaxError, MemoryError, *UNREADABLE) as error:
+        return True, f"changed, and its tests cannot be read ({type(error).__name__})"
+    if symbol and not has:
+        return (True, f"does not hold the test {symbol}") if had or not planned else None
+    if lost := sorted(had - has):
+        return True, f"lost {', '.join(lost[:3])}"
+    if new := skips - skipped:
+        return True, f"skips or disables a test, or runs it alone: {min(new)}"
+    return False, "it is new" if before is None else "its body changed"
+
+
+def changes(old, new, touched):
+    """Each rule that changed, or whose support changed, with its sentence before and after."""
+    found = []
+    for name in sorted({*new.rules, *(old.rules if old else ())}):
+        was, now = old.rules.get(name) if old else None, new.rules.get(name)
+        if was and now and canonical(was) == canonical(now) and name not in touched:
+            continue
+        kind = "added" if not was else "removed" if not now else "changed"
+        if kind == "changed" and was["status"] != now["status"]:
+            alike = lambda node: canonical({**node, "status": "", "revision": 0})
+            kind = "status" if alike(was) == alike(now) else kind
+        found.append({"id": name, "kind": kind, "core": name in new.core or bool(old) and name in old.core,
+                      "before": old.sentences[name] if was else None, "after": new.sentences[name] if now else None})
+    return found
+
+
+def judge(base, head, lock, files=(), read=None, imports=()):
+    """The whole answer, from the bytes of the files; base is None for a first version. `read` gives the bytes of a path before and
+    after the change, None where it is absent."""
+    try:
+        new, lock = Text(head), load(lock)
+        if {**lock, "spec_path": ""} != {"project_id": new.project, "version": new.version, "spec_path": "", "spec_sha256": new.sha256}:
+            raise ValueError(f"the lock does not match the new text, whose fingerprint is {new.sha256}")
+        for char in sorted({char for text in strings(new.spec) for char in unicodedata.normalize("NFC", text)} - {"\n"}):
+            if unicodedata.category(char) in HIDDEN or unicodedata.category(char)[0] in "LM" and char.lower() not in LETTERS:
+                raise ValueError(f"the new text holds \\u{ord(char):04x}: a character nobody can see, or no letter of French or English")
+        given = {fingerprint(load(text)): text for text in imports}
+        if lost := {f"{entry['project_id']} ({entry['spec_sha256']})" for entry in new.spec["imports"] if entry["spec_sha256"] not in given}:
+            raise ValueError(f"the text imports {', '.join(sorted(lost))}: give it with --import")
+        laws = [Text(given[entry["spec_sha256"]]) for entry in new.spec["imports"]]
+        try:
+            old, why = Text(base) if base is not None else None, ["a first version: nobody approved its rules before"]
+        except UNREADABLE:
+            old, why = None, ["the text of before cannot be read, so every rule counts as new"]
+        # Every core rule in force, of this text and of those it imports.
+        law = {name if text is new else f"{text.project} {name}": (text, name) for text in (new, *laws) for name in sorted(text.core)
+               if text.rules[name]["status"] != "retired"}
+        touched, asked = set(), {"tests": [], "rules": [], "parts": []}
+        if old:
+            if old.sha256 != new.sha256 and (new.previous != {"version": old.version, "spec_sha256": old.sha256} or new.number <= old.number):
+                raise ValueError(f"the text changed: raise release.version above {old.version}, and name in release.previous that version "
+                                 f"and its fingerprint {old.sha256}")
+            why, touched, asked = compare(old, new, law, {posixpath.normpath(file) for file in files}, read)
+        return {"verdict": "core" if why else "ordinary", "why": list(dict.fromkeys(map(shown, why))), "changes": changes(old, new, touched), **asked,
+                "core_rules": [{"id": name, "project": text.project, "title": shown(text.rules[name]["title"]), "text": text.sentences[name]} for text, name in law.values()]}
+    except UNREADABLE as error:
+        return invalid(error)
+
+
+def invalid(error):
+    return {"verdict": "invalid", "why": [shown(f"{type(error).__name__}: {error}")], "changes": [], "tests": [], "rules": [], "parts": [], "core_rules": []}
+
+
+def reader(before, after):
+    """What gives the two contents of a path, from two folders."""
+    def one(folder, path):
+        file = Path(folder) / path
+        if file.is_symlink() or not file.resolve().is_relative_to(Path(folder).resolve()):
+            raise ValueError("a link, or outside of the folder")
+        return file.read_bytes() if file.exists() else None
+    return lambda path: (one(before, path), one(after, path))
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter, add_help=False, allow_abbrev=False)
+    parser.add_argument("--base", required=True, metavar="BASE.json")
+    parser.add_argument("--head", required=True, metavar="HEAD.json")
+    parser.add_argument("--lock", required=True, metavar="LOCK.json")
+    parser.add_argument("--import", dest="imports", action="append", default=[], metavar="TEXT.json")
+    parser.add_argument("--files", metavar="FILES.txt")
+    parser.add_argument("--before", metavar="DIR")
+    parser.add_argument("--after", metavar="DIR")
+    parser.add_argument("--json", action="store_true")
+    if {"-h", "--help"} & set(sys.argv[1:]):
+        parser.print_help()
+        return 2
+    options = parser.parse_args()
+    if bool(options.before) != bool(options.after) or options.before and not options.files:
+        parser.error("--before and --after go together, with --files")
+    try:
+        base = None if options.base == "-" or not Path(options.base).exists() else Path(options.base).read_bytes()
+        files = [line for line in Path(options.files).read_text(encoding="utf-8").splitlines() if line] if options.files else []
+        answer = judge(base, Path(options.head).read_bytes(), Path(options.lock).read_bytes(), files,
+                       reader(options.before, options.after) if options.before else None, [Path(text).read_bytes() for text in options.imports])
+    except (OSError, ValueError) as error:
+        answer = invalid(error)
+    if options.json:
+        print(json.dumps(answer, ensure_ascii=False, indent=2))
+    else:
+        for line in answer["why"]:
+            print(line)
+        for change in answer["changes"]:
+            print(f"{change['id']} {change['kind']}{' (core)' if change['core'] else ''}\n  before: {change['before']}\n  after:  {change['after']}")
+        for test in answer["tests"]:
+            print(f"{test['path']}: {test['why']}. Each reviewer says whether it still proves {', '.join(test['rules'])} as before.")
+        for rule in answer["rules"]:
+            print(f"{rule['id']} {rule['change']}: each reviewer says whether every core rule stays as it is")
+        for part in answer["parts"]:
+            print(f"{part['id']} {part['kind']} {part['change']}\n  " + part["text"].replace("\n", "\n  "))
+        print(f"spec-change: {answer['verdict']}")
+    return CODES[answer["verdict"]]
+
+
+if __name__ == "__main__":
+    sys.exit(main())

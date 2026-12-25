@@ -14,6 +14,7 @@ import http.client
 import ipaddress
 import json
 import os
+import posixpath
 import re
 import shutil
 import stat
@@ -31,8 +32,11 @@ SETTINGS = ".aeion/settings.json"
 HEALTH_CACHE = ".aeion/framework-health.json"
 # One factory sign-off receipt per session, so one session's result never stands for another's.
 SIGN_OFF_REPORTS = ".aeion/sign-off"
-# A branch is signed off against where it left develop, or main without one: the first of these that exists.
-SIGN_OFF_BASES = ("origin/develop", "develop", "origin/main", "main")
+# A branch is signed off against where it left develop, or main without one: the first of these that exists. Whole names:
+# git reads a short origin/main as a tag or a local branch of that name first.
+SIGN_OFF_BASES = ("refs/remotes/origin/develop", "refs/heads/develop", "refs/remotes/origin/main", "refs/heads/main")
+# Those an agent cannot move with a local commit.
+PUSHED_BASES = tuple(ref for ref in SIGN_OFF_BASES if ref.startswith("refs/remotes/"))
 # A session id safe to name a file with; any other id gets no per-session file.
 SESSION_ID = re.compile(r"[A-Za-z0-9_-]{1,100}")
 # The key tools/agents/hook.py falls back to for a Devin, Droid or Antigravity session with neither a native id nor
@@ -55,6 +59,9 @@ REQ_MARK = re.compile(r"@req\b[:(]?")
 REQ_NEXT = re.compile(r"[ \t]*,?[ \t]*([A-Z][A-Z0-9_]*-[0-9]{3,6})\b")
 REQ_GIT = r"@req[:(]?[[:space:]]*[A-Z][A-Z0-9_]*-[0-9]{3,6}"
 REQUEST_SECONDS = 3
+# The file that names a repository's own specification and its fingerprint, and the folders it may be in besides the root.
+SPEC_LOCK = "axiom.lock.json"
+SPEC_FOLDERS = ("spec/", "knowledge/spec/")
 
 
 def req_ids(text):
@@ -187,12 +194,20 @@ def sign_off_base(root, edited):
     return resolve_base(root)
 
 
-def resolve_base(root):
-    """Where HEAD left the first ref of SIGN_OFF_BASES that exists, or None when git cannot name it: no such ref,
+def full_name(root, name):
+    """A branch by its whole name, the pushed one first; anything else as it is given."""
+    for ref in (f"refs/remotes/{name}", f"refs/heads/{name}"):
+        if not subprocess.run(["git", "show-ref", "--verify", "--quiet", ref], cwd=root, timeout=30).returncode:
+            return ref
+    return name
+
+
+def resolve_base(root, refs=SIGN_OFF_BASES):
+    """Where HEAD left the first of these refs that exists, or None when git cannot name it: no such ref,
     or git merge-base fails or prints nothing (an orphan branch, a shallow clone without the common commit).
     The factory sign-off always needs it. No base is "cannot say", never "nothing changed"."""
     try:
-        for ref in SIGN_OFF_BASES:
+        for ref in refs:
             found = subprocess.run(["git", "rev-parse", "--verify", "--quiet", ref], cwd=root, capture_output=True,
                                    text=True, timeout=30)
             if found.returncode == 0:
@@ -576,3 +591,54 @@ def annotated(root, limit=5000):
     except (OSError, subprocess.SubprocessError):
         return False
     return False
+
+
+def canonical(value):
+    """The exact bytes aeion-framework fingerprints and signs."""
+    return json.dumps(value, ensure_ascii=False, sort_keys=True, separators=(",", ":"), allow_nan=False).encode("utf-8")
+
+
+def fingerprint(spec):
+    return hashlib.sha256(canonical(spec)).hexdigest()
+
+
+def requirement_statement(node):
+    """The sentence a requirement's fields render to, as aeion-framework writes it (AX-M-006)."""
+    data = node["data"]
+    held, when = " and ".join(data["conditions"]), data["trigger"]
+    opening = {"ubiquitous": "", "event": f"When {when}, ", "state": f"While {held}, ", "unwanted": f"If {when}, then ",
+               "optional": f"Where {data['feature']}, ", "composite": f"While {held}, when {when}, "}[data["pattern"]]
+    sentence = f"{opening}the {data['subject']} shall {data['response']}."
+    return sentence[0].upper() + sentence[1:]
+
+
+def spec_locks(root, commit=None):
+    """Every specification lock of the working tree, or of a commit, wherever it is. Raises when git cannot list them:
+    "cannot say" is never "no specification"."""
+    listing = ["ls-tree", "-r", "--name-only", "-z", commit] if commit else ["ls-files", "-co", "--exclude-standard", "-z"]
+    done = subprocess.run(["git", *listing], cwd=root, capture_output=True, text=True, timeout=30, check=True)
+    names = {name for name in done.stdout.split("\0") if posixpath.basename(name) == SPEC_LOCK}
+    return sorted(names if commit else (name for name in names if (Path(root) / name).is_file()))
+
+
+def lock_in_place(name):
+    """Whether a lock is where every tool looks for one."""
+    return name == SPEC_LOCK or name.startswith(SPEC_FOLDERS)
+
+
+def pushed_spec(root):
+    """(specification, fingerprint) of the one specification the pushed branch held where HEAD left it, when its
+    lock names that very fingerprint; else None. Neither the working tree nor a local commit answers for the service."""
+    def show(path):
+        done = subprocess.run(["git", "show", f"{base}:{path}"], cwd=root, capture_output=True, timeout=REQUEST_SECONDS, check=True)
+        return json.loads(done.stdout)
+    base = resolve_base(root, PUSHED_BASES)
+    if base is None:
+        return None
+    try:
+        lock_path, = filter(lock_in_place, spec_locks(root, base))
+        lock = show(lock_path)
+        spec = show(posixpath.normpath(posixpath.join(posixpath.dirname(lock_path), lock["spec_path"])))
+        return (spec, lock["spec_sha256"]) if fingerprint(spec) == lock["spec_sha256"] else None
+    except (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError):
+        return None

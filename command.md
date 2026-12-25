@@ -54,6 +54,8 @@ tools/aeion-settings framework [URL|off]            # framework mode: probes the
 tools/framework/axiom-api node REQ-001              # in framework mode: one requirement's brief
 tools/framework/axiom-api context REQ-001 --scope change   # what a change to it touches
 python3 tools/framework/tests/test_axiom_api.py     # the framework client against a local stand-in
+tools/framework/spec-signoff --worktree             # the rules of this repository a change touches, with their proof
+python3 tools/framework/tests/test_spec_signoff.py
 python3 tools/agents/tests/test_hooks.py
 node --test tools/agents/tests/test_opencode.mjs
 node --test tools/agents/tests/test_pi.mjs

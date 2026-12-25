@@ -133,7 +133,8 @@ The same per-clone settings carry the doc gate's mode. Agents read the settings 
 6. With framework mode off, `axiom-api` sends nothing and no brief is fetched.
 7. An answer bigger than the asked budget is never cut by the client; the service names what did not
    fit in `omissions`, and the client never prints more than `--pages` pages.
-8. A brief that was not served never counts as read: an unreachable service, an invalid snapshot, a
+8. A brief that was not served never counts as read: an unreachable service without a pushed specification
+   that its lock vouches for ([doc gate](doc-gate.md)), an invalid snapshot, a
    pinned digest the service does not hold, or an organization-mode refusal of `current` closes the annotated file in `enforce`, while a definite
    node `NOT_FOUND` in a resolved snapshot stays editable so a wrong annotation can be fixed.
 

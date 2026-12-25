@@ -1,0 +1,470 @@
+#!/usr/bin/env python3
+# Spec: knowledge/components/spec-signoff.md
+"""Before a sign-off: which rules of the repository's own AxiomSpec does this change touch, and did their tests pass?
+
+    tools/framework/spec-signoff [--diff BASE] [--worktree] [--report PATH]... [--import TEXT.json]... [--allow-planned] [--instance] [--json]
+    tools/framework/spec-signoff record OUT.xml TEST_FILE -- COMMAND...
+
+It reads files and git only. Without --worktree the tree must be exactly HEAD. --report takes a JUnit XML file, or a folder
+of them, newer than every changed file; without it, the ignored folder .aeion/test-reports is read when it exists. A runner
+started in apps/shop names its files from there: put its report in .aeion/test-reports/apps/shop.
+`record` runs one test file that writes no JUnit, as `python3 FILE [-v] [-b]` or `bash FILE` and nothing else, and notes its
+exit status as such a report, dated from its start, with the name of each test when a unittest script runs with -v.
+--import gives a text the specification imports, when it is not one of this repository, now or at the base.
+--allow-planned accepts a test the spec itself marks planned; it is still shown as unknown. --instance also asks the
+aeion-framework service, two seconds at most: it informs and never decides.
+It also says who approves the change of a rule, in the words of tools/framework/spec-change beside it: agents, or the owner.
+Exit 0 no spec, no rule touched, or every touched rule proven; 1 stop; 2 bad arguments; 3 a touched rule is unknown."""
+import argparse
+import json
+import os
+import posixpath
+import re
+import runpy
+import subprocess
+import sys
+import time
+import xml.etree.ElementTree as ElementTree
+from collections import namedtuple
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / ".claude/hooks"))
+import aeion_settings as settings  # noqa: E402
+
+judge = runpy.run_path(str(ROOT / "tools/framework/spec-change"))["judge"]
+INSTANCE_SECONDS = 2
+REPORTS = ".aeion/test-reports"
+REPORT_BYTES = 20_000_000
+# The languages whose reports name a class or a module, never the file.
+DOTTED = ("java", "python")
+# A Python file of unittest or pytest tests; any other Python script answers by its exit status, as a shell test does.
+PYTHON_TESTS = re.compile(r"^\s*(?:(?:async )?def test|(?:import|from) (?:unittest|pytest)\b)", re.MULTILINE)
+# One result of a report: the file it names, else what else may be one (its suites and class), the folder its runner started
+# in, its class, its name, its end.
+Ran = namedtuple("Ran", "file places folder classname name outcome")
+APPROVERS = {"ordinary": "agents may approve it", "core": "only the owner approves it, by the merge with their one-time code",
+             "invalid": "nobody may approve it as it is"}
+LIMIT = ("This machine's git and this command line are in the hands of whoever runs them, an agent included: only the merge "
+         "program's own run, on a base it fetched itself, decides.")
+
+
+class Stop(Exception):
+    """What must be fixed before anything else can be said."""
+
+
+def git(root, *args):
+    done = subprocess.run(["git", *args], cwd=root, capture_output=True, text=True, timeout=30)
+    if done.returncode:
+        raise Stop(f"git {args[0]} failed: {done.stderr.strip()[:200]}")
+    return done.stdout
+
+
+def changed_files(root, base, worktree):
+    """Every path that differs from where HEAD left base; with worktree, uncommitted and untracked files too."""
+    start = git(root, "merge-base", base, "HEAD").strip()
+    names = git(root, "diff", "--name-only", "--no-renames", "-z", start, *([] if worktree else ["HEAD"]))
+    if worktree:
+        names += git(root, "ls-files", "--others", "--exclude-standard", "-z")
+    return start, set(names.split("\0")) - {""}
+
+
+def both_sides(root, start):
+    """What gives the bytes of a path at a commit and here, None where it is absent."""
+    def read(path):
+        entry = git(root, "ls-tree", "-z", start, "--", f":(literal){path}")
+        if (root / path).is_symlink() or entry and not entry.startswith("100"):
+            raise ValueError("a link")
+        before = subprocess.run(["git", "cat-file", "blob", entry.split()[2]], cwd=root, capture_output=True, timeout=30, check=True).stdout if entry else None
+        return before, (root / path).read_bytes() if (root / path).exists() else None
+    return read
+
+
+def hidden_files(root):
+    """The files present here whose changes git was told to ignore."""
+    marked = [entry for entry in git(root, "ls-files", "-v", "-z").split("\0") if entry[:1].islower() or entry[:1] == "S"]
+    return sorted(entry[2:] for entry in marked if (root / entry[2:]).exists())
+
+
+def text_of(root, path, commit=None):
+    """A file's text in the working tree or in a commit; empty when it is not there."""
+    if commit:
+        done = subprocess.run(["git", "show", f"{commit}:{path}"], cwd=root, capture_output=True, timeout=30)
+        return done.stdout.decode("utf-8", "ignore") if done.returncode == 0 else ""
+    file = root / path
+    return file.read_text(encoding="utf-8", errors="ignore") if file.is_file() else ""
+
+
+class Spec:
+    """One committed specification, checked against its lock."""
+
+    def __init__(self, root, lock_path, commit=None):
+        self.lock_path = lock_path
+        self.lock_text = text_of(root, lock_path, commit)
+        try:
+            lock = json.loads(self.lock_text)
+            self.path = posixpath.normpath(posixpath.join(posixpath.dirname(lock_path), lock["spec_path"]))
+            self.text = text_of(root, self.path, commit)
+            self.spec, self.locked = json.loads(self.text), lock["spec_sha256"]
+            self.sha256 = settings.fingerprint(self.spec)
+            self.project, self.version = self.spec["project"], self.spec["release"]["version"]
+            self.nodes = {node["id"]: node for node in self.spec["nodes"]}
+            self.bindings = [{**binding, "path": posixpath.normpath(binding["path"])} for binding in self.spec["bindings"]]
+        except (KeyError, TypeError, ValueError) as error:
+            raise Stop(f"{lock_path}: the lock or its specification is unreadable ({type(error).__name__}: {error})") from None
+        if self.sha256 != self.locked and commit is None:
+            raise Stop(f"{self.path}: its fingerprint {self.sha256[:16]} is not the one in {lock_path} ({str(self.locked)[:16]})")
+
+    def requirements(self, node_id):
+        """The active requirements a node carries: itself, or those its links verify, implement or formalize."""
+        found, seen, todo = set(), set(), [node_id]
+        while todo:
+            node = self.nodes.get(current := todo.pop())
+            if node is None or current in seen:
+                continue
+            seen.add(current)
+            if node["kind"] == "Requirement":
+                found |= {current} if node["status"] == "active" else set()
+            else:
+                todo += [edge["to"] for edge in self.spec["edges"] if edge["from"] == current]
+        return found
+
+    def touched(self, old, changed, texts):
+        """{requirement ID: why}, from what the two specifications say differently, their bindings, and @req in the changed
+        files. The old one counts too: a link removed with its code still touches the rule."""
+        why = {}
+        active = {rid for rid, node in self.nodes.items() if node["kind"] == "Requirement" and node["status"] == "active"}
+
+        def note(ids, reason):
+            for rid in ids & active:
+                why.setdefault(rid, []).append(reason)
+        if old is None:
+            note(active, "new specification")
+        elif old.sha256 != self.sha256:
+            for spec, other in ((self, old), (old, self)):
+                parts = [(node, "id") for node in spec.spec["nodes"] if other.nodes.get(node["id"]) != node]
+                parts += [(edge, "from") for edge in spec.spec["edges"] if edge not in other.spec["edges"]]
+                parts += [(binding, "node_id") for binding in spec.bindings if binding not in other.bindings]
+                for part, node_id in parts:
+                    note(spec.requirements(part[node_id]), f"{part['id']} changed in the specification")
+        for spec in (self, old) if old else (self,):
+            for binding in spec.bindings:
+                for path in changed:
+                    if path == binding["path"] or path.startswith(binding["path"] + "/"):
+                        note(spec.requirements(binding["node_id"]), path)
+        for path, text in texts.items():
+            # Prose and data may quote an annotation; only code carries one.
+            if not path.endswith((".md", ".json")):
+                note(set(settings.req_ids(text)), path)
+        return {rid: sorted(set(why[rid])) for rid in sorted(why)}
+
+    def tests(self, rid):
+        """(test case, its binding or None) for each active test that verifies a requirement."""
+        cases = [self.nodes[edge["from"]] for edge in self.spec["edges"] if edge["relation"] == "verifies" and edge["to"] == rid
+                 and self.nodes[edge["from"]]["status"] == "active"]
+        for case in cases:
+            bound = [b for b in self.bindings if b["kind"] == "test" and b["node_id"] == case["id"]]
+            yield from ((case, binding) for binding in bound or [None])
+
+
+def newest(root, paths):
+    """The latest change among these files, in nanoseconds; a deleted file counts through the folder that held it."""
+    latest = 0
+    for path in paths:
+        file = root / path
+        while not file.exists():
+            file = file.parent
+        latest = max(latest, file.stat().st_mtime_ns)
+    return latest
+
+
+def read_reports(names):
+    """[(file, its JUnit tree)] of the files given, and of those in the folders given."""
+    reports = []
+    for name in names:
+        for file in sorted(name.rglob("*.xml")) if name.is_dir() else [name]:
+            try:
+                if file.stat().st_size > REPORT_BYTES:
+                    raise Stop(f"{file}: over {REPORT_BYTES} bytes")
+                tree = ElementTree.parse(file).getroot()
+            except (OSError, ElementTree.ParseError) as error:
+                raise Stop(f"{file}: not a readable JUnit report ({type(error).__name__})") from None
+            if tree.tag in ("testsuite", "testsuites"):
+                reports.append((file.resolve(), tree))
+            elif not name.is_dir():
+                raise Stop(f"{file}: not a JUnit report")
+    return reports
+
+
+def in_repository(root, place, folder="."):
+    """A place named from a folder of the repository, or whole, as a path of this repository; "" outside it."""
+    if not Path(place).is_absolute():
+        return posixpath.normpath(posixpath.join(folder, place))
+    place = Path(place).resolve()
+    return place.relative_to(root).as_posix() if place.is_relative_to(root) else ""
+
+
+def results(root, reports, since):
+    """Every result in the reports newer than since, and how many reports were older."""
+    found, stale, kept = [], 0, (root / REPORTS).resolve()
+    for report, tree in reports:
+        if report.stat().st_mtime_ns < since:
+            stale += 1
+            continue
+        folder = report.parent.relative_to(kept).as_posix() if report.is_relative_to(kept) else "."
+
+        def walk(element, file, places):
+            file = in_repository(root, element.get("file"), folder) if element.get("file") else file
+            if element.tag == "testsuite":
+                places = {*places, in_repository(root, element.get("name", ""), folder)}
+            elif element.tag == "testcase":
+                marks, classname = {child.tag for child in element}, element.get("classname", "")
+                outcome = "failed" if marks & {"failure", "error"} else "skipped" if "skipped" in marks else (
+                    "script" if element.get("status") == "script" else "pass")
+                found.append(Ran(file, {*places, in_repository(root, classname, folder)}, folder, classname, element.get("name", ""), outcome))
+            for child in element:
+                walk(child, file, places)
+        walk(tree, None, set())
+    return found, stale
+
+
+def dotted(path):
+    """The module or class a Python or Java file is, as its reports name it."""
+    return re.sub(r"^(.*/)?src/[^/]+/java/", "", path).rsplit(".", 1)[0].replace("/", ".")
+
+
+def is_result_of(binding, ran):
+    """Whether a result is that of the test a binding names: this very file, and this class when the symbol has one."""
+    path, symbol, classname = binding["path"], binding["symbol"], ran.classname.replace("$", ".")
+    if ran.file is not None:
+        here = ran.file == path
+    elif binding["language"] in DOTTED:
+        inside = posixpath.relpath(path, ran.folder)
+        here = f"{classname}.".startswith(f"{dotted(inside)}.")
+    else:
+        here = path in ran.places
+    short = re.split(r"[(\[{]", ran.name)[0]
+    if not here or not symbol:
+        return here
+    return f".{classname}.{short}".endswith(f".{symbol}") if binding["language"] in DOTTED else symbol in (ran.name, short)
+
+
+def outcome(root, case, binding, found):
+    """pass, failed, planned, or why it is unknown."""
+    if binding is None or case["data"]["state"] == "planned" or binding["expected_resolution"] == "planned":
+        return "planned" if binding else "unknown: no test is bound"
+    path, symbol = binding["path"], binding["symbol"] or ""
+    text = text_of(root, path) if (root / path).is_file() else None
+    if text is None or any(part not in text for part in (symbol.split(".") if binding["language"] in DOTTED else [symbol])):
+        return "unknown: not found in the code"
+    ended = {ran.outcome for ran in found if is_result_of(binding, ran)}
+    if "failed" in ended:
+        return "failed"
+    # A Python file that did not say how many tests ran counts when the specification itself names another runner for it.
+    if "script" in ended and re.search("unittest|pytest", case["data"].get("runner") or "unittest"):
+        return "unknown: it did not say how many tests ran"
+    return "pass" if ended and ended <= {"pass", "script"} else "unknown: skipped" if ended else "unknown: no result for this tree"
+
+
+def ask_instance(root, spec, touched):
+    """One line from the service: is this the release it accepts, and who relies on the touched rules. Never decides."""
+    url, _, problem = settings.framework(root)
+    if problem or not url:
+        return "not asked: framework mode is off"
+    end = time.monotonic() + INSTANCE_SECONDS
+
+    def ask(path):
+        status, body, _ = settings.request(url + path, max(0.05, end - time.monotonic()))
+        if status != 200 or time.monotonic() > end:
+            raise OSError(f"HTTP {status}")
+        return body
+    try:
+        head = ask(f"/v1/projects/{spec.project['id']}")["accepted_head"]
+        line = "accepted release: this one" if head and head["spec_sha256"] == spec.sha256 else "accepted release: another one"
+    except (OSError, ValueError, KeyError, TypeError, settings.InsecureToken) as error:
+        return f"unreachable or silent ({type(error).__name__}); impact on other projects: unknown"
+    try:
+        users = {release["project"]["id"] for row in ask("/v1/snapshots")["snapshots"]
+                 for release in [ask(f"/v1/releases/{row['spec_sha256']}")] for item in release["imports"]
+                 if item["project_id"] == spec.project["id"] and {use["external_id"] for use in item["uses"]} & set(touched)}
+        return f"{line}; projects that rely on the touched rules: {', '.join(sorted(users)) or 'none'}"
+    except (OSError, ValueError, KeyError, TypeError):
+        return f"{line}; impact on other projects: unknown"
+
+
+def examine(root, options, base):
+    """Everything the command prints, as one document."""
+    findings, specs = [], []
+    answer = {"specs": specs, "findings": findings}
+    start, changed = changed_files(root, base, options.worktree)
+    everywhere, old_locks = settings.spec_locks(root), settings.spec_locks(root, start)
+    if not everywhere and not old_locks:
+        return answer
+    reports = read_reports([Path(report).resolve() for report in options.report] or [root / REPORTS] * (root / REPORTS).is_dir())
+    read = {file for file, _ in reports}
+    if not options.worktree and (loose := {path for path in changed_files(root, "HEAD", True)[1] if (root / path).resolve() not in read}):
+        raise Stop(f"the tree is not HEAD ({', '.join(sorted(loose)[:3])}): commit, or give --worktree")
+    findings += [f"{path}: git was told to ignore its changes (git update-index --no-assume-unchanged --no-skip-worktree {path})"
+                 for path in hidden_files(root)]
+    findings += [f"{lock}: a lock is read at the root, in {' or '.join(settings.SPEC_FOLDERS)} only; its rules are not checked"
+                 for lock in everywhere if not settings.lock_in_place(lock)]
+    findings += [f"{lock}: the lock was removed, so its rules are no longer checked" for lock in sorted(set(old_locks) - set(everywhere))]
+    locks = list(filter(settings.lock_in_place, everywhere))
+    texts = {path: text_of(root, path) + "\n" + text_of(root, path, start) for path in changed} if locks else {}
+
+    def of_before(lock):
+        try:
+            return Spec(root, lock, start) if lock in old_locks else None
+        except Stop:
+            # A base nobody can read proves nothing: every rule counts as new, and is the owner's to approve.
+            return None
+    pairs = [(lock, Spec(root, lock), of_before(lock)) for lock in locks]
+    imports = [Path(text).read_bytes() for text in options.imports] + [text.text.encode() for _, *both in pairs for text in both if text]
+    for lock, spec, old in pairs:
+        touched, moved = spec.touched(old, changed, texts), old is None or old.sha256 != spec.sha256
+        entry = {"project": spec.project["id"], "version": spec.version, "spec_sha256": spec.sha256, "changed": moved, "touched": []}
+        specs.append(entry)
+        if not touched and not moved:
+            continue
+        before = old.text.encode() if old else b"" if lock in old_locks else None
+        entry["approval"] = judge(before, spec.text.encode(), spec.lock_text.encode(), changed, both_sides(root, start), imports)
+        if entry["approval"]["verdict"] == "invalid":
+            findings.append(f"{spec.path}: {entry['approval']['why'][0]}")
+        tests = {rid: list(spec.tests(rid)) for rid in touched}
+        bound = {binding["path"] for pairs in tests.values() for _, binding in pairs if binding and (root / binding["path"]).exists()}
+        sources = {path for path in changed | bound if (root / path).resolve() not in read}
+        found, entry["stale_reports"] = results(root, reports, newest(root, sources))
+        for rid, why in touched.items():
+            node = spec.nodes[rid]
+            ended = [{"id": case["id"], "title": case["title"], "path": binding and binding["path"],
+                      "symbol": binding and binding["symbol"], "outcome": outcome(root, case, binding, found)}
+                     for case, binding in tests[rid]]
+            entry["touched"].append({"id": rid, "risk": node["data"]["risk"], "title": node["title"],
+                                     "statement": settings.requirement_statement(node), "why": why, "tests": ended})
+            findings += [f"{rid}: {result['path']} {result['symbol'] or ''} failed" for result in ended if result["outcome"] == "failed"]
+        if options.instance:
+            entry["instance"] = ask_instance(root, spec, touched)
+    return answer
+
+
+def verdict(answer, allow_planned):
+    """(exit code, one word) for the document."""
+    if answer["findings"]:
+        return 1, "stop"
+    rules = [rule for spec in answer["specs"] for rule in spec["touched"]]
+    if not rules:
+        return 0, "no rule touched" if answer["specs"] else "no spec"
+    outcomes = {test["outcome"] for rule in rules for test in rule["tests"] or [{"outcome": "unknown: no test"}]}
+    if outcomes == {"pass"}:
+        return 0, "proven"
+    return (0, "not proven, only planned tests are missing") if allow_planned and outcomes <= {"pass", "planned"} else (3, "unknown")
+
+
+def show(answer, word):
+    for spec in answer["specs"]:
+        print(f"spec-signoff: {spec['project']} {spec['version']} ({spec['spec_sha256'][:16]}): "
+              + (f"{len(spec['touched'])} rule(s) touched, {APPROVERS[spec['approval']['verdict']]}" if "approval" in spec else "no rule touched"))
+        for rule in spec["touched"]:
+            print(f"  {rule['id']} [{rule['risk']}] {rule['title']}\n    {rule['statement']}\n    touched by {', '.join(rule['why'][:3])}")
+            for test in rule["tests"] or [{"id": "no test", "path": "", "symbol": None, "outcome": "unknown"}]:
+                mark = "unknown: planned, nothing runs it yet" if test["outcome"] == "planned" else test["outcome"]
+                print(f"    {test['id']} {test['path'] or ''} {test['symbol'] or ''}: {mark}")
+        approval = spec.get("approval", {"why": (), "tests": (), "rules": (), "parts": ()})
+        for why in approval["why"]:
+            print(f"  {approval['verdict']}: {why}")
+        for test in approval["tests"]:
+            print(f"  {test['path']}: {test['why']}; at the merge each reviewer says whether it still proves {', '.join(test['rules'])}")
+        for part in (*({**rule, "kind": "Rule"} for rule in approval["rules"]), *approval["parts"]):
+            print(f"  {part['id']} {part['kind']} {part['change']}: each reviewer says whether every core rule stays as it is")
+        if spec.get("stale_reports"):
+            print(f"  {spec['stale_reports']} report(s) ignored: older than a changed file")
+        if "instance" in spec:
+            print(f"  service: {spec['instance']}")
+    for finding in answer["findings"]:
+        print(f"STOP {finding}")
+    if any(spec["changed"] for spec in answer["specs"]):
+        print(LIMIT)
+    print(f"spec-signoff: {word}")
+
+
+def record(output, name, command):
+    """Run one test file and note its exit status as a JUnit report dated from the start of the run, so a file changed
+    meanwhile is newer than it. With -v each test a unittest script names is noted too. A Python file passes only when unittest
+    says how many tests ran, at least one, and that none was skipped or expected to fail; one that never says it is noted as
+    a script. The command is an interpreter and the file: a filter, a dry run or another program would prove less."""
+    root = Path(git(Path.cwd(), "rev-parse", "--show-toplevel").strip()).resolve()
+    path = in_repository(root, name)
+    python = path.endswith(".py")
+    if (not path or not (root / path).is_file() or not re.fullmatch(r"python[0-9.]*" if python else r"(?:ba|z)?sh", Path(command[0]).name)
+            or Path(*command[1:2]).resolve() != (root / path).resolve() or set(command[2:]) - ({"-v", "-b"} if python else set())):
+        raise Stop(f"{name}: give the path of the test file from the top of the repository, then `python3 FILE [-v] [-b]` or `bash FILE`")
+    began = time.time_ns()
+    done = subprocess.run(command, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace")
+    sys.stdout.write(done.stdout)
+    suite = ElementTree.Element("testsuite", name=path)
+    case = ElementTree.SubElement(suite, "testcase", name=Path(path).name, file=path)
+    counts = re.findall(r"^Ran (\d+) tests? in ", done.stdout, re.MULTILINE)
+    said = set(re.findall(r"^(?:OK|FAILED|NO TESTS RAN)(?: \(.*\))?$", done.stdout, re.MULTILINE))
+    if done.returncode:
+        ElementTree.SubElement(case, "failure", message=f"exit {done.returncode}")
+    elif said - {"OK"} or "0" in counts or python and not counts and PYTHON_TESTS.search(text_of(root, path)):
+        ElementTree.SubElement(case, "skipped", message="not every test ran and passed")
+    elif python and not counts:
+        case.set("status", "script")
+    module = dotted(path)
+    lines = re.findall(r"^(test\w*) \(([\w.<>]+)\)(?:\n.*)? \.\.\. (ok|skipped|FAIL|ERROR)\b", done.stdout, re.MULTILINE)
+    for test, where, result in lines:
+        # unittest names the class as __main__.T, test_file.T or folder.test_file.T, then the test itself since Python 3.11.
+        held, starts = where.removesuffix(f".{test}") + ".", ("__main__.", f"{module}.", f"{Path(path).stem}.")
+        inside = next((held.removeprefix(start) for start in starts if held.startswith(start)), None)
+        if inside is not None:
+            case = ElementTree.SubElement(suite, "testcase", classname=f"{module}.{inside}".rstrip("."), name=test, file=path)
+            if result != "ok":
+                ElementTree.SubElement(case, "skipped" if result == "skipped" else "failure")
+    Path(output).parent.mkdir(parents=True, exist_ok=True)
+    ElementTree.ElementTree(suite).write(output)
+    os.utime(output, ns=(began, began))
+    return done.returncode
+
+
+def main(argv):
+    if argv[:1] == ["record"]:
+        try:
+            if argv[3:4] == ["--"] and argv[4:]:
+                return record(argv[1], argv[2], argv[4:])
+            raise Stop("usage: record OUT.xml TEST_FILE -- COMMAND that runs TEST_FILE")
+        except (Stop, OSError, ValueError, subprocess.SubprocessError) as error:
+            print(f"spec-signoff record: {error}", file=sys.stderr)
+            return 2
+    parser = argparse.ArgumentParser(prog="tools/framework/spec-signoff", description=__doc__,
+                                     formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("--diff", metavar="BASE", help="default: where HEAD left develop, or main without one")
+    parser.add_argument("--worktree", action="store_true", help="count uncommitted and untracked files too")
+    parser.add_argument("--report", action="append", default=[], metavar="PATH")
+    parser.add_argument("--import", dest="imports", action="append", default=[], metavar="TEXT.json")
+    parser.add_argument("--allow-planned", action="store_true")
+    parser.add_argument("--instance", action="store_true")
+    parser.add_argument("--json", action="store_true")
+    parser.add_argument("--root", default=str(ROOT), help=argparse.SUPPRESS)
+    options = parser.parse_args(argv)
+    root = Path(options.root).resolve()
+    answer = {"specs": [], "findings": []}
+    try:
+        base = settings.full_name(root, options.diff) if options.diff else settings.resolve_base(root)
+        if not base:
+            raise Stop("git cannot name the base this change is compared against: give --diff BASE")
+        answer = examine(root, options, base)
+    except Stop as error:
+        answer["findings"].append(str(error))
+    except (OSError, ValueError, KeyError, TypeError, AttributeError, subprocess.SubprocessError) as error:
+        answer["findings"].append(f"the check could not finish ({type(error).__name__}: {error})")
+    code, word = verdict(answer, options.allow_planned)
+    if options.json:
+        print(json.dumps({"result": word, **answer}, indent=1, ensure_ascii=False))
+    else:
+        show(answer, word)
+    return code
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

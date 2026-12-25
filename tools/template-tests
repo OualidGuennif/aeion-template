@@ -32,6 +32,8 @@ run python3 tools/framework/tests/test_settings.py
 run python3 tools/framework/tests/test_packs.py
 run tools/aeion-pack validate
 run python3 tools/framework/tests/test_axiom_api.py
+run python3 tools/framework/tests/test_spec_signoff.py
+run python3 tools/framework/tests/test_spec_change.py
 run env AEION_PROFILE=factory python3 tools/agents/tests/test_hooks.py
 run python3 tools/agents/tests/test_prompt_defense.py
 run python3 tools/agents/tests/test_adapter_check.py

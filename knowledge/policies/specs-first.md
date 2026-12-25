@@ -58,7 +58,8 @@ that run both ways between docs and code (below).
 - **Framework mode (optional, off by default).** A project specified with aeion-framework keeps its
   requirements in the AxiomSpec the framework serves. Docs here explain how the code meets them; code
   names the requirements it implements with `@req REQ-001`; the agent reads requirements through the
-  framework API and never edits them: a disagreement goes to `axiom-proposals.md` for the owner.
+  framework API. It may change an ordinary one, in a release of the specification of its own; only the owner approves a core
+  one ([spec change](../components/spec-change.md)). A disagreement goes to `axiom-proposals.md`.
 
 # Links between docs and code
 

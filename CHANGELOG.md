@@ -9,6 +9,21 @@ dates them at release time. Spec: knowledge/policies/engineering.md
 ## [5.0.1] - 2026-12-25
 
 - Docs: the README drops its link to the Æion modules, which visitors could not open.
+- Added: `tools/framework/spec-signoff` (owner, 2026-12-25). In a repository with an `axiom.lock.json` it lists the rules
+  a change touches, whether their tests ran and passed on this tree, and who approves a changed rule. Unknown is never a
+  pass: a result counts for the very file and class it names. A base is read by its whole name, so a tag called
+  `origin/main` hides nothing. It reads files and git, uses the standard library and asks the network only with `--instance`.
+  The sign-off skill calls it and the Stop hook puts its answer in the receipt. Recipe to write a specification, or to
+  change a rule: `knowledge/operations/write-an-axiomspec.md`.
+- Added: `tools/framework/spec-change` (owner, 2026-12-25). From the two texts of a specification it says whether agents may
+  approve the change (`ordinary`), only the owner (`core`: a rule whose risk is critical, before or after, or what it relies on)
+  or nobody (`invalid`). With the two versions of the test files of the core rules, a test that is gone, renamed or skipped is
+  the owner's, and one whose words change is named for the reviewers. So are every ordinary rule and every part that changed,
+  with the list of core rules, of the text and of those it imports (`--import`). One file, standard library only, for the program
+  that merges.
+- Changed: in framework mode, while the service is down, the doc gate loads the `@req` briefs from the specification of
+  the pushed branch, when its fingerprint matches `axiom.lock.json`. Every other case stays
+  closed, a local commit included.
 
 ## [5.0.0] - 2026-12-25
 
