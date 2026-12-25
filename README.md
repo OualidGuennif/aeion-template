@@ -255,7 +255,6 @@ Until the agent has read both in the current session, and again after a compacti
 | [aeion-framework](https://github.com/OualidGuennif/aeion-framework) | The method: AxiomSpec, a format for writing down what a product must do in one `spec.json` that a program can check |
 | aeion-template (this one) | Makes the method executable in your repository; [framework mode](knowledge/components/framework-mode.md) connects the two |
 
-Æion Template works on its own. Optional [Æion modules](https://github.com/OualidGuennif/aeion-spaceship/blob/main/docs/modules.md)
-cover security, audit, observability and integration.
+Æion Template works on its own.
 
 [Contributing](CONTRIBUTING.md) · [Security](SECURITY.md) · [Credits](CREDITS.md) · [MIT license](LICENSE)
