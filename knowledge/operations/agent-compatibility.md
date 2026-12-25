@@ -574,8 +574,8 @@ can be advisory in some native events; retain native sandbox/permissions and che
 Hosted/cloud orchestration and optional scheduled native actions require separate qualification.
 
 The owner uses the template with Devin, Droid, Antigravity and Grok and reports no bug (owner,
-2026-12-25). That report names no CLI version or individual check, so what is listed as unverified
-below stays open.
+2026-12-25). That report names no CLI version or individual check, so what this page lists as
+unverified or not live-qualified stays open.
 
 Devin's hook file shape, tool names, `DEVIN_PROJECT_DIR` and the block decision follow its
 documentation and two public integrations verified on Devin 3000.11.3. To record a qualification, in
