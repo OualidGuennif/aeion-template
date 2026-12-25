@@ -1,16 +1,33 @@
 #!/usr/bin/env python3
 """Run the real release tool on disposable plain folders (no git needed)."""
+import contextlib
+import importlib.machinery
+import importlib.util
+import io
+import os
 import subprocess
 import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 TOOL = Path(__file__).resolve().parents[1] / "release"
 HEAD = "# Changelog\n\n## [Unreleased]\n"
+# Text that names the headings: a sentence, then an example.
+INTRO = ("# Changelog\n\nA change adds its line under `## [Unreleased]`, above ## [1.2.0] - 2026-10-01.\n\n"
+         "```text\n ## [Unreleased]\n - Added: x.\n ## [9.9.9] - 2026-01-01\n```\n\n")
+OLD = "\n## [1.2.0] - 2026-10-01\n\n- Old.\n"
+# The same example with its headings at the margin, where only Markdown's rules tell them from real ones.
+SHOWN = "## [Unreleased]\n- Added: x.\n"
+EXAMPLES = (f"```text\n{SHOWN}```\n", f"  ```text\n{SHOWN}  ```\n", f"   ~~~~\n~~~\n{SHOWN}~~~~~\n",
+            f"- ```sh\n  x\n  ```\n\n```\n{SHOWN}```\n", f"- Item.\n  ```\n{SHOWN}```\n", f"<!--\n{SHOWN}-->\n")
 
 
 class ReleaseTests(unittest.TestCase):
+    TASKS = ("# Current work\n\nHeader.\n\n## Template task — ACTIVE\n- State: template.\n\n"
+             "## Adapt Æion Template to this project — ACTIVE\n- Owner decision: <date>, started.\n- Next: adapt.\n")
+
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
@@ -23,6 +40,9 @@ class ReleaseTests(unittest.TestCase):
     def write(self, version, changelog):
         (self.root / "VERSION").write_text(version)
         (self.root / "CHANGELOG.md").write_text(changelog)
+
+    def state(self):
+        return (self.root / "VERSION").read_text(), (self.root / "CHANGELOG.md").read_text()
 
     def test_minor_release_dates_unreleased_and_keeps_history(self):
         self.write("1.2.0\n", HEAD + "\n### Added\n- Develop flow.\n\n## [1.2.0] - 2026-10-01\n\n- Old.\n")
@@ -54,18 +74,106 @@ class ReleaseTests(unittest.TestCase):
         self.write("1.2.0\n", HEAD + "- Fix.\n\n## [1.3.0] - 2026-10-01\n\n- Cut.\n")
         self.assertIn("already has a section for 1.3.0", self.release("minor").stderr)
         self.assertEqual((self.root / "VERSION").read_text(), "1.2.0\n")
+        for changelog, message in (
+                # VERSION was put back the same day: the planned lines are not in the release that stands.
+                (HEAD + "- Fix.\n\n## [1.3.0] - 2026-10-28\n\n- Cut.\n" + OLD, "already has a section for 1.3.0\n"),
+                (HEAD + "\n## [1.3.0] - 2026-10-01\n\n- Cut.\n" + OLD, "stopped another day, add --date"),
+                (HEAD + "- Fix.\n" + OLD + "\n## [1.3.0] - 2026-10-28\n\n- Cut.\n", "already has a section for 1.3.0"),
+                (HEAD + "- Fix.\n\n## [1.2.1] - 2026-10-02\n\n- Cut.\n" + OLD, "is at 1.2.1 and VERSION at 1.2.0"),
+                (INTRO + OLD, "has 0 '## [Unreleased]' lines and needs one\n"),
+                (HEAD + "- Fix:\n\n  ```\n## x\n  ```\n" + OLD, "'## [Unreleased]' ends inside a code block"),
+                ("```\n" + HEAD + "- Added: x.\n```\n" + OLD, "line inside a code block")):
+            self.write("1.2.0\n", changelog)
+            self.assertIn(message, self.release("minor").stderr)
+            self.assertEqual(self.state(), ("1.2.0\n", changelog))
         (self.root / "VERSION").unlink()
         missing = self.release("minor")
         self.assertEqual(missing.returncode, 1)
         self.assertIn("FAIL VERSION and CHANGELOG.md", missing.stderr)
 
+    def test_a_second_unreleased_line_is_refused_wherever_it_is(self):
+        (self.root / "work").mkdir()
+        (self.root / "work/current.md").write_text(self.TASKS)
+        for example in (*EXAMPLES, SHOWN):
+            for changelog in (f"# Changelog\n\n{example}\n## [Unreleased]\n\n- Real.\n{OLD}",
+                              f"{HEAD}\n- Real:\n\n{example}{OLD}"):
+                self.write("1.2.0\n", changelog)
+                for option in ("minor", "--new-project"):
+                    with self.subTest(changelog=changelog, option=option):
+                        self.assertIn("has 2 '## [Unreleased]' lines", self.release(option).stderr)
+                        self.assertEqual(self.state(), ("1.2.0\n", changelog))
+        self.assertEqual((self.root / "work/current.md").read_text(), self.TASKS)
+        self.assertFalse((self.root / ".aeion-template").exists())
+
+    def test_a_heading_named_in_the_text_is_not_a_heading(self):
+        lines = "- Fix:\n\n```\n ## not a heading\n```\n\n- ```x``` and `## [Unreleased]`.\n"
+        self.write("1.2.0\n", INTRO + "## [Unreleased]\n\n" + lines + OLD)
+        result = self.release("minor")
+        self.assertEqual((result.returncode, result.stdout), (0, "Release v1.3.0\n\n" + lines), result.stderr)
+        self.assertEqual(self.state(), ("1.3.0\n", INTRO + "## [Unreleased]\n\n## [1.3.0] - 2026-10-28\n\n" + lines + OLD))
+        self.assertEqual(self.release("--notes", "1.3.0").stdout, lines)
+        self.assertEqual(self.release("--notes", "1.2.0").stdout, "- Old.\n")
+        self.assertEqual(self.release("--notes", "9.9.9").returncode, 1)
+
+    def test_a_run_stopped_anywhere_is_finished_by_the_same_command(self):
+        loader = importlib.machinery.SourceFileLoader("release_tool", str(TOOL))
+        tool = importlib.util.module_from_spec(importlib.util.spec_from_loader("release_tool", loader))
+        with mock.patch.object(sys, "dont_write_bytecode", True):
+            loader.exec_module(tool)
+
+        def run(option, broken=lambda call: False):
+            """One run in which the numbered file operations that match fail. Returns code, output and their number."""
+            calls = []
+
+            def guarded(operation, real):
+                def call(*args, **kwargs):
+                    calls.append(operation)
+                    if broken(len(calls)):
+                        if operation == "fdopen":
+                            os.close(args[0])
+                        raise OSError(28, "No space left on device")
+                    return real(*args, **kwargs)
+                return call
+            output = io.StringIO()
+            with contextlib.ExitStack() as stack:
+                stack.enter_context(mock.patch.object(tool.tempfile, "mkstemp", guarded("mkstemp", tempfile.mkstemp)))
+                for name in ("fdopen", "fsync", "chmod", "replace", "unlink"):
+                    stack.enter_context(mock.patch.object(tool.os, name, guarded(name, getattr(os, name))))
+                stack.enter_context(contextlib.redirect_stdout(output))
+                stack.enter_context(contextlib.redirect_stderr(io.StringIO()))
+                code = tool.main([option, "--root", str(self.root), "--date", "2026-10-28"])
+            return code, output.getvalue(), len(calls)
+
+        def files():
+            return {name: path.read_text() for name in ("VERSION", "CHANGELOG.md", "work/current.md", ".aeion-template")
+                    if (path := self.root / name).exists()}
+
+        def start():
+            self.write("1.2.0\n", HEAD + "\n- Fix.\n" + OLD)
+            (self.root / "work/current.md").write_text(self.TASKS)
+            (self.root / ".aeion-template").unlink(missing_ok=True)
+
+        (self.root / "work").mkdir()
+        for option, written in (("minor", 2), ("--new-project", 4)):
+            start()
+            before = files()
+            code, message, operations = run(option)
+            after = files()
+            self.assertEqual((code, operations), (0, 5 * written))
+            for first in range(1, operations + 1):
+                # The operation fails once, or it and all that follow fail, the clean-up included.
+                for broken in (lambda call: call == first, lambda call: call >= first):
+                    start()
+                    self.assertEqual(run(option, broken)[0], 1)
+                    for name, text in files().items():
+                        self.assertIn(text, (before.get(name), after[name]))
+                    self.assertEqual(run(option)[:2], (0, message))
+                    self.assertEqual(files(), after)
 
     def test_new_project_keeps_only_the_adapt_task(self):
-        self.write("1.4.0\n", "# Changelog\n\nIntro.\n\n## [Unreleased]\n\n## [1.4.0] - 2026-10-28\n\n- Old.\n")
+        self.write("1.4.0\n", INTRO + "## [Unreleased]\n\n## [1.4.0] - 2026-10-28\n\n- Old.\n")
         (self.root / "work").mkdir()
-        tasks = ("# Current work\n\nHeader.\n\n## Template task — ACTIVE\n- State: template.\n\n"
-                 "## Adapt Æion Template to this project — ACTIVE\n- Owner decision: <date>, started.\n- Next: adapt.\n")
-        (self.root / "work/current.md").write_text(tasks)
+        (self.root / "work/current.md").write_text(self.TASKS)
         # A project's own spec and docs are never the reset's to touch.
         (self.root / "knowledge/spec").mkdir(parents=True)
         (self.root / "knowledge/spec/spec.json").write_text('{"kept": true}')
@@ -75,7 +183,7 @@ class ReleaseTests(unittest.TestCase):
         expected = ("# Current work\n\nHeader.\n\n## Adapt Æion Template to this project — ACTIVE\n"
                     "- Owner decision: 2026-10-28, started.\n- Next: adapt.\n")
         self.assertEqual((self.root / "work/current.md").read_text(), expected)
-        self.assertEqual((self.root / "CHANGELOG.md").read_text(), "# Changelog\n\nIntro.\n\n## [Unreleased]\n")
+        self.assertEqual((self.root / "CHANGELOG.md").read_text(), INTRO + "## [Unreleased]\n")
         self.assertEqual((self.root / "VERSION").read_text(), "0.1.0\n")
         # template-update reads the template release from the marker, never from the application's VERSION.
         self.assertEqual((self.root / ".aeion-template").read_text(), "v1.4.0\n")

@@ -7,18 +7,27 @@
     tools/release/release --new-project    reset VERSION, CHANGELOG.md and work/current.md in a fresh copy;
                                            record the template release in .aeion-template for template-update
 
-The tag and the GitHub release come after the release pull request merges (skill ship)."""
+A '## ' line is a heading; when an example or a code block makes that uncertain, the tool refuses and changes nothing.
+Each file is replaced in one step, VERSION last. A run that stops on the way (a full disk, a kill) is finished by the
+same command (another day, add --date with the day it stopped): there is nothing to undo. The tag and the GitHub release
+come after the release pull request merges (skill ship)."""
 import argparse
+import contextlib
 import datetime
+import os
 import re
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 SEMVER = re.compile(r"(\d+)\.(\d+)\.(\d+)")
 UNRELEASED = "## [Unreleased]"
 ADAPT = "## Adapt Æion Template to this project"
+# A line that opens or closes a code block, in a list or a quote too.
+FENCE = re.compile(r"^(?:[ \t>]|[-*+][ \t]|\d+[.)][ \t])*(?:`{3,}[^`\n]*|~{3,}.*)$", re.M)
+RELEASED = re.compile(r"## \[(\d+\.\d+\.\d+)\]")
 # The former name too: a clone made before the rename keeps that origin until its owner changes it.
 TEMPLATE_ORIGIN = re.compile(r"[/:]OualidGuennif/aeion-(template|factory)(\.git)?$")
 
@@ -37,23 +46,20 @@ def template_clone(root):
 def new_project(root, date):
     """A copy of the template starts as a new project: version 0.1.0, no history, one task (adapt it)."""
     if template_clone(root):
-        print("FAIL this is Æion Template's own clone; --new-project runs in a copy made from it", file=sys.stderr)
-        return 1
+        return fail("this is Æion Template's own clone; --new-project runs in a copy made from it")
     tasks_file, changelog_file = root / "work/current.md", root / "CHANGELOG.md"
     tasks, changelog = tasks_file.read_text(encoding="utf-8"), changelog_file.read_text(encoding="utf-8")
-    if UNRELEASED not in changelog or ADAPT not in tasks:
-        print(f"FAIL CHANGELOG.md needs {UNRELEASED} and work/current.md the '{ADAPT}' entry", file=sys.stderr)
-        return 1
+    adapt = only_section(tasks, ADAPT, "work/current.md")
+    unreleased = only_section(changelog, UNRELEASED, "CHANGELOG.md")
     # The header up to the first entry stays; only the adapt entry follows, dated the first time.
-    header = tasks[:tasks.index("\n## ") + 1]
-    entry = next(line for line in tasks.splitlines() if line.startswith(ADAPT))
+    header, entry = tasks[:sections(tasks)[0][1]], f"{adapt[0]}\n{body(tasks, adapt).replace('<date>', date)}\n"
     # The template release this copy came from is template-update's baseline; a second run keeps it.
     marker = root / ".aeion-template"
     if not marker.exists():
-        marker.write_text(f"v{(root / 'VERSION').read_text(encoding='utf-8').strip()}\n", encoding="utf-8")
-    tasks_file.write_text(f"{header}{entry}\n{section(tasks, entry).replace('<date>', date)}\n", encoding="utf-8")
-    changelog_file.write_text(changelog[:changelog.index(UNRELEASED)] + UNRELEASED + "\n", encoding="utf-8")
-    (root / "VERSION").write_text("0.1.0\n", encoding="utf-8")
+        replace_whole(marker, f"v{(root / 'VERSION').read_text(encoding='utf-8').strip()}\n")
+    replace_whole(tasks_file, header + entry)
+    replace_whole(changelog_file, changelog[:unreleased[1]] + UNRELEASED + "\n")
+    replace_whole(root / "VERSION", "0.1.0\n")
     print("New project: VERSION 0.1.0, CHANGELOG.md restarted at Unreleased, work/current.md holds the adapt task, "
           f".aeion-template records {marker.read_text(encoding='utf-8').strip()}.")
     return 0
@@ -68,14 +74,59 @@ def bump(version, part):
     return f"{major}.{minor}.{patch + 1}"
 
 
-def section(changelog, heading):
-    """The lines under one '## ' heading, up to the next one."""
-    start = changelog.index(heading) + len(heading)
-    following = changelog.find("\n## ", start)
-    return changelog[start:following if following != -1 else len(changelog)].strip("\n")
+def sections(text):
+    """[(heading line, start, end)] of each line that starts with '## '; one named in a sentence is text."""
+    found = list(re.finditer(r"^## .*$", text, re.M))
+    ends = [match.start() for match in found[1:]] + [len(text)]
+    return [(match.group().rstrip(), match.start(), end) for match, end in zip(found, ends)]
 
 
-def main(argv):
+def body(text, part):
+    """The lines under one heading, up to the next one."""
+    heading, start, end = part
+    if len(FENCE.findall(text[start:end])) % 2:
+        raise ValueError(f"'{heading}' ends inside a code block; close it, or indent its '## ' line by one space")
+    return text[start:end].partition("\n")[2].strip("\n")
+
+
+def only_section(text, heading, name):
+    """The section with this heading. A second such line, even in an example, could be the real one: neither is cut."""
+    found = [part for part in sections(text) if part[0].startswith(heading)]
+    if len(found) != 1:
+        hint = "; indent an example by one space" if found else ""
+        raise ValueError(f"{name} has {len(found)} '{heading}' lines and needs one{hint}")
+    if len(FENCE.findall(text[:found[0][1]])) % 2:
+        raise ValueError(f"{name} has its '{heading}' line inside a code block; close the block above it")
+    return found[0]
+
+
+def replace_whole(path, text):
+    """Write a file in one step: at any moment it holds all of its old content or all of the new one."""
+    mode = path.stat().st_mode & 0o777 if path.exists() else 0o644
+    descriptor, name = tempfile.mkstemp(dir=path.parent, prefix=f".{path.name}.")
+    try:
+        with os.fdopen(descriptor, "w", encoding="utf-8") as stream:
+            stream.write(text)
+            stream.flush()
+            os.fsync(stream.fileno())
+        os.chmod(name, mode)
+        os.replace(name, path)
+    except OSError:
+        with contextlib.suppress(OSError):  # a leftover temporary file is harmless
+            os.unlink(name)
+        raise
+
+
+def number(version):
+    return tuple(int(n) for n in version.split("."))
+
+
+def fail(message):
+    print(f"FAIL {message}", file=sys.stderr)
+    return 1
+
+
+def run(argv):
     parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     parser.add_argument("part", nargs="?", choices=["major", "minor", "patch"])
     parser.add_argument("--notes", metavar="VERSION")
@@ -86,9 +137,9 @@ def main(argv):
     root = Path(args.root).resolve() if args.root else ROOT
     version_file, changelog_file = root / "VERSION", root / "CHANGELOG.md"
     if not version_file.is_file() or not changelog_file.is_file():
-        print("FAIL VERSION and CHANGELOG.md must both exist at the project root", file=sys.stderr)
-        return 1
+        return fail("VERSION and CHANGELOG.md must both exist at the project root")
     changelog = changelog_file.read_text(encoding="utf-8")
+    parts = sections(changelog)
 
     # A fresh copy of the template becomes a new project.
     if args.new_project:
@@ -96,11 +147,10 @@ def main(argv):
 
     # Release notes of a version already cut.
     if args.notes:
-        heading = next((line for line in changelog.splitlines() if line.startswith(f"## [{args.notes}]")), None)
-        if heading is None:
-            print(f"FAIL CHANGELOG.md has no section for {args.notes}", file=sys.stderr)
-            return 1
-        print(section(changelog, heading))
+        part = next((part for part in parts if part[0].startswith(f"## [{args.notes}]")), None)
+        if part is None:
+            return fail(f"CHANGELOG.md has no section for {args.notes}")
+        print(body(changelog, part))
         return 0
     if not args.part:
         parser.error("name the part to bump (major, minor, patch) or pass --notes VERSION")
@@ -108,30 +158,44 @@ def main(argv):
     # The version to cut, from a well-formed VERSION file.
     current = version_file.read_text(encoding="utf-8").strip()
     if not SEMVER.fullmatch(current):
-        print(f"FAIL VERSION holds '{current}', not MAJOR.MINOR.PATCH", file=sys.stderr)
-        return 1
+        return fail(f"VERSION holds '{current}', not MAJOR.MINOR.PATCH")
     version = bump(current, args.part)
-    # A version already in the changelog (a reverted or repeated run) is never cut twice.
-    if any(line.startswith(f"## [{version}]") for line in changelog.splitlines()):
-        print(f"FAIL CHANGELOG.md already has a section for {version}", file=sys.stderr)
-        return 1
-
-    # A release with nothing under Unreleased has nothing to say.
-    if UNRELEASED not in changelog or not section(changelog, UNRELEASED).strip():
-        print(f"FAIL CHANGELOG.md has no lines under {UNRELEASED}; add what changed first", file=sys.stderr)
-        return 1
-    # Unreleased stays as an empty heading; its lines move under the new version, older ones follow.
-    notes = section(changelog, UNRELEASED)
-    start = changelog.index(UNRELEASED)
-    older = changelog.find("\n## ", start + len(UNRELEASED))
-    rest = changelog[older:].lstrip("\n") if older != -1 else ""
-    dated = f"{UNRELEASED}\n\n## [{version}] - {args.date}\n\n{notes}\n" + (f"\n{rest}" if rest else "")
-    changelog_file.write_text(changelog[:start] + dated, encoding="utf-8")
-    version_file.write_text(version + "\n", encoding="utf-8")
+    unreleased = only_section(changelog, UNRELEASED, "CHANGELOG.md")
+    notes, heading = body(changelog, unreleased), f"## [{version}] - {args.date}"
+    planned = bool(notes.strip())
+    cut = [(match.group(1), part) for part in parts if (match := RELEASED.match(part[0]))]
+    if not planned and cut and cut[0][1][0] == heading:
+        # What this same command leaves when it stops after CHANGELOG.md: only VERSION is missing.
+        notes = body(changelog, cut[0][1])
+    else:
+        # A version already in the changelog (a reverted or repeated run) is never cut twice.
+        if any(name == version for name, _ in cut):
+            hint = "" if planned else "; to finish a release that stopped another day, add --date with that day"
+            return fail(f"CHANGELOG.md already has a section for {version}{hint}")
+        if cut and number(cut[0][0]) > number(current):
+            return fail(f"CHANGELOG.md is at {cut[0][0]} and VERSION at {current}; make them agree first")
+        # A release with nothing under Unreleased has nothing to say.
+        if not planned:
+            return fail(f"CHANGELOG.md has no lines under {UNRELEASED}; add what changed first")
+        # Unreleased stays as an empty heading; its lines move under the new version, older ones follow.
+        _, start, end = unreleased
+        rest = changelog[end:]
+        dated = f"{UNRELEASED}\n\n{heading}\n\n{notes}\n" + (f"\n{rest}" if rest else "")
+        replace_whole(changelog_file, changelog[:start] + dated)
+    replace_whole(version_file, version + "\n")
 
     # The release pull request body.
     print(f"Release v{version}\n\n{notes}")
     return 0
+
+
+def main(argv):
+    try:
+        return run(argv)
+    except OSError as error:
+        return fail(f"not finished: {error}; run the same command again to finish")
+    except ValueError as error:
+        return fail(str(error))
 
 
 if __name__ == "__main__":
