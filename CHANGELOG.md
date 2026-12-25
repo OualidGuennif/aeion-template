@@ -10,6 +10,8 @@ dates them at release time. Spec: knowledge/policies/engineering.md
   2026-12-25). `engineering.md` and `owner-preferences.md` before the first code edit or plan of a context, `AGENTS.md`
   too after a compaction, `security.md` for a sensitive path, and what is still unread before the agent stops. Each is
   asked for once, then the agent goes on. `tools/aeion-settings doc-gate warn|off` softens or silences it.
+- Removed: the `docs/` folder. Its slides described an older workflow; the Superpowers license notice it held is now in
+  `CREDITS.md`. An update leaves a project's own `docs/` files alone.
 
 ## [5.0.1] - 2026-12-25
 

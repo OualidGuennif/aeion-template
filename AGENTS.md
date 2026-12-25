@@ -26,7 +26,6 @@ win; on conflict keep theirs and note it in `knowledge/policies/owner-preference
 
 ```
 knowledge/    canonical knowledge in the OKF format (index.md first): policies, components, decisions, operations
-docs/         slides/ for humans; licenses/ of adapted material
 work/         local, ignored by git: current.md, the open tasks (session start creates it), and handovers/
 tech-watch/   the technical watch: method, and pending dated packages
 loops/        orchestrator.sh and its prompts, schedules, issue protocol, Decisions API client (off)
