@@ -14,7 +14,10 @@ dates them at release time. Spec: knowledge/policies/engineering.md
 - Changed: the passive skill pool is sorted into folders, `skills/<source>/[<plugin>/]<name>/`, instead of 525 folders
   side by side; catalog ids and `pool.py search` are unchanged. agent-skills moves to 0.6.19, and the two Anthropic
   plugin repositories to their latest commit at least 14 days old; ECC v2.2.3 is still the latest release.
-- Added: `CONTRIBUTING.md`, issue forms and a pull request template, and `SECURITY.md` names a real private channel.
+- Added: `CONTRIBUTING.md`, issue forms and a pull request template, and `SECURITY.md` points to GitHub's private
+  vulnerability reports.
+## [4.9.2] - 2026-12-25
+
 - Docs: Agent compatibility no longer calls Devin, Droid and Antigravity untested: the owner uses them and Grok with the
   template and reports no bug (2026-12-25). The README says so, and drops its link to `aeion-core`.
 
