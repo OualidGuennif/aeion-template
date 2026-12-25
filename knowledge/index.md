@@ -16,6 +16,7 @@ Open only what the task needs. Each folder has its own `index.md`.
 | --- | --- |
 | Follow a durable rule (engineering, security, specs, layout, UI, the owner's taste) | [policies/index.md](policies/index.md) |
 | Change a component | [components/index.md](components/index.md) (one spec per unit) |
+| Know the few rules of the template, each with its test | `knowledge/spec/spec.json`, in the template only (only the owner changes a core rule, risk critical) |
 | Understand why a choice exists | [decisions/index.md](decisions/index.md) |
 | Build, test, run the loops, recover | [operations/index.md](operations/index.md) |
 | External material worth keeping | [references/index.md](references/index.md) |

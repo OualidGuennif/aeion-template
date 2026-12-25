@@ -24,6 +24,9 @@ dates them at release time. Spec: knowledge/policies/engineering.md
 - Changed: in framework mode, while the service is down, the doc gate loads the `@req` briefs from the specification of
   the pushed branch, when its fingerprint matches `axiom.lock.json`. Every other case stays
   closed, a local commit included.
+- Added: `knowledge/spec/`, the AxiomSpec of this repository (PROJECT-002): 11 rules, each with its test. Agents may
+  change them, except the core ones (risk critical), which only the owner changes. The lock sits beside the spec, because `template-update` never writes
+  `knowledge/spec/` into an adopted project and would copy a new file at the root.
 
 ## [5.0.0] - 2026-12-25
 
