@@ -6,6 +6,8 @@ dates them at release time. Spec: knowledge/policies/engineering.md
 
 ## [Unreleased]
 
+## [4.9.1] - 2026-12-25
+
 - Fixed: `tools/release/release` took the first text that looks like a heading for the heading, so a changelog that
   names `## [Unreleased]` in its introduction was cut at the wrong place, and so were the release notes. Only a line
   that starts with it counts now. A second such line, even in an example, or a section cut by a code block is refused
