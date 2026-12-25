@@ -25,8 +25,7 @@ EXAMPLES = (f"```text\n{SHOWN}```\n", f"  ```text\n{SHOWN}  ```\n", f"   ~~~~\n~
 
 
 class ReleaseTests(unittest.TestCase):
-    TASKS = ("# Current work\n\nHeader.\n\n## Template task — ACTIVE\n- State: template.\n\n"
-             "## Adapt Æion Template to this project — ACTIVE\n- Owner decision: <date>, started.\n- Next: adapt.\n")
+    TASKS = "# Current work\n\nHeader.\n\n## My task — ACTIVE\n- State: mine.\n"
 
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
@@ -150,10 +149,9 @@ class ReleaseTests(unittest.TestCase):
 
         def start():
             self.write("1.2.0\n", HEAD + "\n- Fix.\n" + OLD)
-            (self.root / "work/current.md").write_text(self.TASKS)
+            (self.root / "work/current.md").unlink(missing_ok=True)
             (self.root / ".aeion-template").unlink(missing_ok=True)
 
-        (self.root / "work").mkdir()
         for option, written in (("minor", 2), ("--new-project", 4)):
             start()
             before = files()
@@ -170,32 +168,42 @@ class ReleaseTests(unittest.TestCase):
                     self.assertEqual(run(option)[:2], (0, message))
                     self.assertEqual(files(), after)
 
-    def test_new_project_keeps_only_the_adapt_task(self):
-        self.write("1.4.0\n", INTRO + "## [Unreleased]\n\n## [1.4.0] - 2026-10-28\n\n- Old.\n")
-        (self.root / "work").mkdir()
-        (self.root / "work/current.md").write_text(self.TASKS)
+    def test_new_project_opens_the_adapt_task_and_keeps_yours(self):
         # A project's own spec and docs are never the reset's to touch.
         (self.root / "knowledge/spec").mkdir(parents=True)
         (self.root / "knowledge/spec/spec.json").write_text('{"kept": true}')
-        first = self.release("--new-project")
-        self.assertEqual(first.returncode, 0)
+        tasks = self.root / "work/current.md"
+        # A fresh copy has no task list; a session may have created an empty one, or a person may have added a task.
+        for before in (None, "# Current work\n\nHeader.\n", self.TASKS):
+            with self.subTest(before=before):
+                self.write("1.4.0\n", INTRO + "## [Unreleased]\n\n## [1.4.0] - 2026-10-28\n\n- Old.\n")
+                (self.root / ".aeion-template").unlink(missing_ok=True)
+                tasks.unlink(missing_ok=True)
+                if before:
+                    tasks.write_text(before)
+                first = self.release("--new-project")
+                self.assertEqual(first.returncode, 0, first.stderr)
+                written = tasks.read_text()
+                self.assertTrue(written.startswith("# Current work\n\n"))
+                self.assertIn("\n\n## Adapt Æion Template to this project — ACTIVE\n- Owner decision: 2026-10-28, started", written)
+                self.assertNotIn("<date>", written)
+                if before == self.TASKS:
+                    self.assertTrue(written.endswith("\n\n## My task — ACTIVE\n- State: mine.\n"), written)
+                self.assertEqual(self.state(), ("0.1.0\n", INTRO + "## [Unreleased]\n"))
+                # template-update reads the template release from the marker, never from the application's VERSION.
+                self.assertEqual((self.root / ".aeion-template").read_text(), "v1.4.0\n")
+                # A second run changes nothing.
+                self.assertEqual(self.release("--new-project").returncode, 0)
+                self.assertEqual(tasks.read_text(), written)
+                self.assertEqual((self.root / ".aeion-template").read_text(), "v1.4.0\n")
+                # The entry the tool writes passes the check every commit runs.
+                checked = subprocess.run([sys.executable, str(TOOL.parents[1] / "knowledge/knowledge-check"), "--root",
+                                          str(self.root)], capture_output=True, text=True, timeout=10)
+                self.assertNotIn("work/current.md", checked.stdout if before != self.TASKS else "")
         self.assertEqual((self.root / "knowledge/spec/spec.json").read_text(), '{"kept": true}')
-        expected = ("# Current work\n\nHeader.\n\n## Adapt Æion Template to this project — ACTIVE\n"
-                    "- Owner decision: 2026-10-28, started.\n- Next: adapt.\n")
-        self.assertEqual((self.root / "work/current.md").read_text(), expected)
-        self.assertEqual((self.root / "CHANGELOG.md").read_text(), INTRO + "## [Unreleased]\n")
-        self.assertEqual((self.root / "VERSION").read_text(), "0.1.0\n")
-        # template-update reads the template release from the marker, never from the application's VERSION.
-        self.assertEqual((self.root / ".aeion-template").read_text(), "v1.4.0\n")
-        # A second run changes nothing.
-        self.assertEqual(self.release("--new-project").returncode, 0)
-        self.assertEqual((self.root / "work/current.md").read_text(), expected)
-        self.assertEqual((self.root / ".aeion-template").read_text(), "v1.4.0\n")
 
     def test_new_project_refuses_in_the_template_clone(self):
         self.write("1.4.0\n", HEAD)
-        (self.root / "work").mkdir()
-        (self.root / "work/current.md").write_text("# Current work\n\n## Adapt Æion Template to this project — ACTIVE\n- x\n")
         subprocess.run(["git", "init", "-q", str(self.root)], check=True)
         subprocess.run(["git", "-C", str(self.root), "remote", "add", "origin",
                         "https://github.com/OualidGuennif/aeion-template.git"], check=True)

@@ -25,22 +25,13 @@ def out(*command):
     return [l for l in subprocess.run(command, cwd=ROOT, capture_output=True, text=True).stdout.split("\n") if l.strip()]
 
 
-def heading_ages(heading_lines):
-    """{line number: commit time} for work/current.md's heading lines, from one `git blame --porcelain`."""
-    blame = subprocess.run(["git", "blame", "--porcelain", "--", "work/current.md"], cwd=ROOT, capture_output=True,
-                           text=True, check=False).stdout.split("\n")
-    times, at, commit = {}, {}, None
-    wanted = {number for number, _ in heading_lines}
-    for line in blame:
-        header = re.fullmatch(r"([0-9a-f]{40}) \d+ (\d+)(?: \d+)?", line)
-        if header:
-            commit = header.group(1)
-            if int(header.group(2)) in wanted:
-                at[int(header.group(2))] = commit
-        elif line.startswith("committer-time ") and commit:
-            times[commit] = int(line.split()[1])
-    # An uncommitted line blames the all-zero commit, whose time is now.
-    return {number: times.get(commit, time.time()) for number, commit in at.items()}
+def task_entries(text, today):
+    """[(title, latest date its lines name, or None)] for each entry; a date still to come is a plan, not a change."""
+    entries = []
+    for entry in re.split(r"(?m)^(?=## )", text)[1:]:
+        dates = [found for found in re.findall(r"\b\d{4}-\d{2}-\d{2}\b", entry) if found <= today]
+        entries.append((entry.split("\n", 1)[0][3:], max(dates, default=None)))
+    return entries
 
 
 # The hook event names the session. Run by hand, or under a parent whose stdin stays open, waiting for EOF would
@@ -140,26 +131,25 @@ if session:
     if moved:
         lines.append(f"handover: work/handovers/{session}.md is behind ({' and '.join(moved)} moved after it was "
                      "saved); check git log and work/current.md before trusting it, and update it.")
-# Open tasks: the ones moving are listed; the ones waiting on the owner are counted, with the oldest one's age,
-# so they stop repeating at every start and still remind the owner. An entry's age is when its heading line
-# (title and status) last changed in git; uncommitted lines are today's.
+# Open tasks, in a file git ignores: a fresh clone or worktree gets an empty one here, in every harness.
 work = ROOT / "work/current.md"
-heading_lines = [(n, l[3:]) for n, l in enumerate(work.read_text(encoding="utf-8").split("\n"), 1)
-                 if l.startswith("## ")] if work.exists() else []
-changed_at = heading_ages(heading_lines) if repository else {}
-moving, waiting = [], []
-for number, title in heading_lines:
-    since = changed_at.get(number)
-    old = since is not None and time.time() - since > STALE_DAYS * 86400
-    label = title + (f" (unchanged since {time.strftime('%Y-%m-%d', time.gmtime(since))})" if old else "")
-    (waiting if title.endswith(WAITING) else moving).append((since, label))
-summary = f"work/current.md: {len(heading_lines)} open task(s)"
+try:
+    created = handovers.ensure_task_list(ROOT)
+    tasks = task_entries(work.read_text(encoding="utf-8"), time.strftime("%Y-%m-%d"))
+    summary = "work/current.md: " + ("created, empty; git ignores it" if created else f"{len(tasks)} open task(s)")
+except (OSError, UnicodeDecodeError) as error:
+    tasks, summary = [], f"work/current.md: missing or unreadable ({type(error).__name__}); create it before the first task"
+# The ones moving are listed; the ones waiting on the owner are counted, with the oldest one's date, so they stop
+# repeating at every start and still remind the owner.
+stale = time.strftime("%Y-%m-%d", time.localtime(time.time() - STALE_DAYS * 86400))
+moving = [title + (f" (last dated {dated})" if dated and dated < stale else "")
+          for title, dated in tasks if not title.endswith(WAITING)]
+waiting = [dated for title, dated in tasks if title.endswith(WAITING)]
 if waiting:
-    oldest = min((since for since, _ in waiting if since is not None), default=None)
-    summary += f"; {len(waiting)} waiting on the owner or in backlog" + (
-        f", oldest unchanged since {time.strftime('%Y-%m-%d', time.gmtime(oldest))}" if oldest else "")
+    oldest = min(filter(None, waiting), default=None)
+    summary += f"; {len(waiting)} waiting on the owner or in backlog" + (f", oldest last dated {oldest}" if oldest else "")
 lines.append(summary)
-lines += capped([label for _, label in moving])
+lines += capped(moving)
 # The scorecard always shows; the lists above give way to it within the 25 lines.
 score = out("tools/repo-health/repo-health")[:25]
 print("\n".join(lines[:25 - len(score)] + score))

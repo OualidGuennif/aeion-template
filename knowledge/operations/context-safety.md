@@ -95,7 +95,7 @@ another session's in the same clone) no longer freezes code again. That compacti
 and its compact SessionStart names the files changed since the receipt. Droid compacts natively 15k
 later (465k), so the handover drifts little; 500k keeps the strict receipt. At an observed
 500k closure keeps exactly that set (code stays frozen): the checkpoint runs `doc-links --diff`
-and, in the team flow, requires `work/current.md`, so narrowing it to the handover left a doc a check
+and, in the team flow, requires a `work/current.md` saved after the base commit, so narrowing it to the handover left a doc a check
 named unrepairable before compaction. Stop is refused, and the message asks for the handover and
 compaction now. 500k never stops the run: once the checkpoint is
 verified, compaction runs again and the session continues from its handover. A failing check does not
@@ -132,7 +132,7 @@ docs, and run `python3 tools/context/budget.py checkpoint --session <id> --base 
 what a compaction summary drops: the owner's rules and decisions, the exact next commands and the
 evidence ids. Each skeleton section names what it wants after its `TODO:`.
 The command runs knowledge/link/health checks and binds readiness to the bytes of the tree (tracked
-and untracked files, ignored ones and `work/handovers/` aside) and the handover hash, never to the
+and untracked files, ignored ones such as `work/` aside) and the handover hash, never to the
 commit HEAD names: committing the verified bytes, or deleting a file and committing the deletion,
 keeps the receipt, so the team flow can commit its docs without re-entering closure (adopters
 reported that loop). Later edits invalidate it, except for Droid's verified 450k handover (above). A refused check names the check and lists every

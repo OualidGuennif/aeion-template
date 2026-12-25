@@ -39,6 +39,8 @@ class HookTests(unittest.TestCase):
         (self.root / 'knowledge/components').mkdir(parents=True)
         (self.root / 'work').mkdir()
         (self.root / 'work/current.md').write_text('# Current work\n')
+        # Not updated since the base commit: its save time is what the sign-off reads.
+        os.utime(self.root / 'work/current.md', (0, 0))
         subprocess.run(['git','init','-q',str(self.root)],check=True)
         self.git('config','user.name','Test')
         self.git('config','user.email','test@example.invalid')

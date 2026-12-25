@@ -42,6 +42,8 @@ under its heading: `- <preference> (<source>, YYYY-MM-DD)`.
 - No narration between tool calls: a hook warns, never blocks (chat, 2026-10-28)
 - Keep reasoning private and omit optional progress narration, including JSON notes; speak only
   for necessary user decisions and concise final results (chat, 2026-10-29).
+- `work/current.md` is never committed; every clone gets its own, created and checked at session start
+  (chat, 2026-12-25)
 - GitHub release notes carry the changelog lines only, with no "Generated with Claude Code" line
   (chat, 2026-11-04)
 

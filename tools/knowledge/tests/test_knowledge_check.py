@@ -30,6 +30,19 @@ check("a complete entry passes", "## A task — ACTIVE\n" + FIELDS, 0, "PASS")
 check("a missing field is named", "## A task — ACTIVE\n- State: x\n", 1, "lacks '- Owner decision:'")
 check("a missing field prints the shape", "## A task — ACTIVE\n- State: x\n", 1,
       "an entry is '## <title> — <STATUS>' then the lines - Owner decision: / - State: / - Next: / - Blocker: / - Evidence:")
+# Task state stays on each machine: a tracked file fails with its fix, an ignored one passes.
+for ignored, code, text in ((True, 0, "PASS"), (False, 1, "git rm --cached work/current.md")):
+    root = Path(tempfile.mkdtemp())
+    (root / "work").mkdir()
+    (root / "work/current.md").write_text("# Current work\n")
+    (root / ".gitignore").write_text("work/current.md\n" if ignored else "")
+    for args in (["init", "-q"], ["add", "."]):
+        subprocess.run(["git", *args], cwd=root, check=True, capture_output=True)
+    r = subprocess.run([sys.executable, str(TOOL), "--root", str(root)], capture_output=True, text=True)
+    if r.returncode == code and text in r.stdout:
+        passes += 1
+    else:
+        failures.append(f"tracked task state (ignored={ignored}): exit {r.returncode}, stdout {r.stdout!r}")
 check("an entry over 10 lines", "## A task — ACTIVE\n" + FIELDS + "- more\n" * 6, 1, "over 10 lines")
 
 

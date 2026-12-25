@@ -300,7 +300,7 @@ def doc_path(root, path):
 
 def git_doc_write(root, event, command, words):
     """`git add <doc files>` and `git commit -m <message>` while only doc paths are staged: the team flow commits
-    the handover's docs and work/current.md. `--allow-empty` only when every message is one Docs-Checked trailer,
+    the docs closure updated. `--allow-empty` only when every message is one Docs-Checked trailer,
     and `--only` with it whatever the index holds. No other flag beyond -m/-q, so no --amend, -a, -F, hook skipping
     or pathspec."""
     if len(words) < 3 or words[0] != "git" or words[1] not in {"add", "commit"} or shell_operator(command):
@@ -688,7 +688,7 @@ def checkpoint(root, session, base):
                     if path and not os.fsdecode(path).startswith((".aeion/", "work/handovers/"))}
         # Local mode, the default, keeps no work/current.md entry; only the team flow (aeion.mode team) does.
         local = not repository or subprocess.run(["git", "config", "--local", "--get", "aeion.mode"], cwd=root, capture_output=True, text=True).stdout.strip() != "team"
-        if changed and not local and "work/current.md" not in changed:
+        if changed and not local and not handovers.task_list_updated(root, base):
             raise ValueError("update work/current.md before checkpointing")
         after = tree_files(root)
         if fingerprint(root, after) != before:

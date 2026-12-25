@@ -201,11 +201,13 @@ class BudgetTests(unittest.TestCase):
         self.assertNotIn("verified handover was retained", result["systemMessage"])
 
     def test_untracked_code_requires_current_task_update_before_checkpoint(self):
-        (self.root / '.gitignore').write_text('.aeion/\nwork/handovers/\n*.jsonl\n')
+        (self.root / '.gitignore').write_text('.aeion/\nwork/\n*.jsonl\n')
         (self.root / 'work').mkdir(exist_ok=True)
         current = self.root / 'work/current.md'
+        # Git ignores the task list: its save time, before or after the base commit, says whether it was updated.
         current.write_text('# Current work\n')
-        budget.git(self.root, 'add', '.gitignore', 'work/current.md')
+        os.utime(current, (0, 0))
+        budget.git(self.root, 'add', '.gitignore')
         budget.git(self.root, '-c', 'user.name=Test', '-c', 'user.email=test@example.invalid', 'commit', '-qm', 'task fixture')
         self.call()
         handover = budget.ensure_handover(self.root, 'test-session')
@@ -625,12 +627,12 @@ class BudgetTests(unittest.TestCase):
 
     def test_closure_commits_staged_docs_and_the_commit_keeps_the_receipt(self):
         # Adopters reported a loop: verify, commit the handover's docs, the receipt goes stale, closure again.
-        (self.root / '.gitignore').write_text('.aeion/\nwork/handovers/\n*.jsonl\n')
+        (self.root / '.gitignore').write_text('.aeion/\nwork/\n*.jsonl\n')
         (self.root / 'work').mkdir(exist_ok=True)
         (self.root / 'knowledge').mkdir(exist_ok=True)
         (self.root / 'work/current.md').write_text('# Current work\n')
         (self.root / 'old.md').write_text('# Old\n')
-        budget.git(self.root, 'add', '.gitignore', 'work/current.md', 'old.md')
+        budget.git(self.root, 'add', '.gitignore', 'old.md')
         commit = ('-c', 'user.name=Test', '-c', 'user.email=test@example.invalid', 'commit', '-qm')
         budget.git(self.root, *commit, 'fixture')
         self.observe(450000)
@@ -641,7 +643,7 @@ class BudgetTests(unittest.TestCase):
         (self.root / 'old.md').unlink()
         bash = lambda command: self.call(tool_name='Bash', tool_input={'command': command}, cwd=str(self.root))
         denied = lambda result: result.get('hookSpecificOutput', {}).get('permissionDecision') == 'deny'
-        for command in ('git add work/current.md knowledge/a.md', 'git add -- old.md', 'git add knowledge/a.md'):
+        for command in ('git add old.md knowledge/a.md', 'git add -- old.md', 'git add knowledge/a.md'):
             self.assertFalse(denied(bash(command)), command)
         for command in ('git add src.py', 'git add -A', 'git add knowledge', 'git add knowledge/*.md',
                         'git add -f knowledge/a.md', 'git add ../outside.md', "git add ':!README.md'",
@@ -654,7 +656,7 @@ class BudgetTests(unittest.TestCase):
         budget.git(self.root, 'mv', 'tool.py', 'knowledge/tool.md')
         self.assertTrue(denied(bash('git commit -m x')))
         budget.git(self.root, 'mv', 'knowledge/tool.md', 'tool.py')
-        budget.git(self.root, 'add', 'work/current.md', 'knowledge/a.md', 'old.md')
+        budget.git(self.root, 'add', 'knowledge/a.md', 'old.md')
         for command in ('git commit -m "docs: closure"', 'git commit -q -m x -m y', 'git commit --message x'):
             self.assertFalse(denied(bash(command)), command)
         for command in ('git commit --amend -m x', 'git commit -a -m x', 'git commit -n -m x', 'git commit -m x src.py',

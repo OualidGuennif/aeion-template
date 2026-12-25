@@ -7,18 +7,19 @@ Fails on: a concept without valid frontmatter or a required field; an unknown st
 description over 250 characters; a `review_after` that is not a real YYYY-MM-DD date; more than 3
 `verified` entries or one over 300 characters; a body over 600 lines; a broken relative Markdown link; a stable concept missing from its folder index;
 a Component without the eight spec sections; AGENTS.md over 120 lines; CLAUDE.md that is neither a
-link to AGENTS.md nor `@AGENTS.md`; work/current.md over 150 lines or an entry over 10 lines or
-without its five fields. Warns, and never fails, on a Component that lists interface files in its
+link to AGENTS.md nor `@AGENTS.md`; work/current.md tracked by git, over 150 lines, or with an entry
+over 10 lines or without its five fields. Warns, and never fails, on a Component that lists interface files in its
 `sources` without a `## Interface` section. Spec: knowledge/policies/specs-first.md
 """
 import argparse
 import re
+import subprocess
 import sys
 from datetime import date
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / ".claude/hooks"))
-from project_files import INTERFACE_SUFFIXES  # noqa: E402 - the one list of files that draw a screen.
+from project_files import INTERFACE_SUFFIXES, git_active  # noqa: E402 - the one list of files that draw a screen.
 
 FM_RE = re.compile(r"^---\n(.*?)\n---\n", re.DOTALL)
 LINK_RE = re.compile(r"\[[^\]]*\]\(([^)]+)\)")
@@ -119,8 +120,12 @@ def main(argv):
         if path.name not in {"AGENTS.md", "CLAUDE.md"}:
             check_links(path, root, problems)
 
-    # Task state: short, and every entry with its five fields.
+    # Task state: local to each clone, short, and every entry with its five fields. A plain folder tracks nothing.
     work = root / "work" / "current.md"
+    if git_active(root) and subprocess.run(["git", "ls-files", "--error-unmatch", "work/current.md"], cwd=root,
+                                           capture_output=True, check=False).returncode == 0:
+        problems.append("work/current.md: tracked by git, but task state stays on each machine; list it in .gitignore, "
+                        "then run git rm --cached work/current.md (your copy stays)")
     if work.exists():
         text = work.read_text(encoding="utf-8")
         if text.count("\n") > 150:
