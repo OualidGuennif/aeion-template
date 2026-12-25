@@ -9,9 +9,10 @@ dates them at release time. Spec: knowledge/policies/engineering.md
 - Security: protection against booby-trapped repositories (owner, 2026-12-25, after the Hermes study).
   `tools/security/repo-check <folder>` reads a foreign repository without running any of it and stops on code
   that runs at import, decoded or downloaded text that is run, compiled files, files an editor or an agent
-  starts by itself, and more. `guard-bash` (new module `.claude/hooks/foreign_repo.py`) asks a person before a
-  command runs code from another account's repository that was not checked at its commit, clones and runs in one
-  go, or pipes a download into a shell. Spec: `knowledge/policies/untrusted-repositories.md`.
+  starts by itself, and more. What it could not read is never cleared. `guard-bash` (new module
+  `.claude/hooks/foreign_repo.py`) asks a person before a command runs code from another account's repository that
+  was not checked or has changed since (a commit, an edit, a patch), clones and runs in one go, or pipes a
+  download into a shell. Spec: `knowledge/policies/untrusted-repositories.md`.
 
 ## [4.8.0] - 2026-12-24
 

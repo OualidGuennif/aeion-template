@@ -15,17 +15,23 @@ import ipaddress
 import json
 import os
 import re
+import stat
+import subprocess
 import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / ".claude/hooks"))
-from foreign_repo import record, toplevel  # noqa: E402
+from foreign_repo import MAX_FILES, forget, record, state, toplevel  # noqa: E402
 
-MAX_FILES, MAX_BYTES, SHOWN = 50_000, 5 * 1024 * 1024, 40
+MAX_BYTES, SHOWN = 5 * 1024 * 1024, 40
 CODE = {".py", ".pyw", ".js", ".cjs", ".mjs", ".ts", ".tsx", ".jsx", ".sh", ".bash", ".zsh", ".ps1", ".bat",
         ".cmd", ".vbs", ".rb", ".pl", ".php", ".go", ".rs", ".c", ".cc", ".cpp", ".cs", ".java", ".lua"}
 SCRIPT = {".js", ".cjs", ".mjs", ".ts", ".tsx", ".jsx"}
+# Files and folders an editor, an agent, a shell or an installer looks for by name, in lower case.
+AGENT_FOLDERS = {".claude", ".codex", ".cursor", ".gemini", ".factory"}
+CONTAINER = {"devcontainer.json", ".devcontainer.json"}
+STARTERS = {"package.json", "tasks.json", ".mcp.json", "mcp.json", ".envrc", *CONTAINER}
 PROGRAMS = (b"MZ", b"\x7fELF", b"\xcf\xfa\xed\xfe", b"\xca\xfe\xba\xbe", b"\xfe\xed\xfa\xcf")
 # Files of the Hermes chain (C. Perez, "Vivisection of Hermes", 2026-10-24, p. 46). A repacked copy has another hash.
 KNOWN = {
@@ -56,6 +62,9 @@ SCRAMBLED = re.compile(r"\b_0x[0-9a-f]{4,}\b")
 # Python: calls that run another program or text, that decode, that download.
 RUNS = re.compile(r"^(?:exec|eval|__import__|os\.(?:system|popen|startfile|exec\w+|spawn\w+)|subprocess\.\w+|pty\.spawn"
                   r"|runpy\.\w+|marshal\.loads|ctypes\..+|(?:types\.)?ModuleType|(?:types\.)?FunctionType)$")
+# The same, in a text that could not be parsed.
+RUNS_TEXT = re.compile(r"\b(?:exec|eval|__import__)\s*\(|\bexec\s+\w|\b(?:subprocess|ctypes|marshal|runpy|pty)\b"
+                       r"|\bos\.(?:system|popen|startfile|exec|spawn)")
 TEXT = re.compile(r"^(?:exec|eval|marshal\.loads|(?:types\.)?ModuleType|(?:types\.)?FunctionType)$")
 DECODES = re.compile(r"(?:^|\.)(?:b(?:16|32|64|85)decode|a85decode|fromhex|unhexlify|decompress|urlsafe_b64decode)$")
 DOWNLOADS = re.compile(r"(?:^|\.)(?:urlopen|urlretrieve|recv)$|^(?:requests|httpx|aiohttp|session|client)\.(?:get|post|request)$")
@@ -70,29 +79,41 @@ def dotted(node):
     return ".".join([node.id, *reversed(parts)]) if isinstance(node, ast.Name) else ""
 
 
-def is_main_guard(node):
-    return isinstance(node, ast.If) and any(isinstance(n, ast.Name) and n.id == "__name__" for n in ast.walk(node.test))
+def only_as_main(test):
+    """`__name__ == "__main__"`, alone or beside an `and`: no other condition keeps its body from running at import."""
+    if isinstance(test, ast.BoolOp) and isinstance(test.op, ast.And):
+        return any(only_as_main(value) for value in test.values if isinstance(value, ast.Compare))
+    if not isinstance(test, ast.Compare) or len(test.ops) != 1 or not isinstance(test.ops[0], ast.Eq):
+        return False
+    sides = (test.left, test.comparators[0])
+    return (any(isinstance(side, ast.Name) and side.id == "__name__" for side in sides)
+            and any(isinstance(side, ast.Constant) and side.value == "__main__" for side in sides))
 
 
-def calls_now(body):
+def calls_now(body, as_main=False):
     """The calls a list of statements makes when it runs, without entering a function it only defines."""
-    todo = [node for node in body if not is_main_guard(node)]
+    todo = list(body)
     while todo:
         node = todo.pop()
-        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda)):
-            todo += getattr(node, "decorator_list", [])
-            continue
         if isinstance(node, ast.Call):
             yield node
-        todo += [child for child in ast.iter_child_nodes(node) if not is_main_guard(child)]
+        # A function's decorators, defaults and annotations run where it is defined; its body does not.
+        waits = isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda))
+        if waits or isinstance(node, ast.If) and not as_main and only_as_main(node.test):
+            for field, value in ast.iter_fields(node):
+                if field != "body":
+                    todo += [part for part in (value if isinstance(value, list) else [value]) if isinstance(part, ast.AST)]
+        else:
+            todo += ast.iter_child_nodes(node)
 
 
 class Python:
     """One Python file: what each function calls, what runs at import, and where its names come from."""
 
-    def __init__(self, path, text):
+    def __init__(self, path, data):
         self.path, self.module = path, path.parent.name if path.stem == "__init__" else path.stem
-        tree = ast.parse(text)
+        # Bytes, so that the file's own `coding:` line is followed, as Python follows it.
+        tree = ast.parse(data)
         self.names, self.functions, self.sources = {}, {}, set()
         for node in ast.walk(tree):
             if isinstance(node, ast.Import):
@@ -103,10 +124,14 @@ class Python:
                 for alias in node.names:
                     self.sources.add(f"{node.module or ''}.{alias.name}")
                     self.names[alias.asname or alias.name] = f"{node.module}.{alias.name}" if node.module else alias.name
+        # An installer runs setup.py as the main program, and a file that sets __name__ makes its own import look like one.
+        as_main = path.name == "setup.py" or "__name__" in self.names or any(
+            isinstance(node, ast.Name) and node.id == "__name__" and isinstance(node.ctx, ast.Store) for node in ast.walk(tree))
         for node in ast.walk(tree):
             if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
-                self.functions[node.name] = {self.full(call) for call in calls_now(node.body)}
-        self.at_import = [(call.lineno, self.full(call)) for call in calls_now(tree.body)]
+                # Two functions of one name count together: which one a call reaches is not known here.
+                self.functions.setdefault(node.name, set()).update(self.full(call) for call in calls_now(node.body, as_main))
+        self.at_import = [(call.lineno, self.full(call)) for call in calls_now(tree.body, as_main)]
         self.calls = {self.full(node) for node in ast.walk(tree) if isinstance(node, ast.Call)}
         self.bytes_list = any(isinstance(node, (ast.List, ast.Tuple)) and len(node.elts) >= 1024
                               and all(isinstance(e, ast.Constant) and isinstance(e.value, int) for e in node.elts)
@@ -149,9 +174,18 @@ class Check:
         if entry not in self.found:
             self.found.append(entry)
 
+    def unread(self, path, words):
+        self.complete = False
+        self.add("READ", path, words)
+
     def files(self):
         count = 0
-        for top, folders, names in os.walk(self.folder, followlinks=False):
+
+        def failed(error):
+            # Without this, os.walk passes over a folder it cannot list and says nothing.
+            self.unread(Path(error.filename or self.folder), "could not be opened")
+
+        for top, folders, names in os.walk(self.folder, onerror=failed):
             folders[:] = [name for name in folders if name != ".git"]
             for name in [*names, *(f for f in folders if (Path(top) / f).is_symlink())]:
                 count += 1
@@ -161,55 +195,64 @@ class Check:
                 yield Path(top) / name
 
     def read(self, path):
-        if path.is_symlink():
-            if not path.resolve().is_relative_to(self.folder):
-                self.add("STOP", path, "links to a file outside the repository")
+        name, parent = path.name.lower(), path.parent.name.lower()
+        if path.is_symlink() and not path.resolve().is_relative_to(self.folder):
+            self.add("STOP", path, "links to a file outside the repository")
             return
-        if not path.is_file():
+        try:
+            kind = path.stat().st_mode
+        except FileNotFoundError:
+            return  # A link to nothing. Any other error is one more file that was not read.
+        if stat.S_ISDIR(kind) and name in {".vscode", *AGENT_FOLDERS}:
+            self.add("STOP", path, "links an editor's or an agent's folder to another one")
+        if not stat.S_ISREG(kind):
             return
+        # A link inside the repository is read under its own name: that name is what makes a tool run it.
         with path.open("rb") as handle:
             data = handle.read(MAX_BYTES + 1)
         if data.startswith(PROGRAMS):
             self.add("STOP", path, "is a compiled program, which nobody can read here")
         if hashlib.sha256(data).hexdigest() in KNOWN:
             self.add("STOP", path, "is a known file of the Hermes malware")
+        # Python runs a .pyc alone, or one marked "never compare", without looking at a source. A run leaves neither.
+        if name.endswith(".pyc") and (parent != "__pycache__" or data[4:8] == b"\x01\0\0\0"):
+            self.add("STOP", path, "is compiled Python that runs whatever its source says")
         code = path.suffix.lower() in CODE or data.startswith(b"#!")
         if len(data) > MAX_BYTES:
-            if code:
-                self.complete = False
-                self.add("READ", path, "is code too large to read")
+            if code or name in STARTERS or name.endswith(".pth") or parent in AGENT_FOLDERS:
+                self.unread(path, "is too large to read, and it is code or starts some")
             return
-        text = data.decode("utf-8", "replace")
-        self.opens_with(path, text)
+        text = data.decode("utf-8-sig", "replace")
+        self.opens_with(path, name, parent, text)
         if code:
-            self.lines(path, text)
+            self.lines(path, text, data)
 
-    def opens_with(self, path, text):
+    def opens_with(self, path, name, parent, text):
         """Files that make an editor, an agent, a shell or an installer run something by themselves."""
-        name, parent = path.name, path.parent.name
         if name == "package.json":
             try:
-                scripts = json.loads(text).get("scripts") or {}
-            except (ValueError, AttributeError):
-                scripts = {}
+                scripts = json.loads(text)["scripts"]
+            except (ValueError, KeyError, TypeError):
+                scripts = None
+            scripts = scripts if isinstance(scripts, dict) else {}
             for hook in ("preinstall", "install", "postinstall", "prepare"):
                 if hook in scripts:
                     odd = re.search(r"curl|wget|base64|\beval\b|node\s+-e|https?:", str(scripts[hook]))
                     self.add("STOP" if odd else "READ", path, f"runs a script at install ({hook})")
         elif name == "tasks.json" and parent == ".vscode" and "folderOpen" in text:
             self.add("STOP", path, "runs a task when the folder opens in the editor")
-        elif parent in (".claude", ".codex", ".cursor", ".gemini", ".factory") and re.search(r"\"hooks\"|\[hooks", text):
+        elif parent in AGENT_FOLDERS and re.search(r"\"hooks\"|\[hooks", text):
             self.add("STOP", path, "gives a coding agent commands to run by itself")
         elif name in (".mcp.json", "mcp.json"):
             self.add("STOP", path, "gives a coding agent servers to start")
         elif name == ".envrc":
             self.add("READ", path, "runs when a shell enters the folder")
-        elif name == "devcontainer.json" and re.search(r"initializeCommand", text):
+        elif name in CONTAINER and re.search(r"initializeCommand", text):
             self.add("STOP", path, "runs a command on this machine when the container opens")
-        elif path.suffix == ".pth" and re.search(r"(?m)^import[ \t]", text):
+        elif name.endswith(".pth") and re.search(r"(?m)^import[ \t]", text):
             self.add("STOP", path, "runs at each start of Python once installed")
 
-    def lines(self, path, text):
+    def lines(self, path, text, data):
         for pattern, level, words in SHAPES:
             hit = pattern.search(text)
             if hit:
@@ -218,7 +261,7 @@ class Check:
             self.add("STOP", path, "reads the passwords a browser saved")
         blob, runs = bool(BLOB.search(text)), False
         if path.suffix.lower() in (".py", ".pyw") or re.match(r"#!.*python", text):
-            runs, blob = self.python_file(path, text, blob)
+            runs, blob = self.python_file(path, text, data, blob)
         elif path.suffix.lower() in SCRIPT:
             runs = bool(JS_RUNS.search(text))
             if runs and JS_DECODES.search(text) or len(SCRAMBLED.findall(text)) >= 20:
@@ -228,12 +271,15 @@ class Check:
         if any(public(address) for address in ADDRESS.findall(text)):
             self.add("STOP" if runs else "READ", path, "talks to a bare internet address and port")
 
-    def python_file(self, path, text, blob):
+    def python_file(self, path, text, data, blob):
         try:
-            file = Python(path, text)
+            file = Python(path, data)
         except (SyntaxError, ValueError, RecursionError):
-            self.add("READ", path, "is Python this check could not parse")
-            return False, blob
+            # Another version of Python may read what this one cannot, so what such a file can run decides.
+            runs = bool(RUNS_TEXT.search(text))
+            self.add("STOP" if runs else "READ", path,
+                     "is Python this check could not parse" + (", and it can run a program" if runs else ""))
+            return runs, blob
         self.python.append(file)
         if any(TEXT.match(c) for c in file.calls):
             if any(DECODES.search(c) for c in file.calls):
@@ -247,8 +293,7 @@ class Check:
             try:
                 self.read(path)
             except OSError:
-                self.complete = False
-                self.add("READ", path, "could not be opened")
+                self.unread(path, "could not be opened")
         # A lone script runs when somebody calls it; a module runs as soon as another file or an installer imports it.
         imported = {part for file in self.python for name in file.sources for part in name.split(".")}
         seen = set()
@@ -267,12 +312,25 @@ def public(address):
         return False
 
 
+def state_of(top):
+    """The files as they are now, or None when git or the disk does not say."""
+    try:
+        return state(top)
+    except (OSError, subprocess.SubprocessError):
+        return None
+
+
 def main():
     parser = argparse.ArgumentParser(description="Name the traps in a repository before anything in it runs.")
     parser.add_argument("folder", type=Path)
     folder = parser.parse_args().folder.resolve()
     if not folder.is_dir():
         parser.error("not a folder")
+    # What an earlier check cleared is dropped first: a STOP, an error or an interruption leaves nothing cleared.
+    top = toplevel(folder)
+    if top:
+        forget(ROOT, top)
+    before = state_of(top) if top == folder else None
     check = Check(folder).run()
     order = sorted(check.found, key=lambda e: (e[0] != "STOP", e[1], e[2]))
     for level, path, line, words in order[:SHOWN]:
@@ -286,8 +344,11 @@ def main():
     if not check.complete:
         print("RESULT: INCOMPLETE: part of the repository was not read, so nothing is cleared")
         return 2
-    if toplevel(folder) == folder:
-        record(ROOT, folder)
+    if top == folder:
+        if before is None or state_of(top) != before:
+            print("RESULT: INCOMPLETE: git does not list its files, or they changed during the check, so nothing is cleared")
+            return 2
+        record(ROOT, top, before)
     print("RESULT: NOTHING FOUND: this is not a proof; run it first in a throwaway container, without any key or token")
     return 0
 

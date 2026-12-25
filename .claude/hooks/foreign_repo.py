@@ -2,32 +2,43 @@
 """Which commands run code somebody else wrote, and which repository was checked first.
 
 guard-bash.py asks a person before such a command. A repository is foreign when its `origin` belongs to another
-account than this project's. tools/security/repo-check records the commit it cleared; a new commit asks again.
+account than this project's. tools/security/repo-check records the commit and the files it cleared; a new commit or
+a changed file asks again.
 """
 import hashlib
 import json
 import os
 import re
+import stat
 import subprocess
 from pathlib import Path, PurePosixPath
+from project_files import SKIPPED
 
-RUNNERS = {"python", "python3", "node", "npm", "npx", "pnpm", "yarn", "bun", "bunx", "deno", "tsx", "ts-node", "pip",
-           "pip3", "pipx", "uv", "uvx", "poetry", "pdm", "hatch", "pytest", "tox", "nox", "make", "just", "cmake", "cargo",
+MAX_FILES = 50_000
+# Under the guard's own three seconds: a guard that is cut off lets the command run.
+GIT_SECONDS = 2
+# Names without their version: called() drops it.
+RUNNERS = {"python", "ipython", "node", "npm", "npx", "pnpm", "pnpx", "yarn", "bun", "bunx", "deno", "tsx", "ts-node",
+           "pip", "pipx", "uv", "uvx", "poetry", "pdm", "hatch", "pytest", "tox", "nox", "make", "just", "cmake", "cargo",
            "go", "gradle", "gradlew", "mvn", "mvnw", "ruby", "bundle", "rake", "php", "composer", "perl", "java", "swift",
-           "dotnet", "direnv", "source", ".", "sh", "bash", "zsh"}
-MANAGERS = {"npm", "npx", "pnpm", "pnpx", "yarn", "bun", "bunx", "pip", "pip3", "pipx", "uv", "uvx", "poetry", "pdm", "cargo"}
+           "dotnet", "direnv", "vite", "flask", "uvicorn", "gunicorn", "streamlit", "jupyter", "pre-commit",
+           "source", ".", "sh", "bash", "zsh", "dash", "ksh", "fish"}
+MANAGERS = {"npm", "npx", "pnpm", "pnpx", "yarn", "bun", "bunx", "pip", "pipx", "uv", "uvx", "poetry", "pdm", "cargo"}
 # These run their first file argument; the words after it are that script's own.
-INTERPRETERS = {"python", "python3", "node", "deno", "bun", "tsx", "ts-node", "ruby", "perl", "php", "sh", "bash", "zsh", "source", "."}
+INTERPRETERS = {"python", "node", "deno", "bun", "tsx", "ts-node", "ruby", "perl", "php", "sh", "bash", "zsh", "dash", "ksh",
+                "fish", "source", "."}
+# The option after which the code is on the command line: the words that follow are data.
+INLINE = {"python": "-c", "node": "-e", "ruby": "-e", "perl": "-e", "php": "-r"}
 REMOTE = re.compile(r"(?:git\+(?:https?|ssh)://|(?:github|gitlab|bitbucket):)\S+")
 ADDRESS = re.compile(r"^(?:[a-z+]+://)?(?:[^@/\s]+@)?([^/:\s]+)[/:]+(?:\d+/)?([^/\s]+)/", re.I)
-SHELL = r"(?:(?:ba|z|da|k)?sh|python3?|node|perl|ruby)"
+SHELL = r"(?:(?:ba|z|da|k|fi)?sh|python[\d.]*|node|perl|ruby)"
 PIPED = re.compile(r"\b(?:curl|wget)\b[^\n;&]*\|\s*(?:sudo\s+(?:-\S+\s+)*)?" + SHELL + r"\s*(?:-s\b[^|;&\n]*|-\s*)?(?=$|[|;&\n)])"
                    r"|\b(?:ba|z|da|k)?sh\s+(?:-c\s+)?[\"']?[<$]\(\s*(?:curl|wget)\b"
-                   r"|\b(?:source|eval)\s+[\"']?[<$]\(\s*(?:curl|wget)\b")
+                   r"|(?:\b(?:source|eval)|(?:^|[\s;&|(])\.)\s+[\"']?[<$]\(\s*(?:curl|wget)\b")
 
 
 def git(folder, *args):
-    result = subprocess.run(["git", "-C", str(folder), *args], capture_output=True, text=True, timeout=5)
+    result = subprocess.run(["git", "-C", str(folder), *args], capture_output=True, text=True, timeout=GIT_SECONDS)
     return result.stdout.strip() if result.returncode == 0 else ""
 
 
@@ -57,24 +68,71 @@ def receipt(root, top):
     return Path(root) / ".aeion/repo-check" / (hashlib.sha256(str(top).encode()).hexdigest() + ".json")
 
 
-def record(root, top):
+def fail(error):
+    raise error
+
+
+def state(top):
+    """The commit of a work tree and a fingerprint of its files; an error when one of them cannot be seen.
+
+    The fingerprint holds each file's size, times and inode, not its bytes: the guard has three seconds, and a program
+    cannot set a file's change time. Folders an install or a run fills (SKIPPED) count only for what the commit carries.
+    """
+    tracked = subprocess.run(["git", "-C", str(top), "-c", "core.fsmonitor=false", "ls-files", "-z"], capture_output=True,
+                             timeout=GIT_SECONDS, check=True).stdout
+    paths = {os.fsdecode(path) for path in tracked.split(b"\0") if path}
+    for folder, folders, names in os.walk(top, onerror=fail):
+        inside = "" if folder == str(top) else os.path.relpath(folder, top) + "/"
+        links = [name for name in folders if os.path.islink(os.path.join(folder, name))]
+        folders[:] = [name for name in folders if name not in SKIPPED]
+        paths.update(inside + name for name in [*names, *links])
+        if len(paths) > MAX_FILES:
+            raise OSError("too many files")
+    seal = hashlib.sha256()
+    for path in sorted(paths):
+        try:
+            seen = os.lstat(os.path.join(top, path))
+        except FileNotFoundError:
+            entry = "deleted"
+        else:
+            # A folder here is a submodule: its own files are listed, and its times change with each one a run adds.
+            entry = "folder" if stat.S_ISDIR(seen.st_mode) else (seen.st_mode, seen.st_size, seen.st_mtime_ns,
+                                                                 seen.st_ctime_ns, seen.st_ino)
+        seal.update(ascii((path, entry)).encode())
+    return {"commit": git(top, "rev-parse", "HEAD"), "files": seal.hexdigest()}
+
+
+def forget(root, top):
+    receipt(root, top).unlink(missing_ok=True)
+
+
+def record(root, top, read):
     file = receipt(root, top)
     file.parent.mkdir(parents=True, exist_ok=True)
-    file.write_text(json.dumps({"commit": git(top, "rev-parse", "HEAD")}))
+    file.write_text(json.dumps(read))
 
 
 def cleared(root, top):
     try:
-        commit = json.loads(receipt(root, top).read_text())["commit"]
-    except (OSError, ValueError, KeyError, TypeError):
+        kept = json.loads(receipt(root, top).read_text())
+        return bool(kept["commit"]) and kept == state(top)
+    except (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError):
         return False
-    return bool(commit) and commit == git(top, "rev-parse", "HEAD")
+
+
+def called(words):
+    """The program's name without its folder or version (`python3.14` is python); `.` is the shell's own source."""
+    return re.sub(r"(?<=[a-z])[\d.]+$", "", PurePosixPath(words[0]).name or words[0])
 
 
 def runs_code(words):
-    name = PurePosixPath(words[0]).name
-    if name in ("docker", "podman", "docker-compose"):
-        return bool({"build", "up", "buildx"} & set(words[1:4]))
+    name = called(words)
+    if name in ("docker", "podman", "docker-compose", "podman-compose"):
+        # At any place: options with a value (-f compose.yml, --profile dev) stand before the subcommand.
+        starts = {"build", "buildx", "bake", "up"}
+        if name.endswith("-compose") or "compose" in words:
+            starts |= {"run", "create", "watch"}
+        return bool(starts & set(words[1:]))
     return name in RUNNERS or words[0].startswith(("./", "../")) or ("/" in words[0] and not words[0].startswith(("/usr/", "/bin/", "/opt/")))
 
 
@@ -84,7 +142,7 @@ def refusal(command, commands, bases, root):
         return "it downloads a script and runs it unread; save it to a file and read it first"
     own, cloned = origin(root), False
     for words in commands:
-        name = PurePosixPath(words[0]).name
+        name = called(words)
         if name in MANAGERS and any(REMOTE.match(word) and account(word) != own for word in words[1:]):
             return "it installs or runs a repository straight from its address; clone it and run tools/security/repo-check on it first"
         if (name == "git" and "clone" in words[1:]) or (name == "gh" and words[1:3] == ["repo", "clone"]):
@@ -94,23 +152,26 @@ def refusal(command, commands, bases, root):
                 return "it clones a repository and runs it in one go; clone, run tools/security/repo-check on it, then run it"
             for top in repositories(words, bases):
                 if top != Path(root).resolve() and origin(top) not in ("", own) and not cleared(root, top):
-                    return (f"it runs code from a repository of {ascii(origin(top))[1:-1][:80]} that was not checked at this "
-                            "commit; run tools/security/repo-check on its folder first")
+                    return (f"it runs code from a repository of {ascii(origin(top))[1:-1][:80]} that was not checked, or "
+                            "changed since; run tools/security/repo-check on its folder first")
     return None
 
 
 def repositories(words, bases):
     """The work trees a command runs in or names, at most a few dozen words."""
-    if PurePosixPath(words[0]).name in INTERPRETERS:
-        script = next((i for i, word in enumerate(words[1:], 1) if not word.startswith("-")), len(words))
-        words = words[:script + 1]
-    found = []
+    name, found = called(words), []
     for base in bases:
-        for word in ("", *(w.partition("=")[2] or w for w in words[:40])):
+        for i, word in enumerate(["", *words[:40]]):
+            if i > 1 and word == INLINE.get(name):
+                break
+            option, word = word.startswith("-"), word.partition("=")[2] or word
             path = Path(os.path.normpath(os.path.join(base, os.path.expanduser(word))))
             if word and ("\n" in word or len(word) > 1024 or not path.exists()):
                 continue
             top = toplevel(path)
             if top and top not in found:
                 found.append(top)
+            # The script itself, not a word of the interpreter's options: `-W ignore`, `run`, `--config FILE`.
+            if name in INTERPRETERS and i > 1 and not option and not words[i - 2].startswith("--"):
+                break
     return found
