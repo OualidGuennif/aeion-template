@@ -14,8 +14,8 @@ generated:
 [Back to the overview](../../README.md) · [Agent compatibility and limits](agent-compatibility.md)
 
 The launcher installs nothing. Install and connect your chosen agent separately, then trust the
-project and approve its hooks as required below. The optional team git flow, framework mode, doc
-gate mode, plugins and loops are described in [the overview](../../README.md#enable-optional-tools).
+project and approve its hooks as required below. The team git flow, the factory profile and framework mode
+are described in [setups](setups.md), plugins and loops in the [command reference](../../command.md).
 
 ## Prepare your agent
 
@@ -69,7 +69,7 @@ in step 3. A present configuration file alone does not prove the hooks are activ
    > Knowledge and skills. Report anything that still needs configuration. Wait for approval before
    > implementing application features.
 
-5. Turn on the team git flow when the project has a remote and reviews (see [optional tools](../../README.md#enable-optional-tools)).
+5. Turn on the team git flow when the project has a remote and reviews (see [setups](setups.md#team-git-flow)).
 6. From then on, start work with the managed launcher (`tools/agents/run <harness>`, below). Configure
    [GitHub main protection](github-protection.md) in the new repository;
    GitHub settings are not copied by templates.

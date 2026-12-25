@@ -24,7 +24,7 @@ before an edit under them.
 - **At most seven to nine top-level folders, named by role** (`apps/` or `services/`, `packages/`
   or `libs/`, `infra/`, `knowledge/`, `tools/`, `work/`); never after a version (`v2/`, `new/`).
 - **One home per concern:** one repository map (in `AGENTS.md`), one place for runbooks, one for
-  scripts, one copy of each rule. The `README.md` is for humans, about forty lines.
+  scripts, one copy of each rule. The `README.md` is for humans: what it is, how to start, where to read more.
 - **Nothing generated is tracked:** build outputs, caches, compiled files, editor metadata.
 - **English names, by what a thing does.**
 

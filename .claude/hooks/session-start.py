@@ -70,7 +70,7 @@ else:
     # The flow mode decides whether work ends in a reviewed push or a local commit; local unless set to team.
     if out("git", "config", "--local", "--get", "aeion.mode") != ["team"]:
         lines.append("Æion Template mode: local (git lifecycle off: no develop, review, PR or release gate; "
-                     "safety guards stay on). Team flow: README.md#team-git-flow")
+                     "safety guards stay on). Team flow: knowledge/operations/setups.md#team-git-flow")
     else:
         branch = " ".join(out("git", "branch", "--show-current")) or "a detached HEAD"
         lines.append(f"Æion Template mode: team on {branch} "
@@ -112,7 +112,7 @@ if prof == "factory" or prof_problem:
     settings_line += f"; profile: {prof}" + (f" ({prof_problem})" if prof_problem else "")
 lines.append(settings_line)
 # After a compaction the rules are a summary at best. AGENTS.md first: it holds for answers and plans, not only edits.
-if isinstance(event, dict) and event.get("source") in ("compact", "resume", "clear") and gate != "off":
+if isinstance(event, dict) and event.get("source") in ("compact", "clear") and gate != "off":
     key = [doc for doc in aeion_settings.KEY_DOCS if (ROOT / doc).is_file()]
     lines.append(f"context reset ({event['source']}): read AGENTS.md again now"
                  + (f", and {', '.join(key)} before the next code edit or plan" if key else ""))

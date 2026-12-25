@@ -17,6 +17,7 @@ sys.path.insert(0, str(ROOT / 'tools/context'))
 sys.path.insert(0, str(ROOT / '.claude/hooks'))
 import aeion_settings
 import budget
+from project_files import IMAGE_SUFFIXES
 
 # Devin names its native tools in lowercase; the shared guards use Claude's names.
 DEVIN_TOOLS = {'exec': 'Bash', 'bash': 'Bash', 'shell': 'Bash', 'read': 'Read', 'grep': 'Grep',
@@ -30,7 +31,6 @@ DROID_CLOSURE_SAFE = {'Script', 'WaitForScript', 'TodoWrite'}
 # Droid's Read re-encodes an image, often larger than the file, and resends it with every later call, so the file-size
 # intake check never bounds it: one context epoch admits this many image reads (live 2026-11-24).
 DROID_IMAGE_BUDGET = 4
-IMAGE_SUFFIXES = {'.png', '.jpg', '.jpeg', '.gif', '.webp'}
 # Grok Build names its tools in snake_case. read_file's path is target_file; list_dir's is target_directory.
 GROK_TOOLS = {'run_terminal_command': 'Bash', 'read_file': 'Read', 'search_replace': 'Edit',
               'write': 'Write', 'grep': 'Grep', 'list_dir': 'Glob'}

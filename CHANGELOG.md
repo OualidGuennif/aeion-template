@@ -8,8 +8,16 @@ dates them at release time. Spec: knowledge/policies/engineering.md
 
 - Added: the docs that hold for any code are asked for at the moments they matter, in local and team mode (owner,
   2026-12-25). `engineering.md` and `owner-preferences.md` before the first code edit or plan of a context, `AGENTS.md`
-  too after a compaction, `security.md` for a sensitive path, and what is still unread before the agent stops. Each is
-  asked for once, then the agent goes on. `tools/aeion-settings doc-gate warn|off` softens or silences it.
+  too after a compaction, `security.md` for a sensitive path, `ui-ux.md` for an interface file, and what is still
+  unread before the agent stops. Each is asked for once, then the agent goes on. `tools/aeion-settings doc-gate
+  warn|off` softens or silences it.
+- Added: `knowledge/operations/setups.md`, one page for every way to use the template: local, team, factory, and
+  with aeion-framework. The factory profile had no user guide before.
+- Added: `tools/framework/serve check|up|down` serves a project's own `spec/spec.json` with aeion-framework in Docker, on
+  this machine only. The tested framework release is now 1.1.11.
+- Changed: a shorter README with a demo; its reference tables moved to the setups, the architecture and `command.md`.
+- Fixed: an agent can look at a screenshot over 64 KiB; the intake guard sized pictures as if they were text.
+- Fixed: `command.md` named `tools/aeion-settings show`, which does not exist, and left out four skills.
 - Removed: the `docs/` folder. Its slides described an older workflow; the Superpowers license notice it held is now in
   `CREDITS.md`. An update leaves a project's own `docs/` files alone.
 

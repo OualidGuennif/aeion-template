@@ -25,7 +25,7 @@ import urllib.request
 from pathlib import Path
 from urllib.parse import urlsplit
 
-from project_files import git_active, project_files
+from project_files import INTERFACE_SUFFIXES, git_active, project_files
 
 SETTINGS = ".aeion/settings.json"
 HEALTH_CACHE = ".aeion/framework-health.json"
@@ -45,7 +45,7 @@ FACTORY_ONLY_SKILLS = ("factory-run", "goldfish-spec")
 # The aeion-framework releases this template is written against: from 1.1 up to, not including, 2.0.
 # The tech-watch moves both values once a newer release is read and tested.
 SUPPORTED = ((1, 1), (2, 0))
-TESTED = "1.1.9"
+TESTED = "1.1.11"
 HEALTH_SECONDS = 600
 # aeion-framework's code annotation: a comment holding "@req", then the IDs of the requirements the code
 # implements on the same line, separated by spaces or commas; "@req:" and "@req(" open it too.
@@ -159,6 +159,7 @@ def work_state(root):
 # What holds for any code, whatever file is edited, small enough to read whole in every context.
 KEY_DOCS = ("knowledge/policies/engineering.md", "knowledge/policies/owner-preferences.md")
 SECURITY_DOC = "knowledge/policies/security.md"
+UI_DOC = "knowledge/policies/ui-ux.md"
 # Names that suggest a boundary. A wrong guess costs one question, since key docs are asked for once.
 SENSITIVE = re.compile(r"auth(?!or(?!i[sz]))|login|passw|secret|token|crypt|permission|payment|webhook|upload|jwt|csrf", re.I)
 
@@ -177,12 +178,15 @@ def doc_lines(session, kind):
 
 def key_docs_owed(root, session, paths):
     """The key docs this context has not read, for work on paths; none with the gate off. Every harness loads AGENTS.md
-    when a session starts, so it is owed only after a compaction, a resume or a clear; security.md for a sensitive name."""
+    when a session starts, so it is owed only once a compaction or a clear dropped it; security.md is for a sensitive
+    name and ui-ux.md for an interface file."""
     if doc_gate(root)[0] == "off":
         return []
     wanted = (["AGENTS.md"] if doc_lines(session, "reset") else []) + list(KEY_DOCS)
     if any(SENSITIVE.search(path) for path in paths):
         wanted.append(SECURITY_DOC)
+    if any(path.lower().endswith(INTERFACE_SUFFIXES) for path in paths):
+        wanted.append(UI_DOC)
     read = doc_lines(session, "read")
     return [doc for doc in wanted if doc not in read and (root / doc).is_file()]
 

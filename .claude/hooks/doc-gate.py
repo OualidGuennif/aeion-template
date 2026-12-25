@@ -244,9 +244,11 @@ if name == "SessionStart":
     if valid and not state(session, "started").exists():
         remember(session, "started", ["started"])
     if valid and event.get("source") != "startup":
-        for kind in ("read", "warned", "asked", "closing"):
+        for kind in ("read", "warned", "asked", "closing", "reset"):
             state(session, kind).unlink(missing_ok=True)
-        remember(session, "reset", ["reset"])
+        # A resumed session gets its instructions back with its transcript; a compaction leaves a summary of them.
+        if event.get("source") != "resume":
+            remember(session, "reset", ["reset"])
     sys.exit(0)
 
 if name == "PostToolUse" and valid:

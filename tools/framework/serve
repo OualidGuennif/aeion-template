@@ -1,0 +1,172 @@
+#!/usr/bin/env python3
+# Spec: knowledge/components/framework-mode.md
+"""Serve this project's AxiomSpec from aeion-framework in Docker, on this machine only. The owner runs it.
+
+    tools/framework/serve check              is spec/spec.json a valid specification?
+    tools/framework/serve up [FOLDER ...]    start the service, or restart it after the spec changed
+    tools/framework/serve down               stop it
+
+FOLDER is the code that carries @req comments (default: src, when it exists). --spec FILE names another
+specification, --port N another port. The container sees the spec's folder and those code folders, read-only,
+and nothing else of the project. The image is built once, from the framework release this template is tested with.
+Exit 0 done, 1 refused or failed, 2 bad arguments."""
+import argparse
+import hashlib
+import os
+import re
+import shutil
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / ".claude/hooks"))
+import aeion_settings as settings  # noqa: E402
+
+IMAGE = f"aeion-framework:{settings.TESTED}"
+SOURCE = f"https://github.com/OualidGuennif/aeion-framework.git#v{settings.TESTED}"
+# The limits of the framework's own deployment guide: a read-only root, no capability, bounded memory and processes.
+LIMITS = ("--init", "--read-only", "--tmpfs", "/tmp:rw,noexec,nosuid,nodev,size=16m", "--cap-drop", "ALL",
+          "--security-opt", "no-new-privileges:true", "--memory", "512m", "--pids-limit", "128")
+READY_SECONDS = 30
+
+
+class Refused(Exception):
+    """Why nothing was served, in words the owner can act on."""
+
+
+def docker(*arguments, quiet=True):
+    """Run one docker command; its output is shown only when it is not quiet."""
+    return subprocess.run(["docker", *arguments], capture_output=quiet, text=True)
+
+
+def below_root(raw, kind):
+    """The project-relative path of raw, refused outside the project."""
+    path = (ROOT / raw).resolve()
+    if path == ROOT or not path.is_relative_to(ROOT):
+        raise Refused(f"{kind} {raw} must be below {ROOT}")
+    return path.relative_to(ROOT)
+
+
+def container():
+    """One name per checkout, so two projects or two worktrees never replace each other's service."""
+    name = re.sub(r"[^a-zA-Z0-9_.-]", "-", ROOT.name)
+    return f"aeion-framework-{name}-{hashlib.sha256(str(ROOT).encode()).hexdigest()[:8]}"
+
+
+def need_docker():
+    """Docker is installed and answers."""
+    if not shutil.which("docker"):
+        raise Refused("Docker is not installed. Install it, or run the service with Python 3.14: "
+                      "https://github.com/OualidGuennif/aeion-framework/blob/main/server/README.md")
+    if docker("info").returncode:
+        raise Refused("Docker is installed but does not answer: start it, then try again")
+
+
+def need_image():
+    """The framework's image, built from its release tag the first time."""
+    if docker("image", "inspect", IMAGE).returncode:
+        print(f"Building {IMAGE} from {SOURCE} (once, a few minutes)", flush=True)
+        if docker("build", "-t", IMAGE, SOURCE, quiet=False).returncode:
+            raise Refused(f"the image did not build. Retry, or build it yourself: docker build -t {IMAGE} {SOURCE}")
+
+
+def mounts(paths):
+    """Read-only binds, and the owner's own user, so files only that user can read stay readable."""
+    options = [] if os.getuid() == 0 else ["--user", f"{os.getuid()}:{os.getgid()}"]
+    for path in dict.fromkeys(paths):
+        options += ["--mount", f"type=bind,source={ROOT / path},target=/project/{path.as_posix()},readonly"]
+    return options
+
+
+def check(spec):
+    """The framework's own file checker, without network; its report and its exit code."""
+    return docker("run", "--rm", "--network", "none", *LIMITS, *mounts([spec.parent]), "--entrypoint", "python", IMAGE,
+                  "/app/AxiomSpec/axiom.py", "check", f"/project/{spec.as_posix()}", quiet=False).returncode
+
+
+def wait_ready(name, url):
+    """The version the service answers with, or Refused with the end of its log."""
+    deadline = time.monotonic() + READY_SECONDS
+    while True:
+        version, problem = settings.health(url, timeout=2)
+        if version:
+            return version
+        # A container that stopped or restarted has already failed: its log says why.
+        state = docker("inspect", "--format", "{{.State.Status}} {{.RestartCount}}", name).stdout.split()
+        if state != ["running", "0"] or time.monotonic() > deadline:
+            log = docker("logs", "--tail", "15", name)
+            raise Refused(f"the service did not start: {problem}\n{(log.stdout + log.stderr).strip()}\n"
+                          "tools/framework/serve check says whether the specification is valid")
+        time.sleep(0.5)
+
+
+def up(spec, folders, port):
+    """Replace this checkout's container and wait until it is ready; a failed start leaves no container behind."""
+    name, url = container(), f"http://127.0.0.1:{port}"
+    code = [word for folder in folders for word in ("--include", folder.as_posix())]
+    docker("rm", "--force", "--volumes", name)
+    try:
+        started = docker("run", "--detach", "--name", name, "--restart", "unless-stopped", *LIMITS,
+                         "--publish", f"127.0.0.1:{port}:8787", *mounts([spec.parent, *folders]), IMAGE,
+                         "--store", f"/project/{spec.as_posix()}", "--mode", "sandbox", "--host", "0.0.0.0",
+                         *(["--repo", "/project", *code] if code else []))
+        if "port is already allocated" in started.stderr:
+            raise Refused(f"port {port} is taken, perhaps by another project's service: choose one with --port")
+        if started.returncode:
+            raise Refused(f"docker run failed: {started.stderr.strip()}")
+        version = wait_ready(name, url)
+    except Refused:
+        docker("rm", "--force", "--volumes", name)
+        raise
+    # Session start remembers the last answer for ten minutes; this one replaces it.
+    (ROOT / settings.HEALTH_CACHE).unlink(missing_ok=True)
+    where = ", ".join(folder.as_posix() for folder in folders) or "none, so no @req comment is read"
+    print(f"aeion-framework {version} serves {spec.as_posix()} at {url} (code: {where})")
+    if settings.framework(ROOT)[0] != url:
+        print(f"Connect this project, once: tools/aeion-settings framework {url}")
+    print("After a change to the specification, run this command again.")
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("action", choices=("check", "up", "down"))
+    parser.add_argument("folders", nargs="*", metavar="FOLDER")
+    parser.add_argument("--spec", default="spec/spec.json")
+    parser.add_argument("--port", type=int, default=8787)
+    options = parser.parse_args()
+    if options.folders and options.action != "up":
+        parser.error("only up takes code folders")
+    if not 1 <= options.port <= 65535:
+        parser.error("--port must be between 1 and 65535")
+    try:
+        if options.action == "down":
+            need_docker()
+            docker("rm", "--force", "--volumes", container())
+            print("aeion-framework is stopped for this project")
+            return 0
+        # Say what is missing in the project before anything is built.
+        spec = below_root(options.spec, "the specification")
+        if not (ROOT / spec).is_file():
+            raise Refused(f"{spec} does not exist yet: write it with your agent first (knowledge/operations/setups.md)")
+        if spec.parent == Path("."):
+            raise Refused(f"keep {spec} in a folder of its own, such as spec/: the container sees that whole folder")
+        folders = [below_root(folder, "the code folder") for folder in options.folders]
+        if not folders and (ROOT / "src").is_dir():
+            folders = [Path("src")]
+        if missing := [folder.as_posix() for folder in folders if not (ROOT / folder).is_dir()]:
+            raise Refused(f"no such code folder: {', '.join(missing)}")
+        need_docker()
+        need_image()
+        if options.action == "check":
+            return check(spec)
+        up(spec, folders, options.port)
+        return 0
+    except Refused as refusal:
+        print(f"serve: {refusal}", file=sys.stderr)
+        return 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

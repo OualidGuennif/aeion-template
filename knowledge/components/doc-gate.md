@@ -75,8 +75,9 @@ asks for the reading before it, when the doc can still shape the change.
   docs.
 - `off`: silent.
 - **Key docs**, which hold for any code whatever file is edited (owner, 2026-12-25): `engineering.md` and
-  `owner-preferences.md`; `AGENTS.md` too after a compaction, a resume or a clear, since every harness loads it
-  when a session starts; `security.md` when the path suggests a boundary (`auth`, `token`, `payment`, ...). The
+  `owner-preferences.md`; `AGENTS.md` too after a compaction or a clear, since every harness loads it when a session
+  starts and a resume brings it back; `security.md` when the path suggests a boundary (`auth`, `token`, `payment`,
+  ...); `ui-ux.md` for an interface file (`.tsx`, `.vue`, `.css`, ...). The owner's preferences win over the others. The
   first code edit of a context, a new or uncovered file included, is refused once and names the unread ones; the
   next try goes through whether they were read or not. In Claude Code, presenting a plan (`ExitPlanMode`) asks the
   same way. `warn` names them after the edit. The lists are in `aeion_settings.py`.

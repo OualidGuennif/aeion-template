@@ -8,12 +8,14 @@ import re
 import subprocess
 import sys
 from pathlib import Path, PurePosixPath
+from project_files import IMAGE_SUFFIXES
 from secret_names import (glob_may_match, inside_git, is_secret, named_secrets, named_stores, rg_glob_variants,
                           secret_store, secret_under, shell_pattern)
 
 ROOT = Path(__file__).resolve().parents[2]
 
 MAX_INTAKE_BYTES, MAX_INTAKE_LINES = 65536, 400
+MAX_IMAGE_BYTES = 5 * 1024 * 1024
 MAX_SCAN_BYTES = 1024 * 1024
 INTAKE_REASON = ("bounded intake: use a Read window of at most 400 lines, head -c 65536, "
                  "or a targeted search with a positive result limit (knowledge/policies/bounded-intake.md)")
@@ -225,6 +227,9 @@ def check_intake(path, tool, data):
             if data.get("output_mode") in {"count", "files_with_matches"} or (type(limit) is int and 0 < limit <= MAX_INTAKE_LINES):
                 return
             limit, offset = None, 1
+        elif target.suffix.lower() in IMAGE_SUFFIXES and target.stat().st_size <= MAX_IMAGE_BYTES:
+            # A picture costs what it shows, not its bytes, and a changed screen is judged on its screenshot.
+            return
         else:
             # Read accepts offset 0 as the start of the file, the same window as offset 1.
             limit, offset = data.get("limit"), data.get("offset", 1)

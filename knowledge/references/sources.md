@@ -31,7 +31,7 @@ sources:
   Eclipse JDT Language Server.
 - **Superpowers** informs the focused debugging, planning, test, verification and review updates;
   **context-mode** informs bounded output and recovery without bundling its runtime.
-- **aeion-framework** (AxiomSpec 1.1.9, MIT) owns the specification method, its engine and the
+- **aeion-framework** (AxiomSpec 1.1.11, MIT) owns the specification method, its engine and the
   service the optional framework mode reads: [service interface](https://github.com/OualidGuennif/aeion-framework/blob/main/AxiomSpec/docs/19_SERVICE_INTERFACE.md),
   [agent coding contract](https://github.com/OualidGuennif/aeion-framework/blob/main/AxiomSpec/docs/08_AGENT_CODING_CONTRACT.md),
   [canonical model](https://github.com/OualidGuennif/aeion-framework/blob/main/AxiomSpec/docs/03_CANONICAL_MODEL.md),

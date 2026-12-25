@@ -869,6 +869,10 @@ with tempfile.TemporaryDirectory() as intake_dir:
             expect("intake denies file dump", run_hook("guard-bash.py", {"command": f"{name} '{path}'"}), 2, stderr_has="bounded-intake.md")
         for name in ("Edit", "Write"):
             expect("intake keeps large edits available", run_hook("guard-path.py", {"file_path": str(path)}, tool_name=name), 0)
+    # A screenshot is judged by eye, so its bytes are not text intake; past what a model accepts, it is refused.
+    for name, size, code in (("page.PNG", 300_000, 0), ("huge.png", 5 * 1024 * 1024 + 1, 2), ("page.svg", 300_000, 2)):
+        (intake / name).write_bytes(b"x" * size)
+        expect(f"intake of an image: {name}", run_hook("guard-path.py", {"file_path": str(intake / name)}, tool_name="Read"), code)
     expect("intake allows small Read", run_hook("guard-path.py", {"file_path": str(small)}, tool_name="Read"), 0)
     expect("intake allows bounded Read window", run_hook("guard-path.py", {"file_path": str(many), "offset": 350, "limit": 20}, tool_name="Read"), 0)
     expect("intake refuses long line despite line limit", run_hook("guard-path.py", {"file_path": str(wide), "limit": 1}, tool_name="Read"), 2)
@@ -1991,9 +1995,10 @@ expect("session-start fails closed on an unreadable settings file",
 rules = {doc: "# Rules\n" for doc in aeion_settings.KEY_DOCS}
 expect("session-start names the key docs after a compaction", session_start(None, files=rules, event={"source": "compact"}), 0,
        f"context reset (compact): read AGENTS.md again now, and {', '.join(aeion_settings.KEY_DOCS)} before the next code edit or plan\n")
-expect("session-start names no key doc the project lacks", session_start(None, event={"source": "resume"}), 0,
-       "context reset (resume): read AGENTS.md again now\n")
+expect("session-start names no key doc the project lacks", session_start(None, event={"source": "clear"}), 0,
+       "context reset (clear): read AGENTS.md again now\n")
 for label, start in (("at a startup", {"files": rules, "event": {"source": "startup"}}),
+                     ("at a resume", {"files": rules, "event": {"source": "resume"}}),
                      ("with the gate off", {"files": {**rules, ".aeion/settings.json": '{"doc_gate": "off"}'}, "event": {"source": "compact"}})):
     if "context reset" in session_start(None, **start).stdout:
         failures.append(f"session-start asked for the key docs {label}")
@@ -2095,19 +2100,19 @@ expect("doc gate enforces on an unknown mode", gate("PreToolUse", "Edit", edit_a
 
 # The key docs hold for any code: asked for once per context at the first code edit or plan, never twice.
 ENGINEERING, OWNER = aeion_settings.KEY_DOCS
-SECURITY = aeion_settings.SECURITY_DOC
+SECURITY, UI = aeion_settings.SECURITY_DOC, aeion_settings.UI_DOC
 (project / "knowledge/policies").mkdir()
-for rel in (ENGINEERING, OWNER, SECURITY, "AGENTS.md"):
+for rel in (ENGINEERING, OWNER, SECURITY, UI, "AGENTS.md"):
     (project / rel).write_text("# Rules\n")
 edit_b = {"file_path": str(project / "src/b.py")}
 
 
-def context(reset=False, read=()):
-    """A context that begins now: at a session start, or after a compaction; with the docs it has read."""
+def context(reset=None, read=()):
+    """A context that begins now: at a session start, or as reset says; with the docs it has read."""
     for kind in ("read", "warned", "asked", "closing", "reset"):
         aeion_settings.doc_log(gate_session, kind).unlink(missing_ok=True)
     if reset:
-        run_hook("doc-gate.py", {}, cwd=project, hook_event_name="SessionStart", source="compact", session_id=gate_session)
+        run_hook("doc-gate.py", {}, cwd=project, hook_event_name="SessionStart", source=reset, session_id=gate_session)
     for rel in read:
         gate("PostToolUse", "Read", {"file_path": str(project / rel)})
 
@@ -2120,7 +2125,7 @@ def named(label, result, wanted, unwanted=()):
 
 
 context()
-named("the first edit of an uncovered file names them", gate("PreToolUse", "Edit", edit_b), (ENGINEERING, OWNER), ("AGENTS.md", SECURITY))
+named("the first edit of an uncovered file names them", gate("PreToolUse", "Edit", edit_b), (ENGINEERING, OWNER), ("AGENTS.md", SECURITY, UI))
 expect("key docs: the next edit goes through unread", gate("PreToolUse", "Edit", edit_b), 0)
 expect("key docs: a later plan is not held either", gate("PreToolUse", "ExitPlanMode", {"plan": "x"}), 0)
 context()
@@ -2133,9 +2138,12 @@ context(read=(ENGINEERING, OWNER))
 expect("key docs: read beforehand, nothing is asked", gate("PreToolUse", "Edit", edit_b), 0)
 named("a sensitive name adds the security policy", gate("PreToolUse", "Edit", {"file_path": str(project / "src/auth_token.py")}), (SECURITY,), (ENGINEERING,))
 expect("key docs: an author is not an authorization", gate("PreToolUse", "Edit", {"file_path": str(project / "src/author.py")}), 0)
-context(reset=True, read=(ENGINEERING, OWNER))
+named("an interface file adds the UI policy", gate("PreToolUse", "Edit", {"file_path": str(project / "src/Page.TSX")}), (UI,), (ENGINEERING, SECURITY))
+context(reset="resume")
+named("a resumed session still holds AGENTS.md", gate("PreToolUse", "Edit", edit_b), (ENGINEERING, OWNER), ("AGENTS.md",))
+context(reset="compact", read=(ENGINEERING, OWNER))
 named("AGENTS.md is asked for after a compaction", gate("PreToolUse", "Edit", edit_b), ("AGENTS.md",), (ENGINEERING, OWNER))
-context(reset=True)
+context(reset="compact")
 named("a plan after a compaction names them all", gate("PreToolUse", "ExitPlanMode", {"plan": "x"}), ("AGENTS.md", ENGINEERING, OWNER), (SECURITY,))
 expect("key docs: the plan goes through the second time", gate("PreToolUse", "ExitPlanMode", {"plan": "x"}), 0)
 context()
@@ -2159,7 +2167,7 @@ if gate("PostToolUse", "Edit", edit_b).stdout.strip():
 # When the session began is written once: a later start, a compaction included, never moves it.
 begun = aeion_settings.doc_log(gate_session, "started")
 os.utime(begun, (1_000_000_000,) * 2)
-context(reset=True)
+context(reset="compact")
 if begun.stat().st_mtime != 1_000_000_000:
     failures.append("doc gate moved the session's start at a compaction")
 
