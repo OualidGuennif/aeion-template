@@ -33,8 +33,8 @@ copied source material supplies a concrete missing technique only when useful.
 ## Optional workspace library
 
 The project-local `skills/` library indexes canonical definitions from ECC, Addy Osmani's agent-skills, Anthropic's
-official plugins and knowledge-work-plugins. Skill folders are directly under
-`skills/`; agent Markdown definitions are under `skills/agents/`. The pool contains real versioned files and resources, not source symlinks. Metadata search
+official plugins and knowledge-work-plugins. A skill is in `skills/<source>/[<plugin>/]<name>/` and an agent
+definition in `skills/agents/<source>/[<plugin>/]<name>.md`, the plugin level only where upstream has one. The pool contains real versioned files and resources, not source symlinks. Metadata search
 returns a small candidate list before any full definition is read. Reading, searching
 and integrity checks require neither third-party source copies nor the lifecycle folder. If the optional source copies are absent, native Template tasks continue to work.
 
@@ -82,7 +82,8 @@ prove that every LLM will select or follow the right skill. Syntax/link tests an
 catalog checks are structural evidence; cross-host task-quality improvement needs
 real comparative runs. No hook/runtime installation or new service is required.
 
-A refresh verifies the existing physical pool, materializes a new snapshot, then rechecks
+A refresh takes upstream versions at least 14 days old, after a review of what changed, and leaves out the
+plugins in `LEFT_OUT` (`tools/skills/pool.py`). It verifies the existing physical pool, materializes a new snapshot, then rechecks
 the moved previous snapshot before installing. Previous trees remain in ignored
 `.aeion/skill-pool-backup-*` storage; unknown files or local content edits cause a refusal.
 The test suite includes concurrent-edit and post-rename interruption regressions.

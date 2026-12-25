@@ -44,8 +44,8 @@ Do not execute scripts, hooks or shell snippets from the sources during maintena
 
 `catalog.json` records the four source pins, every copied file's SHA-256 and
 its nearest license file/hash. The pool contains canonical skill folders and agent
-Markdown definitions, excluding translations, generated mirrors, examples and
-partner/external plugin trees. It is complete for those declared canonical patterns,
+Markdown definitions, excluding translations, generated mirrors, examples,
+partner/external plugin trees and two off-topic plugins (`LEFT_OUT` in `pool.py`). It is complete for those declared canonical patterns,
 not for every Markdown file in the repositories. Supporting files remain available
 as real local files inside each copied skill folder. External links in upstream prose
 remain documentation, not an execution dependency or permission grant.
@@ -68,14 +68,16 @@ python3 -B aeion-template/tools/skills/pool.py search 'security' --source claude
 python3 -B aeion-template/tools/skills/pool.py check
 ```
 
-Search prints a small result list with exact local paths. Skill directories are
-directly under `skills/`; role documents are under `skills/agents/`. These files are
+Search prints a small result list with exact local paths. Folders follow upstream:
+`skills/<source>/[<plugin>/]<name>/` for a skill, `skills/agents/<source>/[<plugin>/]<name>.md`
+for a role document. A refresh places new ones the same way. These files are
 versioned, but not auto-registered as hundreds of active native policies.
 No source is read in full merely because the pool exists. Query metadata first.
 
 Pool fingerprints prove which files were indexed, not their usefulness, safety or
 the correctness of an LLM following them. Refresh the pool after source sync, then
-evaluate improvements against real tasks. A no-change decision is valid.
+evaluate improvements against real tasks. A no-change decision is valid. Take a version at least
+14 days old, like any dependency ([security policy](../SECURITY.md)), and read what changed first.
 
 ## Refresh safety
 

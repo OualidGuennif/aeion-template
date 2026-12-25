@@ -53,6 +53,22 @@ class PoolTests(unittest.TestCase):
         self.write("claude-plugins-official", "external_plugins/demo/skills/example/SKILL.md", "# External")
         self.assertEqual(len(pool.source_catalog()["entries"]), 2)
 
+    def test_folders_follow_the_source_then_its_plugin(self):
+        self.write("knowledge-work-plugins", "sales/skills/call-prep/SKILL.md", "# Call prep")
+        self.write("claude-plugins-official", "plugins/plugin-dev/agents/Skill Reviewer.md", "# Reviewer")
+        for left_out in ("champion-kit", "claude-for-manufacturing"):
+            self.write("claude-plugins-official", f"plugins/{left_out}/skills/x/SKILL.md", "# Off topic")
+        data = pool.source_catalog()
+        self.assertEqual(sorted(e["link"] for e in data["entries"]), [
+            "agents/claude-plugins-official/plugin-dev/skill-reviewer.md", "agents/ecc/code-reviewer.md",
+            "ecc/review", "knowledge-work-plugins/sales/call-prep"])
+        pool.refresh(data)
+        self.assertTrue((pool.POOL / "knowledge-work-plugins/sales/call-prep/SKILL.md").is_file())
+        # Two upstream names that would share one folder stop the catalog; neither overwrites the other.
+        self.write("ecc", "skills/review_/SKILL.md", "# Same name once cleaned")
+        with self.assertRaisesRegex(ValueError, "collision"):
+            pool.source_catalog()
+
     def test_scanner_annotation_is_exact_source_bound_and_keeps_both_hashes(self):
         import hashlib
         source_hash = pool.digest(self.agent)
