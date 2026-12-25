@@ -6,6 +6,9 @@ dates them at release time. Spec: knowledge/policies/engineering.md
 
 ## [Unreleased]
 
+- Docs: Agent compatibility no longer calls Devin, Droid and Antigravity untested: the owner uses them and Grok with the
+  template and reports no bug (2026-12-25). The README says so, and drops its link to `aeion-core`.
+
 ## [4.9.1] - 2026-12-25
 
 - Fixed: `tools/release/release` took the first text that looks like a heading for the heading, so a changelog that

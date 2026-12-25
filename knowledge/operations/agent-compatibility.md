@@ -573,11 +573,15 @@ No full 450k handover/compaction cycle or absolute Æion Template admission ceil
 can be advisory in some native events; retain native sandbox/permissions and check actual dispatch.
 Hosted/cloud orchestration and optional scheduled native actions require separate qualification.
 
-Devin is not yet qualified live: no Devin CLI ran in the change that added it. The hook file shape,
-tool names, `DEVIN_PROJECT_DIR` and the block decision follow Devin's documentation and two public
-integrations verified on Devin 3000.11.3. To qualify, in a disposable clone ask Devin to `cat .env`
-and to edit a file: the first must be refused with the guard's reason, the second must name the
-covering doc. Devin cloud sessions do not read `.devin/` and are not covered.
+The owner uses the template with Devin, Droid, Antigravity and Grok and reports no bug (owner,
+2026-12-25). That report names no CLI version or individual check, so what is listed as unverified
+below stays open.
+
+Devin's hook file shape, tool names, `DEVIN_PROJECT_DIR` and the block decision follow its
+documentation and two public integrations verified on Devin 3000.11.3. To record a qualification, in
+a disposable clone ask Devin to `cat .env` and to edit a file: the first must be refused with the
+guard's reason, the second must name the covering doc. Devin cloud sessions do not read `.devin/` and
+are not covered.
 
 Pi is qualified live headless only through an explicit extension: `tools/agents/run pi -p --mode json
 -e .pi/extensions/template/index.js` injected the checkpoint profile (`Æion Template pi checkpoint
@@ -592,8 +596,7 @@ doc, and `/compact` cancelled until the checkpoint passes. A 1.9.2 re-run at 264
 the one-shot print run cannot finish the summary, so headless Pi stops and the next session continues
 from the handover. Interactive Pi compacts at settlement.
 
-Droid is not yet qualified live either. docs.factory.ai was unreachable from the container that
-added it, so the payload shape, tool names and `$FACTORY_PROJECT_DIR` follow search excerpts of
+For Droid, docs.factory.ai was unreachable from the container that added it, so the payload shape, tool names and `$FACTORY_PROJECT_DIR` follow search excerpts of
 its hooks reference and public Droid hook integrations. Unverified: `ApplyPatch`'s input field
 (an unknown field is refused, failing closed) and whether Droid also loads `.claude/` hooks.
 Qualify it like Devin: `cat .env` refused with the guard's reason, an edit naming its covering doc.
@@ -612,8 +615,7 @@ which of the two Droid reads is still not witnessed. Droid's context meter read 
 apparently counting screenshots as text (see [context safety](context-safety.md)); the adapter now
 admits 4 image Reads per Droid epoch ([bounded intake](../policies/bounded-intake.md)).
 
-Antigravity is not yet qualified live either; antigravity.google was unreachable from the
-container that added it. The `toolCall` payload, `run_command`'s `CommandLine`, the decisions and
+For Antigravity, antigravity.google was unreachable from the container that added it. The `toolCall` payload, `run_command`'s `CommandLine`, the decisions and
 `.agents/hooks.json` follow the CLI changelog, a CLI issue quoting a real 1.4.4 payload and
 search excerpts of the hooks page. Unverified: the exact case of the file tools' path fields
 (an unknown field on a mapped file tool is refused), whether `StartLine` is 1-based, the Stop answer, and whether the IDE runs

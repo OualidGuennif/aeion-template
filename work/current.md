@@ -15,13 +15,6 @@ moving entries and counts the waiting ones by the age of their heading line.
 - Blocker: needs Docker or Python 3.14 and the owner's yes.
 - Evidence: knowledge/components/framework-mode.md (acceptance checks)
 
-## Grok adapter — ACTIVE
-- Owner decision: 2026-11-06, release the Grok adapter as 2.1.1. This replaces the same-day decision to keep it on a local `grok` branch.
-- State: guards run from `.grok/hooks/template.json`. The Claude budget hook ignores a Grok envelope and a transcript named `updates.jsonl` or `chat_history.jsonl`. The context size is `signals.json` `contextTokensUsed`. The path guard accepts `target_file` and `target_directory`. Not live-qualified.
-- Next: after the 2.1.1 release, qualify a live Grok session (`cat .env` refused, an edit names its doc, a new session stays RUNNING) (who: owner).
-- Blocker: none.
-- Evidence: knowledge/operations/agent-compatibility.md; knowledge/operations/context-safety.md; .claude/hooks/test_hooks.py; tools/context/tests/test_budget.py
-
 ## Connector drift check across all harnesses — ACTIVE
 - Owner decision: 2026-11-01, a stale or hand-edited connector must fail a check, not a session; a branch (`main`/`develop`) verifies too, and an adopted project gets an update path that keeps its own content.
 - State: shipped through 1.9.1: `tools/agents/adapter-check` (any `--ref`), `tools/agents/dsh-install` and the dsh compaction fixes. 2026-11-03 (owner: smarter updates): `tools/agents/template-update` finds the baseline (`.aeion-template` or tag inference), updates every changed template file three-way, prints notes, MAJOR and migrations; live v1.9.4 → v2.0.0 update passed adapter-check and the project's tests.
@@ -36,12 +29,12 @@ moving entries and counts the waiting ones by the age of their heading line.
 - Blocker: one harness measured, so no across-harness comparison is possible yet.
 - Evidence: knowledge/operations/evals.md; tools/evals/results.jsonl
 
-## Live Devin, Droid, Antigravity and Pi hook qualification — WAITING-OWNER
-- Owner decision: 2026-10-27, support Devin, Droid and Antigravity; 2026-10-28, Pi 1.4.0; adapters use documented, not live-run, payloads.
-- State: Devin merged in #12, Droid in #13, Antigravity in task/antigravity, Pi on develop. Pi guards ran live headless on 2026-11-01. 1.9.2 fixed Pi's headless crash at the former 250k threshold (clean stop); `tools/agents/run pi rpc` then compacted and resumed live at 288,668 tokens (2026-11-02), so headless auto-compaction is available through the RPC runner while print mode keeps the clean stop; dsh headless and OpenCode 2.2.0 compacted live at 250k/272k (former threshold) with verified receipts.
-- Next: run the remaining qualification steps with Devin CLI, Droid and agy (who: owner); Pi's remaining item is a live TUI settlement-compaction test (the RPC path is qualified).
-- Blocker: Devin/Droid/Antigravity CLIs are not in the agent's container; Pi print mode cannot compact (the clean stop ships, the RPC runner is the headless path).
-- Evidence: knowledge/operations/agent-compatibility.md; .pi/README.md; .opencode/README.md; tools/agents/pi-rpc
+## Live Pi TUI compaction — WAITING-OWNER
+- Owner decision: 2026-10-28, support Pi 1.4.0; 2026-12-25, Devin, Droid, Antigravity and Grok work in the owner's own use, so their live runs are no longer pending.
+- State: Pi guards ran live headless (2026-11-01); `tools/agents/run pi rpc` compacted and resumed live at 288,668 tokens (2026-11-02). Print mode keeps the clean stop.
+- Next: a live settlement-compaction test in the Pi TUI (who: owner).
+- Blocker: none.
+- Evidence: knowledge/operations/agent-compatibility.md; .pi/README.md; tools/agents/pi-rpc
 
 ## Native strict context admission — BLOCKED
 - Owner decision: 2026-10-26, attempt native 300k qualification using paid OpenCode Go DeepSeek V4.1 Flash.

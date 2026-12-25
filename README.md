@@ -57,6 +57,9 @@ its hooks when your agent asks.
 | Google Antigravity | `antigravity` | `.agents/hooks.json` |
 | Grok | `grok` | `.grok/hooks/` |
 
+The maintainer has used the template with all nine. What differs from one agent to the next is in
+[Agent compatibility](knowledge/operations/agent-compatibility.md).
+
 To check that the hooks are loaded, ask the agent to run `cat .env`: it must be refused. The
 [first-run setup per agent](knowledge/operations/getting-started.md#prepare-your-agent) covers the
 rest.
@@ -251,7 +254,6 @@ Until the agent has read both in the current session, and again after a compacti
 | --- | --- |
 | [aeion-framework](https://github.com/OualidGuennif/aeion-framework) | The method: AxiomSpec, a format for writing down what a product must do in one `spec.json` that a program can check |
 | aeion-template (this one) | Makes the method executable in your repository; [framework mode](knowledge/components/framework-mode.md) connects the two |
-| [aeion-core](https://github.com/OualidGuennif/aeion-core) | Still being built: a local web app that takes a feature from brainstorm to a checked specification |
 
 Æion Template works on its own. Optional [Æion modules](https://github.com/OualidGuennif/aeion-spaceship/blob/main/docs/modules.md)
 cover security, audit, observability and integration.
