@@ -13,8 +13,10 @@ import os
 import posixpath
 import re
 import shlex
+import subprocess
 import sys
 from pathlib import Path, PurePosixPath
+from foreign_repo import refusal as foreign_refusal
 from loop_rules import loop_refusal, read_only_refusal
 from secret_names import (brace_variants, inside_git, is_secret, joined_stores, named_secrets, named_stores,
                           secret_store, secret_under, shell_pattern)
@@ -1150,4 +1152,12 @@ try:
              + INTAKE_REASON.removeprefix("bounded intake: "))
 except (OSError, TypeError, RecursionError):
     deny("the dump size could not be verified; " + INTAKE_REASON)
+
+# Code somebody else wrote: a person agrees first, unless repo-check read this commit.
+try:
+    foreign = foreign_refusal(without_written_text(command), loop_commands(command), bases, Path(__file__).resolve().parents[2])
+except (OSError, ValueError, RecursionError, subprocess.SubprocessError):
+    foreign = "it could not be checked whether it runs another project's code"
+if foreign:
+    ask(f"Untrusted code: {foreign} (knowledge/policies/untrusted-repositories.md).")
 sys.exit(0)
