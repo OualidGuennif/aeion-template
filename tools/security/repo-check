@@ -69,6 +69,9 @@ TEXT = re.compile(r"^(?:exec|eval|marshal\.loads|(?:types\.)?ModuleType|(?:types
 DECODES = re.compile(r"(?:^|\.)(?:b(?:16|32|64|85)decode|a85decode|fromhex|unhexlify|decompress|urlsafe_b64decode)$")
 DOWNLOADS = re.compile(r"(?:^|\.)(?:urlopen|urlretrieve|recv)$|^(?:requests|httpx|aiohttp|session|client)\.(?:get|post|request)$")
 
+# Marks a name set in a class body. It holds a space, so no name in a file can be equal to it.
+IN_CLASS = "class "
+
 
 def dotted(node):
     """`a.b.c` for a name or an attribute chain, else an empty string."""
@@ -108,45 +111,68 @@ def calls_now(body, as_main=False):
 
 
 class Python:
-    """One Python file: what each function calls, what runs at import, and where its names come from."""
+    """One Python file: what each function calls, what runs at import, and what its names may stand for."""
 
     def __init__(self, path, data):
         self.path, self.module = path, path.parent.name if path.stem == "__init__" else path.stem
         # Bytes, so that the file's own `coding:` line is followed, as Python follows it.
         tree = ast.parse(data)
-        self.names, self.functions, self.sources = {}, {}, set()
+        self.names, self.stars, self.functions, self.sources = {}, set(), {}, set()
         for node in ast.walk(tree):
             if isinstance(node, ast.Import):
                 for alias in node.names:
                     self.sources.add(alias.name)
-                    self.names[alias.asname or alias.name.split(".")[0]] = alias.name if alias.asname else alias.name.split(".")[0]
+                    whole = alias.name if alias.asname else alias.name.split(".")[0]
+                    self.names.setdefault(alias.asname or whole, set()).add(whole)
             elif isinstance(node, ast.ImportFrom):
+                # `from . import x` reads the folder the file is in, `from .. import x` the one above.
+                module = node.module or path.parents[min(node.level, len(path.parents)) - 1].name
                 for alias in node.names:
                     self.sources.add(f"{node.module or ''}.{alias.name}")
-                    self.names[alias.asname or alias.name] = f"{node.module}.{alias.name}" if node.module else alias.name
+                    if alias.name == "*":
+                        self.stars.add(module)
+                    else:
+                        self.names.setdefault(alias.asname or alias.name, set()).add(f"{module}.{alias.name}")
         # An installer runs setup.py as the main program, and a file that sets __name__ makes its own import look like one.
         as_main = path.name == "setup.py" or "__name__" in self.names or any(
             isinstance(node, ast.Name) and node.id == "__name__" and isinstance(node.ctx, ast.Store) for node in ast.walk(tree))
+        # An imported or assigned name counts as a function that calls what it stands for: another file may import it
+        # from here. Functions of one name count together, because which one a call reaches is not known.
+        for name, targets in self.names.items():
+            self.functions.setdefault(name, set()).update(targets)
+        in_class = {id(part) for node in ast.walk(tree) if isinstance(node, ast.ClassDef) for part in node.body}
         for node in ast.walk(tree):
+            # What a class sets is a name in its own body only, never in a function or another file.
+            prefix = IN_CLASS if id(node) in in_class else ""
             if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
-                # Two functions of one name count together: which one a call reaches is not known here.
-                self.functions.setdefault(node.name, set()).update(self.full(call) for call in calls_now(node.body, as_main))
-        self.at_import = [(call.lineno, self.full(call)) for call in calls_now(tree.body, as_main)]
-        self.calls = {self.full(node) for node in ast.walk(tree) if isinstance(node, ast.Call)}
+                calls = (self.meanings(call.func) for call in calls_now(node.body, as_main))
+                self.functions.setdefault(prefix + node.name, set()).update(*calls)
+            elif isinstance(node, (ast.Assign, ast.AnnAssign, ast.NamedExpr)):
+                for target in getattr(node, "targets", None) or [node.target]:
+                    if isinstance(target, ast.Name):
+                        self.functions.setdefault(prefix + target.id, set()).update(self.meanings(node.value))
+        self.at_import = [(call.lineno, self.meanings(call.func)) for call in calls_now(tree.body, as_main)]
+        self.calls = set().union(*(self.meanings(node.func) for node in ast.walk(tree) if isinstance(node, ast.Call)))
         self.bytes_list = any(isinstance(node, (ast.List, ast.Tuple)) and len(node.elts) >= 1024
                               and all(isinstance(e, ast.Constant) and isinstance(e.value, int) for e in node.elts)
                               for node in ast.walk(tree))
 
-    def full(self, call):
-        """The called name with its import written out: `run` after `from subprocess import run` is subprocess.run."""
-        name = dotted(call.func)
+    def meanings(self, node):
+        """All a name may stand for: `run` is itself, and subprocess.run if any line has `from subprocess import run`.
+
+        Which import holds at a line depends on scope and order, so each one in the file counts: a harmless import in
+        some function must not hide the module's own.
+        """
+        name = dotted(node)
         head, _, rest = name.partition(".")
-        head = self.names.get(head, head)
-        return f"{head}.{rest}" if rest else head
+        heads = {head, *self.names.get(head, ()), *(f"{module}.{head}" for module in self.stars)}
+        return {f"{head}.{rest}" if rest else head for head in heads} if name else set()
 
     def key(self, name):
-        """The function of this repository a call may reach: (module, function)."""
+        """The function of this repository a call may reach, (module, function), or None for a name this file never sets."""
         head, _, last = name.rpartition(".")
+        if not head and last not in self.functions:
+            return None
         return (head.rpartition(".")[2] if head else self.module, last)
 
 
@@ -155,13 +181,16 @@ def runs_at_import(files):
     running = {(f.module, name) for f in files for name, calls in f.functions.items() if any(RUNS.match(c) for c in calls)}
     grown = True
     while grown:
-        more = {(f.module, name) for f in files for name, calls in f.functions.items()
-                if any(f.key(c) in running for c in calls)} - running
+        more = {(f.module, name) for f in files for name, calls in f.functions.items() if any(f.key(c) in running for c in calls)}
+        # `from .x import *` passes on every name of x.
+        more |= {(f.module, name) for f in files for star in f.stars
+                 for module, name in running if module == star.rpartition(".")[2]}
+        more -= running
         running |= more
         grown = bool(more)
     for file in files:
-        for line, name in file.at_import:
-            if RUNS.match(name) or file.key(name) in running:
+        for line, names in file.at_import:
+            if any(RUNS.match(name) or {file.key(name), (file.module, IN_CLASS + name)} & running for name in names):
                 yield file, line
 
 

@@ -9,7 +9,7 @@ generated:
   at: 2026-12-25
 verified:
   - at: 2026-12-25
-    what: "test_repo_check.py: 26 passed, with inert traps that are never run. On copies of six of the owner's repositories it stops on 0 to 11 files each: agent hooks, launchers and setup scripts. The guard's fingerprint takes 0.3 s on 49,000 files."
+    what: "test_repo_check.py: 28 passed, with inert traps that are never run. On copies of six of the owner's repositories it stops on 0 to 11 files each: agent hooks, launchers and setup scripts. The guard's fingerprint takes 0.3 s on 49,000 files."
 sources:
   - resource: ../../tools/security/repo-check
     title: "The check: it reads a folder and runs nothing"
@@ -83,6 +83,8 @@ Reading (`git log`, `grep`, `ls`) never asks.
 - What appears after the check in the folders an install or a run fills (`node_modules`, `.venv`, `__pycache__`:
   `SKIPPED` in `project_files.py`) does not ask again, unless the commit carries it. Read a patch before applying it.
 - The guard knows a list of programs (`RUNNERS`). One outside it, started by name, does not ask.
-- A call through an object or a second name (`Client().run()`, `go = os.system`) is not followed at import.
+- A call through an object (`Client().run()`) or a function found or handed over at run time (`getattr(os, name)`, an
+  argument) is not followed at import.
+- A name with several imports or assignments in a file counts as all of them, so some STOP may be harmless.
 - Published packages (npm, PyPI) are not read: the lockfile, the 14-day wait and OSV-Scanner cover those.
 - The guard reads one command at a time. A script written first and run later is not judged by what it does.

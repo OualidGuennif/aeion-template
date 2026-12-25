@@ -82,6 +82,39 @@ class Traps(Repo):
         self.write("setup.py", f"import subprocess\nif __name__ == '__main__':\n    {run}\n")
         self.stops("as soon as it is imported", "setup.py")
 
+    def test_every_meaning_of_a_name_counts(self):
+        elsewhere = "def g():\n    from json import {0}\n\n\n"
+        go = "import os\n\n\ndef go():\n    os.system('x')\n"
+        for name, files in {
+                "hidden_import": {"__init__": "from subprocess import run\n" + elsewhere.format("run")
+                                              + "def f(a=run(['x'])):\n    pass\n"},
+                "hidden_module": {"__init__": "import subprocess\n" + elsewhere.format("x as subprocess")
+                                              + "subprocess.run(['x'])\n"},
+                "hidden_builtin": {"__init__": elsewhere.format("exec") + "exec('1')\n"},
+                "hidden_function": {"__init__": go + elsewhere.format("go") + "go()\n"},
+                "star": {"__init__": "from subprocess import *\nrun(['x'])\n"},
+                "star_of_a_file": {"__init__": "from .fs import *\ngo()\n", "fs": go},
+                "in_a_class": {"__init__": "import os\n\n\nclass C:\n    def go():\n        os.system('x')\n    go()\n"},
+                "assigned": {"__init__": "import os\ngo: object = os.system\nrun = go\nrun('x')\n"},
+                "passed_on": {"__init__": "from .fs import go\ngo(['x'])\n", "fs": "from subprocess import run as go\n"},
+                "passed_on_twice": {"__init__": "from .q import go\ngo()\n", "q/__init__": "from .fs import *\n", "q/fs": go},
+                "from_the_package": {"x": "from . import go\ngo()\n", "__init__": go}}.items():
+            with self.subTest(name):
+                for file, text in files.items():
+                    self.write(f"{name}/{file}.py", text)
+                self.stops("as soon as it is imported", f"{name}/{next(iter(files))}.py")
+                shutil.rmtree(self.repo / name)
+
+    def test_a_name_of_another_file_does_not_count(self):
+        # Two files named utils, and a method with the name of a built-in function that the other file calls.
+        self.write("a/__init__.py", "from .utils import *\n")
+        self.write("a/utils.py", "import subprocess\n\n\nclass Lock:\n    def __enter__(self):\n        subprocess.run(['x'])\n\n"
+                                 "    open = __enter__\n\n\ndef read(name):\n    return open(name).read()\n")
+        self.write("b/utils.py", "def read(name):\n    return open(name).read()\n")
+        self.write("b/__init__.py", "from .utils import read\nfrom json import loads\nTEXT = loads(read('x'))\n")
+        code, out = self.check()
+        self.assertEqual(0, code, out)
+
     def test_what_runs_only_as_the_main_program_is_not_stopped(self):
         self.write("p/__init__.py", "import subprocess, sys\n\n\ndef f(a=len('x')):\n    subprocess.run(['x'])\n\n\n"
                                     "if '__main__' == __name__ and sys.argv:\n    f()\n")
