@@ -6,6 +6,8 @@ dates them at release time. Spec: knowledge/policies/engineering.md
 
 ## [Unreleased]
 
+## [5.0.1] - 2026-12-25
+
 - Docs: the README drops its link to the Æion modules, which visitors could not open.
 
 ## [5.0.0] - 2026-12-25
