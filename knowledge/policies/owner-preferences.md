@@ -44,6 +44,8 @@ under its heading: `- <preference> (<source>, YYYY-MM-DD)`.
   for necessary user decisions and concise final results (chat, 2026-10-29).
 - `work/current.md` is never committed; every clone gets its own, created and checked at session start
   (chat, 2026-12-25)
+- The key docs (AGENTS.md, engineering, security, these preferences) are hooked at the right moments, above all after a
+  compaction and before "done", in every mode; ask once, never force; no mandatory review (chat, 2026-12-25)
 - GitHub release notes carry the changelog lines only, with no "Generated with Claude Code" line
   (chat, 2026-11-04)
 

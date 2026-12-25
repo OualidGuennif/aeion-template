@@ -7,10 +7,10 @@ generated:
   by: aeion-template/4.0
   at: 2026-11-12
 verified:
+  - at: 2026-12-25
+    what: ".claude/hooks/test_hooks.py: 1484 passed; tools/agents/tests/test_hooks.py: 102 tests OK; key docs asked once per context; live Claude Code session: the session start named them after a compaction"
   - at: 2026-12-22
     what: "tools/framework/tests/test_axiom_api.py: 24 passed; organization-mode current refusals, unheld pinned snapshot 404s (including opaque gateway 404s), and invalid snapshots fail closed, while definite node NOT_FOUND stays editable"
-  - at: 2026-11-12
-    what: "tools/framework/tests/test_axiom_api.py: 16 passed; shell reads load briefs, retain unserved refusals and share the eight-ID cap"
   - at: 2026-11-23
     what: "tools/agents/tests/test_hooks.py: 71 passed; live Droid session in enforce: docs read inside Script opened an edit of tools/context/budget.py"
 sources:
@@ -41,6 +41,7 @@ asks for the reading before it, when the doc can still shape the change.
 | `tools/knowledge/doc-links --for FILE` | the docs covering an existing file: its `Spec:` header and the docs naming it, or a folder holding it, in `sources` | knowledge/ and the code | each gated edit |
 | a Write's `content` | `Spec: knowledge/<doc>.md` in its first 30 lines, for a file that does not exist yet | the agent | each Write |
 | `<tmp>/claude-doc-read-<session>` | the docs this session read or wrote | this hook | each event |
+| `<tmp>/claude-doc-{asked,closing,reset,started}-<session>` | the key docs asked for, the stop's question asked, a context that was reset, when the session started | this hook and `sign-off.py` | each event |
 | `.aeion/settings.json` `doc_gate` | `enforce` (default), `warn` or `off` ([framework mode](framework-mode.md)) | the owner | each event |
 | the file's `@req` IDs, framework mode only | the requirements whose briefs must have loaded (`axiom:<ID>` in the read set), from `AEION_FRAMEWORK_SNAPSHOT`, `framework_snapshot`, or `current` | the code; the aeion-framework service | each gated edit; each native or shell read of the file loads them |
 
@@ -61,7 +62,8 @@ asks for the reading before it, when the doc can still shape the change.
   the adapter records a Read, a shell read or a `.md` write once every guard let the call through. That
   record (`docs_only`) remembers docs only: no framework brief loads and no warn line is written, since
   the call has not run yet.
-- **PreToolUse Edit, MultiEdit, Write, NotebookEdit** (`apply_patch` through the adapter, once per path).
+- **PreToolUse Edit, MultiEdit, Write, NotebookEdit** (`apply_patch` through the adapter, once per path), and
+  **ExitPlanMode** in Claude Code, for the key docs only.
 
 ## Outputs
 
@@ -72,6 +74,16 @@ asks for the reading before it, when the doc can still shape the change.
 - `warn`: the edit goes through; after it, one line of context per file and session names the unread
   docs.
 - `off`: silent.
+- **Key docs**, which hold for any code whatever file is edited (owner, 2026-12-25): `engineering.md` and
+  `owner-preferences.md`; `AGENTS.md` too after a compaction, a resume or a clear, since every harness loads it
+  when a session starts; `security.md` when the path suggests a boundary (`auth`, `token`, `payment`, ...). The
+  first code edit of a context, a new or uncovered file included, is refused once and names the unread ones; the
+  next try goes through whether they were read or not. In Claude Code, presenting a plan (`ExitPlanMode`) asks the
+  same way. `warn` names them after the edit. The lists are in `aeion_settings.py`.
+- **At the stop**, in local and team mode, `sign-off.py` names the key docs still unread when code changed. In local
+  mode it asks once per context, and only when a key doc is unread or `CHANGELOG.md` has no line. It looks at the
+  code this session changed: what the edit hooks logged, and uncommitted files saved since the session started, so a
+  shell edit is seen until it is committed and the owner's older uncommitted work is left alone.
 - Never gated: a file outside the project, `knowledge/`, `work/`, any `.md` file, and a file no doc
   covers.
 - `enforce` refuses when the coverage cannot be listed (`doc-links` missing, failing or slower than two
@@ -84,12 +96,15 @@ asks for the reading before it, when the doc can still shape the change.
 3. Docs, `knowledge/` and `work/` are never gated, so writing the spec first is always possible.
 4. `warn` and `off` never refuse.
 5. Every harness can satisfy the gate: each reports its read tool or its shell to the adapter.
+6. A key doc is asked for once per context: it never holds an edit or a plan twice, nor a stop in local mode. The
+   team flow's list repeats what is still true after new work, as it does for its other findings.
 
 | Invariant | Test |
 | --- | --- |
 | 1, 3, 4 | `.claude/hooks/test_hooks.py` (`doc gate` cases) |
 | 2 | `.claude/hooks/test_hooks.py` (`doc gate forgets at session start`) |
 | 5 | `tools/agents/tests/test_hooks.py` (the gate through the adapter: Read, shell read, apply_patch; `test_droid_reads_open_the_doc_gate_without_a_post_tool_use`) |
+| 6 | `.claude/hooks/test_hooks.py` (`key docs`, `sign-off: local mode` and `session-start names the key docs` cases); `tools/agents/tests/test_hooks.py` (`test_the_key_docs_are_asked_once_through_the_adapter_and_at_a_local_stop`) |
 | 5, framework mode | `tools/framework/tests/test_axiom_api.py` (`test_shell_reads_load_briefs_before_an_edit`, `test_shell_reads_keep_unserved_requirements_closed`, `test_a_shell_read_shares_the_brief_budget_across_files`, `test_a_read_recorded_before_it_runs_loads_no_brief`, `test_org_mode_current_refusal_keeps_the_file_closed`, `test_pinned_snapshot_loads_briefs_and_opens_the_gate`) |
 
 ## Determinism

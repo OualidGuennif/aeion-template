@@ -63,7 +63,7 @@
         ]
       },
       {
-        "matcher": "Edit|MultiEdit|Write|NotebookEdit",
+        "matcher": "Edit|MultiEdit|Write|NotebookEdit|ExitPlanMode",
         "hooks": [
           {
             "type": "command",

@@ -9,13 +9,14 @@ PreToolUse    in enforce mode, refuses an Edit, MultiEdit, Write or NotebookEdit
               docs (tools/knowledge/doc-links --for, or the Spec: header a new file carries) were not all read.
 Framework mode adds the specification: reading a code file loads the briefs of its @req IDs from
 aeion-framework, and the gate waits for them as it waits for a doc (knowledge/components/framework-mode.md).
+The key docs (aeion_settings.KEY_DOCS), which hold for any code, are asked for once per context, at the first code
+edit or plan: that call is refused once, and the next one goes through whether they were read or not.
 Docs, knowledge/ and work/ are never gated. Exit 2 refuses; exit 0 allows."""
 import json
 import re
 import shlex
 import subprocess
 import sys
-import tempfile
 import time
 from pathlib import Path
 
@@ -24,6 +25,8 @@ sys.path.insert(0, str(ROOT / ".claude/hooks"))
 import aeion_settings  # noqa: E402
 
 EDITS = {"Edit", "MultiEdit", "Write", "NotebookEdit"}
+# Claude Code's call that shows the owner a finished plan; the other harnesses have none.
+PLAN = "ExitPlanMode"
 # Shell programs whose file arguments are read: a harness without a Read tool reads through these.
 READERS = {"cat", "head", "tail", "sed", "less", "more", "bat", "nl"}
 OPERATORS = set("();&|<>")
@@ -43,15 +46,7 @@ def deny(reason):
     sys.exit(2)
 
 
-def state(session, kind):
-    return Path(tempfile.gettempdir()) / f"claude-doc-{kind}-{session}"
-
-
-def remembered(session, kind):
-    try:
-        return set(state(session, kind).read_text(encoding="utf-8").splitlines())
-    except OSError:
-        return set()
+state, remembered = aeion_settings.doc_log, aeion_settings.doc_lines
 
 
 def remember(session, kind, paths):
@@ -210,6 +205,14 @@ def owed(rel, data, tool, session):
             [rid for rid in ids if f"axiom:{rid}" not in read])
 
 
+def ask_once(session, paths):
+    """The key docs still to ask for in this context; each is asked for once, so an agent is never held on them."""
+    asked = remembered(session, "asked")
+    docs = [doc for doc in aeion_settings.key_docs_owed(ROOT, session, paths) if doc not in asked]
+    remember(session, "asked", docs)
+    return docs
+
+
 def describe(rel, docs, ids):
     """What the agent reads before editing rel."""
     parts = []
@@ -237,9 +240,13 @@ base = Path(event["cwd"]) if isinstance(event.get("cwd"), str) and event["cwd"] 
 # A compacted, resumed or cleared context no longer holds what was read. A startup is a new session
 # with nothing remembered yet, and OpenCode sends one before every prompt, which must not empty the set.
 if name == "SessionStart":
+    # When this session began: the sign-off tells its work from what was already uncommitted.
+    if valid and not state(session, "started").exists():
+        remember(session, "started", ["started"])
     if valid and event.get("source") != "startup":
-        for kind in ("read", "warned"):
+        for kind in ("read", "warned", "asked", "closing"):
             state(session, kind).unlink(missing_ok=True)
+        remember(session, "reset", ["reset"])
     sys.exit(0)
 
 if name == "PostToolUse" and valid:
@@ -279,15 +286,22 @@ if name == "PostToolUse" and valid:
             remember(session, "read", [rel])
         elif rel and not before and gated(rel) and aeion_settings.doc_gate(ROOT)[0] == "warn" and rel not in remembered(session, "warned"):
             docs, ids = owed(rel, data, tool, session)
-            if docs or ids:
+            key = [doc for doc in ask_once(session, [rel]) if doc not in (docs or [])]
+            if docs or ids or key:
                 remember(session, "warned", [rel])
-                context = (f"Doc gate (warn): {rel} was edited first; now {describe(rel, docs, ids)}, and check "
-                           "the edit against them.")
+                general = f"read {', '.join(key)} (they hold for any code)" if key else ""
+                reads = " and ".join(part for part in (describe(rel, docs, ids), general) if part)
+                context = f"Doc gate (warn): {rel} was edited first; now {reads}, and check the edit against them."
     if context:
         print(json.dumps({"hookSpecificOutput": {"hookEventName": "PostToolUse", "additionalContext": context}}))
     sys.exit(0)
 
-if name != "PreToolUse" or tool not in EDITS or aeion_settings.doc_gate(ROOT)[0] != "enforce":
+if name != "PreToolUse" or tool not in EDITS | {PLAN} or aeion_settings.doc_gate(ROOT)[0] != "enforce":
+    sys.exit(0)
+if tool == PLAN:
+    if valid and (key := ask_once(session, [])):
+        deny(f"Doc gate: a plan follows the project's rules. Read {', '.join(key)}, fix the plan if they change it, then "
+             f"present it again. Asked once per context. {SWITCH}")
     sys.exit(0)
 rel = inside(edited(data), base)
 if rel is None or not gated(rel):
@@ -299,5 +313,10 @@ if docs is None:
 if (docs or ids) and not valid:
     deny(f"Doc gate: {rel} needs reads first, and this event has no valid session to remember them in. {SWITCH}")
 if docs or ids:
-    deny(f"Doc gate: before editing {rel}, {describe(rel, docs, ids)}; then edit again. {SWITCH}")
+    key = [doc for doc in ask_once(session, [rel]) if doc not in docs]
+    also = f" Read {', '.join(key)} too: they hold for any code, and are asked for once." if key else ""
+    deny(f"Doc gate: before editing {rel}, {describe(rel, docs, ids)}; then edit again.{also} {SWITCH}")
+if valid and (key := ask_once(session, [rel])):
+    deny(f"Doc gate: before the first code edit of this context, read {', '.join(key)}: they hold for any code. Then edit "
+         f"again; this is asked once and does not hold you. {SWITCH}")
 sys.exit(0)

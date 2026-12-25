@@ -111,6 +111,11 @@ settings_line = f"doc gate: {gate}" + (f" ({gate_problem})" if gate_problem else
 if prof == "factory" or prof_problem:
     settings_line += f"; profile: {prof}" + (f" ({prof_problem})" if prof_problem else "")
 lines.append(settings_line)
+# After a compaction the rules are a summary at best. AGENTS.md first: it holds for answers and plans, not only edits.
+if isinstance(event, dict) and event.get("source") in ("compact", "resume", "clear") and gate != "off":
+    key = [doc for doc in aeion_settings.KEY_DOCS if (ROOT / doc).is_file()]
+    lines.append(f"context reset ({event['source']}): read AGENTS.md again now"
+                 + (f", and {', '.join(key)} before the next code edit or plan" if key else ""))
 if prof == "factory":
     skills = aeion_settings.skill_set(ROOT, "factory")
     muted = ", ".join(skills["muted"]) or "none"

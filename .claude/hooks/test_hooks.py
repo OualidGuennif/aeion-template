@@ -1116,7 +1116,7 @@ expect("sign-off: a spaced accented path is checked", special_result, 0, '"decis
 if special not in json.loads(special_result.stdout or "{}").get("reason", ""):
     failures.append("sign-off lost a spaced accented path")
 
-# Local mode, the default, skips the sign-off reminder for the same change; only the team flow blocks.
+# Local mode, the default, skips the team's checks for the same change and asks one question of its own.
 for session in ("team", "include", "unset", "local"):
     with (Path(tempfile.gettempdir()) / f"claude-edited-{session}-{RUN}").open("a") as f:
         f.write("src/a.ts\n")
@@ -1128,16 +1128,73 @@ included.write_text("[aeion]\n\tmode = team\n")
 subprocess.run(git + ["config", "include.path", str(included)], cwd=tmp, capture_output=True, check=True)
 for session, name in (("include", "an included team mode stays local"), ("unset", "an unset mode is local")):
     result = stop(session)
-    expect(f"sign-off: {name}", result, 0)
-    if '"block"' in result.stdout:
-        failures.append(f"sign-off blocked: {name}")
+    expect(f"sign-off: {name}", result, 0, "Before you say it is done (1 code file(s) changed)")
+    if "Sign-off before stopping" in result.stdout or "knowledge/components/x.md" in result.stdout:
+        failures.append(f"sign-off ran the team's checks: {name}")
 subprocess.run(git + ["config", "--unset", "include.path"], cwd=tmp, capture_output=True, check=True)
 shutil.rmtree(included.parent)
 subprocess.run(git + ["config", "aeion.mode", "local"], cwd=tmp, capture_output=True, check=True)
-local_result = stop("local")
-expect("sign-off: local mode passes", local_result, 0)
-if '"block"' in local_result.stdout:
-    failures.append("sign-off blocked in local mode")
+expect("sign-off: local mode names a missing changelog line", stop("local"), 0, "CHANGELOG.md has no line for this change")
+
+
+def silent(label, result):
+    """A stop that lets the agent finish: nothing on stdout."""
+    expect(f"sign-off: {label}", result, 0)
+    if result.stdout.strip():
+        failures.append(f"sign-off spoke when it should not: {label}: {result.stdout!r}")
+
+
+def doc_state(session, kind, text=None):
+    """A session's doc-gate memory, as doc-gate.py leaves it."""
+    path = aeion_settings.doc_log(f"{session}-{RUN}", kind)
+    if text is not None:
+        path.write_text(text, encoding="utf-8")
+    return path
+
+
+silent("local mode asks once per context", stop("local"))
+silent("local mode leaves a session that changed nothing alone", stop("local-idle"))
+# What was uncommitted before the session is the owner's; what a script saved during it is the session's.
+os.utime(tmp / "src/a.ts", (time.time() - 3600,) * 2)
+os.utime(tmp / special, (time.time() - 3600,) * 2)
+os.utime(tmp / "src/Screen.tsx", (time.time() - 3600,) * 2)
+os.utime(doc_state("local-shell", "started", "started\n"), (time.time() - 60,) * 2)
+os.utime(tmp / "CHANGELOG.md", (time.time() - 3600,) * 2)
+silent("local mode leaves the owner's older uncommitted work alone", stop("local-shell"))
+(tmp / "src/generated.ts").write_text("export const g = 1;\n")
+silent("local mode never interrupts a wait", stop("local-shell", fullyIdle=False))
+expect("sign-off: local mode sees a file a script wrote", stop("local-shell"), 0, "(1 code file(s) changed)")
+(tmp / "src/generated.ts").unlink()
+# The key docs: named while unread, and the question is not asked when nothing is missing.
+(tmp / "knowledge/policies").mkdir()
+for name in ("engineering", "owner-preferences", "security"):
+    (tmp / f"knowledge/policies/{name}.md").write_text(f"# {name}\n")
+(tmp / "AGENTS.md").write_text("# Agent instructions\n")
+for session in ("local-docs", "local-read", "local-off", "local-reset"):
+    aeion_settings.edited_log(f"{session}-{RUN}").write_text("src/a.ts\n", encoding="utf-8")
+unread = stop("local-docs")
+expect("sign-off: local mode names the unread key docs", unread, 0,
+       "not read in this context: knowledge/policies/engineering.md, knowledge/policies/owner-preferences.md.")
+doc_state("local-reset", "reset", "reset\n")
+expect("sign-off: AGENTS.md is owed after a compaction", stop("local-reset"), 0, "not read in this context: AGENTS.md, ")
+doc_state("local-read", "read", "".join(f"{doc}\n" for doc in aeion_settings.KEY_DOCS))
+(tmp / "CHANGELOG.md").write_text("# Changelog\n\n## [Unreleased]\n\n- A line.\n")
+silent("local mode says nothing when nothing is missing", stop("local-read"))
+(tmp / ".aeion").mkdir(exist_ok=True)
+(tmp / ".aeion/settings.json").write_text('{"doc_gate": "off"}')
+silent("local mode is silent with the gate off", stop("local-off"))
+(tmp / ".aeion/settings.json").unlink()
+# The team flow names them in its own list.
+subprocess.run(git + ["config", "aeion.mode", "team"], cwd=tmp, capture_output=True, check=True)
+aeion_settings.edited_log(f"team-docs-{RUN}").write_text("src/a.ts\n", encoding="utf-8")
+expect("sign-off: the team flow names the unread key docs", stop("team-docs"), 0,
+       "not read in this context: knowledge/policies/engineering.md, knowledge/policies/owner-preferences.md.")
+subprocess.run(git + ["config", "aeion.mode", "local"], cwd=tmp, capture_output=True, check=True)
+(tmp / "CHANGELOG.md").write_text("# Changelog\n\n## [Unreleased]\n")
+(tmp / "AGENTS.md").unlink()
+shutil.rmtree(tmp / "knowledge/policies")
+for log in Path(tempfile.gettempdir()).glob(f"claude-*-local-*-{RUN}"):
+    log.unlink()
 
 # Factory profile: runs headlessly even without aeion.mode team, skips work/current.md and CHANGELOG.md,
 # still checks doc-links and writes this session's own machine-readable .aeion/sign-off/<session>.json receipt.
@@ -1786,7 +1843,7 @@ shutil.rmtree(parent)
 
 # session-start: at most 25 lines, and it names the flow mode.
 # The mode is read from the repository's local config, so each run gets a throwaway repository.
-def session_start(mode, global_mode=None, git=True, tasks=1, hooks_path=None, files=None, env=None, after=None):
+def session_start(mode, global_mode=None, git=True, tasks=1, hooks_path=None, files=None, env=None, after=None, event=None):
     repo = Path(tempfile.mkdtemp())
     for rel in (".claude/hooks/session-start.py", ".claude/hooks/project_files.py", ".claude/hooks/aeion_settings.py",
                 ".claude/hooks/handovers.py", "tools/repo-health/repo-health"):
@@ -1811,7 +1868,7 @@ def session_start(mode, global_mode=None, git=True, tasks=1, hooks_path=None, fi
     if hooks_path:
         subprocess.run(["git", "config", "core.hooksPath", hooks_path], cwd=repo, capture_output=True, check=True, env=git_env)
     result = subprocess.run([sys.executable, str(repo / ".claude/hooks/session-start.py")], capture_output=True, text=True,
-                            cwd=repo, env=git_env)
+                            cwd=repo, env=git_env, input=json.dumps(event or {}))
     if after:
         after(repo)
     shutil.rmtree(repo)
@@ -1930,6 +1987,16 @@ expect("session-start names the owner's gate", session_start(None, files={".aeio
        0, "doc gate: warn; framework: off")
 expect("session-start fails closed on an unreadable settings file",
        session_start(None, files={".aeion/settings.json": "{"}), 0, "doc gate: enforce (.aeion/settings.json is unreadable")
+# After a compaction the rules are named again, the ones this project has; at a startup or with the gate off, not.
+rules = {doc: "# Rules\n" for doc in aeion_settings.KEY_DOCS}
+expect("session-start names the key docs after a compaction", session_start(None, files=rules, event={"source": "compact"}), 0,
+       f"context reset (compact): read AGENTS.md again now, and {', '.join(aeion_settings.KEY_DOCS)} before the next code edit or plan\n")
+expect("session-start names no key doc the project lacks", session_start(None, event={"source": "resume"}), 0,
+       "context reset (resume): read AGENTS.md again now\n")
+for label, start in (("at a startup", {"files": rules, "event": {"source": "startup"}}),
+                     ("with the gate off", {"files": {**rules, ".aeion/settings.json": '{"doc_gate": "off"}'}, "event": {"source": "compact"}})):
+    if "context reset" in session_start(None, **start).stdout:
+        failures.append(f"session-start asked for the key docs {label}")
 # Built by concatenation so this file is never an annotation itself.
 annotation = "# " + "@req" + " CORE-001\n"
 for git in (True, False):
@@ -2025,11 +2092,82 @@ if result.stdout.strip():
 gate_settings('{"doc_gate": "of"}')
 expect("doc gate enforces on an unknown mode", gate("PreToolUse", "Edit", edit_a), 2)
 (project / ".aeion/settings.json").unlink()
+
+# The key docs hold for any code: asked for once per context at the first code edit or plan, never twice.
+ENGINEERING, OWNER = aeion_settings.KEY_DOCS
+SECURITY = aeion_settings.SECURITY_DOC
+(project / "knowledge/policies").mkdir()
+for rel in (ENGINEERING, OWNER, SECURITY, "AGENTS.md"):
+    (project / rel).write_text("# Rules\n")
+edit_b = {"file_path": str(project / "src/b.py")}
+
+
+def context(reset=False, read=()):
+    """A context that begins now: at a session start, or after a compaction; with the docs it has read."""
+    for kind in ("read", "warned", "asked", "closing", "reset"):
+        aeion_settings.doc_log(gate_session, kind).unlink(missing_ok=True)
+    if reset:
+        run_hook("doc-gate.py", {}, cwd=project, hook_event_name="SessionStart", source="compact", session_id=gate_session)
+    for rel in read:
+        gate("PostToolUse", "Read", {"file_path": str(project / rel)})
+
+
+def named(label, result, wanted, unwanted=()):
+    """A refusal that names every wanted doc and none of the unwanted ones."""
+    expect(f"key docs: {label}", result, 2, stderr_has="Doc gate")
+    if any(doc not in result.stderr for doc in wanted) or any(doc in result.stderr for doc in unwanted):
+        failures.append(f"key docs: {label}: {result.stderr!r}")
+
+
+context()
+named("the first edit of an uncovered file names them", gate("PreToolUse", "Edit", edit_b), (ENGINEERING, OWNER), ("AGENTS.md", SECURITY))
+expect("key docs: the next edit goes through unread", gate("PreToolUse", "Edit", edit_b), 0)
+expect("key docs: a later plan is not held either", gate("PreToolUse", "ExitPlanMode", {"plan": "x"}), 0)
+context()
+named("a new file names them", gate("PreToolUse", "Write", {"file_path": str(project / "src/new.py"), "content": "x\n"}), (ENGINEERING, OWNER))
+context()
+named("a covering doc and the key docs come in one refusal", gate("PreToolUse", "Edit", edit_a), (DOC, ENGINEERING, OWNER))
+gate("PostToolUse", "Read", {"file_path": str(project / DOC)})
+expect("key docs: the covering doc alone holds the edit", gate("PreToolUse", "Edit", edit_a), 0)
+context(read=(ENGINEERING, OWNER))
+expect("key docs: read beforehand, nothing is asked", gate("PreToolUse", "Edit", edit_b), 0)
+named("a sensitive name adds the security policy", gate("PreToolUse", "Edit", {"file_path": str(project / "src/auth_token.py")}), (SECURITY,), (ENGINEERING,))
+expect("key docs: an author is not an authorization", gate("PreToolUse", "Edit", {"file_path": str(project / "src/author.py")}), 0)
+context(reset=True, read=(ENGINEERING, OWNER))
+named("AGENTS.md is asked for after a compaction", gate("PreToolUse", "Edit", edit_b), ("AGENTS.md",), (ENGINEERING, OWNER))
+context(reset=True)
+named("a plan after a compaction names them all", gate("PreToolUse", "ExitPlanMode", {"plan": "x"}), ("AGENTS.md", ENGINEERING, OWNER), (SECURITY,))
+expect("key docs: the plan goes through the second time", gate("PreToolUse", "ExitPlanMode", {"plan": "x"}), 0)
+context()
+expect("key docs: a doc is never held", gate("PreToolUse", "Write", {"file_path": str(project / "notes.md")}), 0)
+expect("key docs: a session that cannot be remembered is not held on them", gate("PreToolUse", "Edit", edit_b, session="../x"), 0)
+expect("key docs: nor is its plan", gate("PreToolUse", "ExitPlanMode", {"plan": "x"}, session="../x"), 0)
+gate_settings('{"doc_gate": "warn"}')
+context()
+expect("key docs: warn lets the edit through", gate("PreToolUse", "Edit", edit_b), 0)
+expect("key docs: warn lets the plan through", gate("PreToolUse", "ExitPlanMode", {"plan": "x"}), 0)
+expect("key docs: warn names them after an uncovered edit", gate("PostToolUse", "Edit", edit_b), 0,
+       stdout_has=f"now read {ENGINEERING}, {OWNER} (they hold for any code)")
+if gate("PostToolUse", "Edit", {"file_path": str(project / "src/c.py")}).stdout.strip():
+    failures.append("key docs: warn named them twice in one context")
+gate_settings('{"doc_gate": "off"}')
+context()
+expect("key docs: off lets the edit through", gate("PreToolUse", "Edit", edit_b), 0)
+if gate("PostToolUse", "Edit", edit_b).stdout.strip():
+    failures.append("key docs: off still named them")
+(project / ".aeion/settings.json").unlink()
+# When the session began is written once: a later start, a compaction included, never moves it.
+begun = aeion_settings.doc_log(gate_session, "started")
+os.utime(begun, (1_000_000_000,) * 2)
+context(reset=True)
+if begun.stat().st_mtime != 1_000_000_000:
+    failures.append("doc gate moved the session's start at a compaction")
+
 # The coverage cannot be listed: enforce refuses, as uncertain is no.
 (project / "tools/knowledge/doc-links").write_text("import sys\nsys.exit(1)\n")
 expect("doc gate refuses when the coverage cannot be listed", gate("PreToolUse", "Edit", edit_a), 2, stderr_has="could not be listed")
-for kind in ("read", "warned"):
-    (Path(tempfile.gettempdir()) / f"claude-doc-{kind}-{gate_session}").unlink(missing_ok=True)
+for kind in ("read", "warned", "asked", "closing", "reset", "started"):
+    aeion_settings.doc_log(gate_session, kind).unlink(missing_ok=True)
 shutil.rmtree(project)
 
 print(f"hook tests: {passes} passed, {len(failures)} failed")

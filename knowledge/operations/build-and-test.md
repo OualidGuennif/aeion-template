@@ -142,8 +142,8 @@ handover is behind ([context safety](context-safety.md)); the Stop sign-off says
 
 The flow mode is a per-clone Git setting, read from the repository's local config only
 (`git config --local`; includes and the global config do not count). Local mode is the default
-(unset, or any value but `team`): commits stay local, the Stop sign-off reminder is silent in the
-default `human` profile, pre-push lets the user's push through, and the safety guards (secrets, Git
+(unset, or any value but `team`): commits stay local, the Stop sign-off asks at most one question per context in
+the default `human` profile ([key docs](../components/doc-gate.md), changelog line), pre-push lets the user's push through, and the safety guards (secrets, Git
 hook and force-push bypasses, large dumps) stay on. `git config aeion.mode team` turns on the team
 flow: it works on `develop`, records a review before each push of it and reaches `main` only through
 a reviewed release pull request with green CI. `git config --unset aeion.mode` returns to local mode.

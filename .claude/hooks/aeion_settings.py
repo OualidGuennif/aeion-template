@@ -156,6 +156,37 @@ def work_state(root):
     return digest.hexdigest()
 
 
+# What holds for any code, whatever file is edited, small enough to read whole in every context.
+KEY_DOCS = ("knowledge/policies/engineering.md", "knowledge/policies/owner-preferences.md")
+SECURITY_DOC = "knowledge/policies/security.md"
+# Names that suggest a boundary. A wrong guess costs one question, since key docs are asked for once.
+SENSITIVE = re.compile(r"auth(?!or(?!i[sz]))|login|passw|secret|token|crypt|permission|payment|webhook|upload|jwt|csrf", re.I)
+
+
+def doc_log(session, kind):
+    """This session's doc-gate memory, one path per line: the docs read, warned about or asked for, a reset context."""
+    return Path(tempfile.gettempdir()) / f"claude-doc-{kind}-{session}"
+
+
+def doc_lines(session, kind):
+    try:
+        return set(doc_log(session, kind).read_text(encoding="utf-8").splitlines())
+    except OSError:
+        return set()
+
+
+def key_docs_owed(root, session, paths):
+    """The key docs this context has not read, for work on paths; none with the gate off. Every harness loads AGENTS.md
+    when a session starts, so it is owed only after a compaction, a resume or a clear; security.md for a sensitive name."""
+    if doc_gate(root)[0] == "off":
+        return []
+    wanted = (["AGENTS.md"] if doc_lines(session, "reset") else []) + list(KEY_DOCS)
+    if any(SENSITIVE.search(path) for path in paths):
+        wanted.append(SECURITY_DOC)
+    read = doc_lines(session, "read")
+    return [doc for doc in wanted if doc not in read and (root / doc).is_file()]
+
+
 def edited_log(session):
     """Where the edit hooks (after-edit.py, tools/agents/hook.py) record this session's edited files, one per line."""
     return Path(tempfile.gettempdir()) / f"claude-edited-{session}"

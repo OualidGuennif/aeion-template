@@ -3,8 +3,9 @@
 """Stop hook: before an agent stops, the docs its change touches are current (the sign-off).
 
 Input: the Stop event on stdin. In the default human profile only the files this session edited
-count (after-edit.py and tools/agents/hook.py record them), and it runs only in the team flow (git
-config aeion.mode team) and checks covering docs (tools/knowledge/doc-links L3), work/current.md, CHANGELOG.md, new top-level
+count (after-edit.py and tools/agents/hook.py record them). In local mode it asks one question per context, when a
+key doc is unread or the changelog has no line (local_closing). In the team flow (git
+config aeion.mode team) it checks the key docs, covering docs (tools/knowledge/doc-links L3), work/current.md, CHANGELOG.md, new top-level
 folders in AGENTS.md, interface-file browser evidence and stale handovers. In the factory profile
 (AEION_PROFILE=factory or .aeion/settings.json profile="factory"), it runs headlessly on any git
 branch without human-only work/current.md or CHANGELOG.md prompts, writes this session's own
@@ -168,6 +169,48 @@ def seen_state_tag(checked, session, is_factory):
 
 
 
+def saved_since(path, start):
+    """Whether path was saved at or after start; a deleted file has no save time and does not count."""
+    try:
+        return (ROOT / path).stat().st_mtime >= start
+    except OSError:
+        return False
+
+
+def local_closing(event, session):
+    """Local mode's one question before "done", and only when something is missing: this session changed code while a
+    key doc was not read in this context, or without its changelog line. Once per context, never again."""
+    if aeion_settings.doc_gate(ROOT)[0] == "off" or waiting_for_background(event) \
+            or aeion_settings.doc_lines(session, "closing"):
+        return
+    # What was uncommitted before this session is not its work; a start nobody recorded leaves only the edit log.
+    try:
+        start = aeion_settings.doc_log(session, "started").stat().st_mtime
+    except OSError:
+        start = float("inf")
+    # Uncommitted code counts however it was written: a script or a generator reaches no edit hook.
+    open_work = (listed("diff", "--name-only", "-z", "HEAD", *SCOPE) or set()) \
+        | (listed("ls-files", "--others", "--exclude-standard", "-z", *SCOPE) or set())
+    base = aeion_settings.resolve_base(ROOT)
+    changed = open_work | ((listed("diff", "--name-only", "-z", f"{base}...HEAD", *SCOPE) or set()) if base else set())
+    mine = (changed & (aeion_settings.edited_files(session) or set())) | {p for p in open_work if saved_since(p, start)}
+    code = sorted(path for path in mine if not path.startswith(DOC_PREFIXES) and not path.endswith(".md"))
+    if not code:
+        return
+    missing = []
+    if docs := aeion_settings.key_docs_owed(ROOT, session, code):
+        missing.append(f"not read in this context: {', '.join(docs)}. Read them and check the change against them.")
+    # Local mode commits on main, where a committed line no longer shows in changed.
+    if (ROOT / "CHANGELOG.md").exists() and "CHANGELOG.md" not in changed and not saved_since("CHANGELOG.md", start):
+        missing.append("CHANGELOG.md has no line for this change, if users will notice it.")
+    if not missing:
+        return
+    aeion_settings.doc_log(session, "closing").write_text("asked\n", encoding="utf-8")
+    print(json.dumps({"decision": "block", "reason": (
+        f"Before you say it is done ({len(code)} code file(s) changed):\n" + "\n".join(f"- {line}" for line in missing)
+        + "\nThen report only the checks that ran (AGENTS.md, Definition of done). Asked once; go on if it does not apply.")}))
+
+
 # A reminder, not a guard: unreadable input or an unusable session id has nothing recorded to check.
 try:
     event = json.load(sys.stdin)
@@ -187,11 +230,12 @@ is_factory = aeion_settings.profile(ROOT)[0] == "factory"
 # findings as seen with nobody reading them (an Antigravity Stop after a cancel), so the next real Stop would not ask.
 if not is_factory and event.get("on_demand") is True:
     sys.exit(0)
-# Human local mode, the default, has no task-closure ritual; team flow and headless factory mode check.
-if not is_factory and git("config", "--local", "--get", "aeion.mode").stdout.strip() != "team":
-    sys.exit(0)
 session = event.get("session_id", "none")
 if not isinstance(session, str) or not session or any(char in session for char in "/\\\0"):
+    sys.exit(0)
+# Human local mode, the default, has no task-closure ritual, only one question; team flow and factory mode check.
+if not is_factory and git("config", "--local", "--get", "aeion.mode").stdout.strip() != "team":
+    local_closing(event, session)
     sys.exit(0)
 # Each session writes only its own receipt: a reader picks it by session id and checks the session field.
 # The id as sent, not the "none" stand-in, so sessions without one never share a receipt.
@@ -304,6 +348,8 @@ if code:
         handovers.ensure_task_list(ROOT)
         if not handovers.task_list_updated(ROOT, base):
             findings.append("work/current.md did not change: update the task's entry, or delete it if the task is done.")
+        if docs := aeion_settings.key_docs_owed(ROOT, session, code):
+            findings.append(f"not read in this context: {', '.join(docs)}. Read them and check the change against them.")
         # The release notes are written as the work lands, not reconstructed at release time.
         if (ROOT / "CHANGELOG.md").exists() and "CHANGELOG.md" not in changed:
             findings.append("CHANGELOG.md did not change: add a line under '## [Unreleased]' for what users will notice.")
