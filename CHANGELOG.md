@@ -6,6 +6,33 @@ dates them at release time. Spec: knowledge/policies/engineering.md
 
 ## [Unreleased]
 
+## [6.0.0] - 2026-12-26
+
+- Changed: Python 3.14 is now the minimum, as in aeion-framework (owner, 2026-12-26); it was 3.12.
+  The session start names an older one without stopping, and CI runs on 3.14, and on 3.15 in this repository.
+- Added: the docs that hold for any code are asked for at the moments they matter, in local and team mode (owner,
+  2026-12-25). `engineering.md` and `owner-preferences.md` before the first code edit or plan of a context, `AGENTS.md`
+  too after a compaction, `security.md` for a sensitive path, `ui-ux.md` for an interface file, and what is still
+  unread before the agent stops. Each is asked for once, then the agent goes on. `tools/aeion-settings doc-gate
+  warn|off` softens or silences it.
+- Added: `knowledge/operations/setups.md`, one page for every way to use the template: local, team, factory, and
+  with aeion-framework. The factory profile had no user guide before.
+- Added: `tools/framework/serve check|up|down` serves a project's own `spec/spec.json` with aeion-framework in Docker, on
+  this machine only. The tested framework release is now 1.1.11.
+- Changed: a shorter README with a demo; its reference tables moved to the setups, the architecture and `command.md`.
+- Fixed: an agent can look at a screenshot over 64 KiB, except in Droid, which resends it whole; the intake guard sized
+  pictures as if they were text.
+- Added: `tools/agents/tests/test_odd_events.py` sends every hook and every agent's adapter hundreds of odd events and
+  checks that each gets an answer, and that a forbidden call stays refused.
+- Fixed: what it found. Every hook answers an event it cannot read, and the adapter refuses the call when a session's
+  transcript or saved state is damaged, instead of crashing. A command naming an unknown `~user` no longer crashes the doc gate.
+- Fixed: the Bash guard answers a 128,000 character command in half a second; it took four, past its three-second limit.
+- Fixed: `tools/knowledge/doc-links --for` a file outside the project names no doc instead of crashing.
+- Added: a test that every command, action and section the public docs name exists.
+- Fixed: `command.md` named `tools/aeion-settings show`, which does not exist, and left out four skills.
+- Removed: the `docs/` folder. Its slides described an older workflow; the Superpowers license notice it held is now in
+  `CREDITS.md`. An update leaves a project's own `docs/` files alone.
+
 ## [5.0.1] - 2026-12-25
 
 - Docs: the README drops its link to the Æion modules, which visitors could not open.

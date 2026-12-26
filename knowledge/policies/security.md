@@ -39,7 +39,8 @@ Requirements for a change, not claims about what production already satisfies.
 - A leaked secret is compromised: rotate it, update its consumers, verify. Deleting the file or
   rewriting history revokes nothing. Keep redacted evidence.
 - A guard that cannot parse its event or validate its path returns exit 2 without logging the
-  input. Policy PreToolUse hooks block on command failure or timeout (Claude Code 2.1.295+).
+  input. Policy PreToolUse hooks block on command failure or timeout (Claude Code 2.1.295+), and the shared
+  adapter answers a refusal when its own check fails, a damaged transcript or saved state included.
   Name and path guards are an accidental-read safeguard, not runtime isolation.
 - One list names secret files for the guards, doc-links, the context fingerprint and the
   architecture scope: `.claude/hooks/secret_names.py` (dotenv files `.env`, `.env.*`, `.env-*` and

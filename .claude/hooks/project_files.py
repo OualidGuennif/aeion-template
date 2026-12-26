@@ -16,6 +16,8 @@ TOP_SKIPPED = {"vendor", "dist", "build", "target", "out", "coverage", "htmlcov"
 SKIPPED_FILES = {".DS_Store", "Thumbs.db", "desktop.ini"}
 # Files that draw a screen: knowledge-check and the Stop sign-off share this one list.
 INTERFACE_SUFFIXES = (".tsx", ".jsx", ".vue", ".svelte", ".css", ".scss", ".html")
+# Images a Read shows as a picture, not as text: the path guard and the adapter share this one list.
+IMAGE_SUFFIXES = (".png", ".jpg", ".jpeg", ".gif", ".webp")
 
 
 def git_active(root):

@@ -47,7 +47,9 @@ context: on 2026-11-24, previews of 18 to 57 KB on disk arrived as 52 to 152 KB 
 size check never applied, and every image is resent with each later call. A Droid session therefore
 admits at most **4 image Reads** (`.png`, `.jpg`, `.jpeg`, `.gif`, `.webp`) per context epoch; the
 count restarts with the epoch at the compact `SessionStart`. A read that another guard or the
-context gate refused is not counted. Other harnesses are unchanged.
+context gate refused is not counted, and one over 64 KiB is refused. In the other harnesses a Read of an image of at
+most 5 MiB passes the size check: a picture costs what it shows, not its bytes, and the [UI policy](ui-ux.md) asks for
+rendered screens.
 
 ## Outputs and refusals
 
@@ -100,8 +102,8 @@ thresholds, long lines, explicit ranges, real native fields and misleading limit
 Local regular-file metadata and bounded reads establish the decision; no model or new package
 is involved. Owner tuning changes the checked-in constants and tests, not an ambient override.
 Durable facts belong in Knowledge; session noise stays out of AGENTS.md and handovers.
-The session start shows these intake limits first, then the flow mode, the doc gate's mode and
-framework mode; the owner's settings never change an intake limit. Antigravity's start message is the
+The session start shows these intake limits first, then a Python older than the minimum, the flow mode, the
+doc gate's mode and framework mode, and after a compaction the [key docs](../components/doc-gate.md) to read again; the owner's settings never change an intake limit. Antigravity's start message is the
 exception: a system message carries only the adapter's own text, so it shows none of these, and the
 guards still enforce the limits ([agent compatibility](../operations/agent-compatibility.md)).
 

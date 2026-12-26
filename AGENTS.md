@@ -26,7 +26,6 @@ win; on conflict keep theirs and note it in `knowledge/policies/owner-preference
 
 ```
 knowledge/    canonical knowledge in the OKF format (index.md first): policies, components, decisions, operations
-docs/         slides/ for humans; licenses/ of adapted material
 work/         local, ignored by git: current.md, the open tasks (session start creates it), and handovers/
 tech-watch/   the technical watch: method, and pending dated packages
 loops/        orchestrator.sh and its prompts, schedules, issue protocol, Decisions API client (off)
@@ -56,7 +55,7 @@ A skill is `.agents/skills/<name>/SKILL.md`; open it when your agent does not of
 
 | Task | Open first |
 | --- | --- |
-| Agent setup and runtime differences | [Compatibility](knowledge/operations/agent-compatibility.md); README setup |
+| Agent setup, modes, runtime differences | [Getting started](knowledge/operations/getting-started.md); [Setups](knowledge/operations/setups.md); [Compatibility](knowledge/operations/agent-compatibility.md) |
 | Updating an adopted project to a new release | `.agents/skills/template-update/SKILL.md`; `tools/agents/template-update` |
 | Task guidance | `.agents/skills/skill-route/SKILL.md`: native first, optional passive pool; no automatic agents |
 | Any change | `knowledge/index.md`, then the doc of the area; `.agents/skills/plan/SKILL.md` |

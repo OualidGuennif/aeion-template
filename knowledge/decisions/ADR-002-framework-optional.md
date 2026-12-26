@@ -36,7 +36,7 @@ the briefs the doc gate loads on a Read; they never edit requirements.
 ## Consequences
 New projects start with nothing to install or learn; CI never needs the service. A 3.0.0 project
 keeps its `knowledge/spec/` byte for byte and migrates it with the framework's scripts. The
-supported range (1.1 up to 2.0, tested 1.1.9) lives in one constant the tech-watch moves. With
+supported range (1.1 up to 2.0) and the tested release live in two constants the tech-watch moves. With
 framework mode on and the service down, annotated files stay closed in `enforce` until it answers;
 the owner can switch the gate to `warn`.
 
@@ -44,4 +44,6 @@ the owner can switch the gate to `warn`.
 - Keep the engine and follow the framework's format: two implementations of one spec, always behind.
 - A committed `framework.json`: one clone's service address is not every clone's; it would also turn
   framework mode on in CI and for contributors without the service.
+- Vendor the framework's package: its command line needs Python 3.14, and its service already gives agents
+  bounded, paged answers.
 - A boolean beside the address: two facts that can disagree; the address alone cannot.

@@ -1,4 +1,4 @@
-"""A local stand-in for an aeion-framework 1.1.9 service: each route answers what a test sets, and
+"""A local stand-in for an aeion-framework service: each route answers what a test sets, and
 every request is remembered with its gateway header. No network beyond 127.0.0.1, no install."""
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json

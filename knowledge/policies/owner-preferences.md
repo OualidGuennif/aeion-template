@@ -1,7 +1,7 @@
 ---
 type: Policy
 title: "The owner's preferences"
-description: "Durable preferences the owner stated in chat or on pull requests, one line each with its source; the skill pr-taste adds to it. A more specific policy wins."
+description: "Durable preferences the owner stated in chat or on pull requests, one line each with its source; the skill pr-taste adds to it. On a conflict with another policy, these win."
 status: stable
 generated:
   by: aeion-template/1.6.2
@@ -44,6 +44,12 @@ under its heading: `- <preference> (<source>, YYYY-MM-DD)`.
   for necessary user decisions and concise final results (chat, 2026-10-29).
 - `work/current.md` is never committed; every clone gets its own, created and checked at session start
   (chat, 2026-12-25)
+- The key docs (AGENTS.md, engineering, security, UI and UX, these preferences) are hooked at the right moments, above
+  all after a compaction and before "done", in every mode; ask once, never force; no mandatory review (chat, 2026-12-25)
+- The repository reads as professional, clear and simple for everyone: each setup, from local alone to team, factory and
+  aeion-framework, is documented and works; the README makes people want to try it (chat, 2026-12-26)
+- Python 3.14 is the minimum of aeion-template and aeion-framework, a final decision: one version for everyone, the
+  hosting servers included (chat, 2026-12-26)
 - GitHub release notes carry the changelog lines only, with no "Generated with Claude Code" line
   (chat, 2026-11-04)
 

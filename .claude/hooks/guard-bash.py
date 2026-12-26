@@ -7,6 +7,7 @@ reason on stderr blocks it; a JSON "ask" decision asks a human; exit 0 lets it r
 not a guarantee: the rules are in knowledge/policies/security.md.
 """
 import fnmatch
+import functools
 import glob
 import json
 import os
@@ -266,6 +267,12 @@ def without_code_accessors(command):
 
 
 def tokens_of(text):
+    return list(split_once(text))
+
+
+# The checks split the same command some thirty times; on a long one that alone passed the hook's three seconds.
+@functools.lru_cache(maxsize=None)
+def split_once(text):
     try:
         lexer = shlex.shlex(text, posix=True, punctuation_chars=";&|()<>\n")
         lexer.whitespace, lexer.whitespace_split, lexer.commenters = " \t\r", True, ""
@@ -279,7 +286,7 @@ def tokens_of(text):
             out += [p for p in re.split(r"([()])", t) if p]
         else:
             out.append(t)
-    return out
+    return tuple(out)
 
 
 def simple_commands(command):
@@ -1061,7 +1068,7 @@ def intake_dump(command, base, changed_directory=False):
 
 try:
     event = json.load(sys.stdin)
-    command = event.get("tool_input", {}).get("command", "")
+    command = event["tool_input"].get("command", "")
     if not isinstance(command, str):
         raise TypeError("command is not a string")
 except Exception:

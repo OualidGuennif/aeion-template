@@ -21,7 +21,7 @@ sources:
 
 # UI and UX
 
-Sober and exact rather than decorative. A project lists its interface folder in this doc's
+Sober and exact rather than decorative. The [owner's preferences](owner-preferences.md) win over this page. A project lists its interface folder in this doc's
 `sources`, so the [doc gate](../components/doc-gate.md) asks for this page before an edit under it.
 
 ## Tokens

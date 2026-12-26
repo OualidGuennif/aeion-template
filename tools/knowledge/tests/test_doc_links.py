@@ -64,6 +64,8 @@ def check(name, tmp, args, want_code, want_text=""):
 t = repo()
 check("links resolve, free text ignored", t, [], 0, "PASS")
 check("the docs covering a file", t, ["--for", "src/app.ts"], 0, "knowledge/components/example.md")
+check("the docs covering a file named by its full path", t, ["--for", str(t / "src/app.ts")], 0, "knowledge/components/example.md")
+check("no doc covers a file outside the project", t, ["--for", str(t.parent / "elsewhere.ts")], 0, "\n")
 # A folder source covers what it holds, new files included, so the doc gate names its doc (an adopter's
 # `../../app` named none); a sibling folder sharing the prefix stays uncovered.
 check("a directory source covers the files under it", t, ["--for", "src/other.ts"], 0, "knowledge/components/example.md")

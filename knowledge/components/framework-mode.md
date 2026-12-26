@@ -23,14 +23,17 @@ sources:
   - id: client
     resource: ../../tools/framework/axiom-api
     title: "The API client for agents and humans"
+  - id: serve
+    resource: ../../tools/framework/serve
+    title: "The Docker helper that serves the project's own specification"
   - id: tests
     resource: ../../tools/framework/tests/
     title: "The settings and client regressions, against a local stand-in service"
   - id: service
-    resource: https://github.com/OualidGuennif/aeion-framework/blob/v1.1.9/AxiomSpec/docs/19_SERVICE_INTERFACE.md
-    title: "aeion-framework 1.1.9 service interface (AX-V-003 to AX-V-006)"
+    resource: https://github.com/OualidGuennif/aeion-framework/blob/v1.1.11/AxiomSpec/docs/19_SERVICE_INTERFACE.md
+    title: "aeion-framework 1.1.11 service interface (AX-V-003 to AX-V-006)"
   - id: sandbox
-    resource: https://github.com/OualidGuennif/aeion-framework/blob/v1.1.9/playbooks/03_AGENT_IN_A_SANDBOX.md
+    resource: https://github.com/OualidGuennif/aeion-framework/blob/v1.1.11/playbooks/03_AGENT_IN_A_SANDBOX.md
     title: "The agent protocol: @req, context before a change, axiom-proposals.md"
 ---
 
@@ -55,7 +58,7 @@ The same per-clone settings carry the doc gate's mode. Agents read the settings 
 | `AEION_FRAMEWORK_SNAPSHOT` | `current` or a 64-hex release digest overriding `framework_snapshot` for one process tree (organization-mode services) | whoever starts the process | each read |
 | `AEION_FRAMEWORK_TOKEN` | a gateway token, sent as `Authorization: Bearer` over https or to this machine only; never stored, never printed | the owner's environment | each request |
 | `{address}/health/ready` | `version` of the running aeion-framework service | the service | at connect, which clears the cache; at session start, cached ten minutes in `.aeion/framework-health.json` |
-| `{address}/v1/snapshots/{current or digest}/…` | `nodes/{id}`, `context`, `trace`, `gaps` (aeion-framework 1.1.9) | the service | each request; `current` is the one release a sandbox service serves |
+| `{address}/v1/snapshots/{current or digest}/…` | `nodes/{id}`, `context`, `trace`, `gaps` (aeion-framework 1.1.11) | the service | each request; `current` is the one release a sandbox service serves |
 | committed code | `@req` annotations: `@req A-001 B-002`, `@req: A-001`, `@req(A-001, B-002)`, every ID on the `@req` line | the project | each session start; each Read of the file |
 
 ## Inputs
@@ -84,6 +87,8 @@ The same per-clone settings carry the doc gate's mode. Agents read the settings 
   IPv6 host, is refused without a traceback; when configured in the file or environment it leaves
   framework mode off with a diagnostic. An optional `--snapshot` pins a 64-hex release digest (or `current`).
 - `tools/aeion-settings framework off`.
+- `tools/framework/serve check | up [FOLDER ...] | down`, with `--spec FILE` (default `spec/spec.json`) and
+  `--port N` (default 8787): the owner serves the project's own specification from Docker ([setups](../operations/setups.md)).
 - `tools/framework/axiom-api ready | node ID [--full] | context ID[,ID…] [--scope direct|change] |
   trace --path P|--symbol S|--id ID | gaps [--phase design|implementation]`, with `--snapshot DIGEST`
   (defaulting to `AEION_FRAMEWORK_SNAPSHOT`, then `framework_snapshot`, then `current`), and for the three paged reads `--budget BYTES` (4,096 to 32,768, default
@@ -95,12 +100,19 @@ The same per-clone settings carry the doc gate's mode. Agents read the settings 
 - `profile()` answers `human` or `factory` and its source (`env`, `file`, or `None`); defaults and fails closed to `human`. `skill_set()` resolves `human`/`factory` through [Aeion Packs](aeion-packs.md) (`packs/human-dev/pack.toml` and `packs/autonomous-factory/pack.toml`, falling back to the built-in muted sets on legacy clones and failing closed to `human` on corruption) and partitions native skills under `.agents/skills/` into `active` and `muted`.
 - `framework()` answers the address and its source, or none: no address means framework mode is off.
 - Connect saves the address only after `/health/ready` answers 200 with a `version` from 1.1 up to,
-  not including, 2.0 (tested 1.1.9), then prints the Claude Code MCP command for `{address}/mcp/`
+  not including, 2.0 (tested 1.1.11), then prints the Claude Code MCP command for `{address}/mcp/`
   without running it. Refusals, exit 1, nothing saved: an invalid address, an unreachable service, a
   non-200 answer, an unsupported or missing version.
 - Session start prints `doc gate: <mode>; framework: ...` (plus `; profile: factory` and a one-line factory skill/headless sign-off summary naming this session's receipt `.aeion/sign-off/<session>.json` and its `tools/aeion-settings sign-off <session>` check, and the `--run` form to use before closing, when the `factory` profile is active, or a diagnostic if the profile setting is invalid).
 - The guards refuse an agent's write of `.aeion/settings.json` (Edit, Write, a redirection, a copy, an
   interpreter) and an agent's `tools/aeion-settings doc-gate|framework|profile|--profile`; reading, showing, `skills` and `sign-off` (with `--run`, which writes only ignored `.aeion/sign-off/` state) stay open.
+- `serve` builds the image `aeion-framework:<tested release>` from that release's tag when it is missing, then runs one
+  container per checkout, in sandbox mode, on `127.0.0.1` only. The container sees the spec's folder and the code folders
+  read-only, never the project's root, with a read-only filesystem, no capability and bounded memory and processes. `up`
+  replaces the running one, since a service keeps the specification it started with, waits until it is ready, drops the
+  cached health answer and prints the connect command; it never writes the owner's settings. A failed start prints the end
+  of the container's log, exit 1, and leaves no container. `check` runs the framework's file checker without network and
+  returns its exit code.
 - `axiom-api` prints the service's JSON answer on stdout, exit 0. The paged reads follow `next_cursor`
   up to `--pages` and merge the pages (`items`, `omissions`); a page left over is named on stderr with
   the command that continues it. A problem document prints `CODE (status): detail` on stderr, exit 1;
@@ -136,6 +148,8 @@ The same per-clone settings carry the doc gate's mode. Agents read the settings 
 8. A brief that was not served never counts as read: an unreachable service, an invalid snapshot, a
    pinned digest the service does not hold, or an organization-mode refusal of `current` closes the annotated file in `enforce`, while a definite
    node `NOT_FOUND` in a resolved snapshot stays editable so a wrong annotation can be fixed.
+9. `serve` exposes nothing but the specification's folder and the named code folders, to this machine only, and two
+   checkouts never share a container.
 
 | Invariant | Test |
 | --- | --- |
@@ -144,6 +158,7 @@ The same per-clone settings carry the doc gate's mode. Agents read the settings 
 | 3 | `test_settings.py` (`test_the_token_travels_only_in_the_header`, `test_a_redirect_is_never_followed`, `test_the_token_goes_only_over_https_or_to_this_machine`, `test_this_machine_is_never_reached_through_a_proxy`, `test_an_address_that_http_cannot_use_is_unreachable_never_a_crash`) |
 | 4 | `.claude/hooks/test_hooks.py` (`bash deny settings write`, `path deny: … on .aeion/settings.json`) |
 | 5, 6 | `tools/framework/tests/test_axiom_api.py` (`test_framework_off_sends_nothing`); every test uses a local stand-in |
+| 9 | `tools/framework/tests/test_serve.py` |
 | 7 | `test_axiom_api.py` (`test_pages_are_followed_up_to_the_cap`, `test_the_budget_is_bounded`) |
 | 8 | `test_axiom_api.py` (`test_briefs_open_the_gate_only_when_served`, `test_a_brief_is_one_line_of_data`, `test_shell_reads_keep_unserved_requirements_closed`, `test_a_shell_read_shares_the_brief_budget_across_files`, `test_org_mode_current_refusal_keeps_the_file_closed`, `test_snapshot_required_error_code_keeps_the_file_closed`, `test_pinned_snapshot_loads_briefs_and_opens_the_gate`, `test_a_pinned_snapshot_the_service_does_not_hold_keeps_the_file_closed`, `test_an_unknown_id_in_a_pinned_snapshot_never_locks_its_file`, `test_invalid_snapshot_fails_closed`) |
 
@@ -158,14 +173,14 @@ one and a half per brief within two and a half per file read.
 - `tools/aeion-settings` prints `doc gate: enforce` and `framework: off` on a fresh clone.
 - In an agent session, `tools/aeion-settings doc-gate off` and an Edit of `.aeion/settings.json` are refused.
 - `tools/aeion-settings framework http://127.0.0.1:1` is refused as unreachable, and nothing is saved.
-- With aeion-framework 1.1.9 serving a release (Docker, or Python 3.14, on the owner's yes):
+- With aeion-framework 1.1.11 serving a release (`tools/framework/serve up`, on the owner's yes):
   `tools/framework/axiom-api node <ID>` and `context <ID>` answer; reading an annotated file shows its
   briefs; with the service stopped, editing that file is refused until the service answers again.
 
 ## Out of scope
 
 - Storing the address in a committed file: committed `@req` annotations are the team's signal.
-- Running or installing the aeion-framework service, or registering its MCP endpoint (connect prints
+- Installing Docker, serving a shared or organization store, or registering the MCP endpoint (connect prints
   the command; the owner runs it).
 - Authentication: the service has none; a gateway in front of it owns that.
 - Writing the specification: requirements change through the framework's own workflow; an agent that

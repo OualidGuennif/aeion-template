@@ -8,12 +8,14 @@ import re
 import subprocess
 import sys
 from pathlib import Path, PurePosixPath
+from project_files import IMAGE_SUFFIXES
 from secret_names import (glob_may_match, inside_git, is_secret, named_secrets, named_stores, rg_glob_variants,
                           secret_store, secret_under, shell_pattern)
 
 ROOT = Path(__file__).resolve().parents[2]
 
 MAX_INTAKE_BYTES, MAX_INTAKE_LINES = 65536, 400
+MAX_IMAGE_BYTES = 5 * 1024 * 1024
 MAX_SCAN_BYTES = 1024 * 1024
 INTAKE_REASON = ("bounded intake: use a Read window of at most 400 lines, head -c 65536, "
                  "or a targeted search with a positive result limit (knowledge/policies/bounded-intake.md)")
@@ -225,6 +227,9 @@ def check_intake(path, tool, data):
             if data.get("output_mode") in {"count", "files_with_matches"} or (type(limit) is int and 0 < limit <= MAX_INTAKE_LINES):
                 return
             limit, offset = None, 1
+        elif target.suffix.lower() in IMAGE_SUFFIXES and target.stat().st_size <= MAX_IMAGE_BYTES:
+            # A picture costs what it shows, not its bytes, and a changed screen is judged on its screenshot.
+            return
         else:
             # Read accepts offset 0 as the start of the file, the same window as offset 1.
             limit, offset = data.get("limit"), data.get("offset", 1)
@@ -253,10 +258,12 @@ def check_intake(path, tool, data):
 
 try:
     event = json.load(sys.stdin)
-except (ValueError, OSError):
+except (ValueError, OSError, RecursionError):
     deny("the hook input could not be read; refusing rather than guessing")
 if not isinstance(event, dict) or not isinstance(event.get("tool_input"), dict):
     deny("the hook event must contain a tool_input object")
+if not isinstance(event.get("tool_name", ""), str):
+    deny("the tool name must be a string")
 tool_input = event["tool_input"]
 # Grok names the file target_file (read_file) or target_directory (list_dir). The Claude
 # settings hook sees that raw payload, so map those names before the path checks.
@@ -286,7 +293,7 @@ if "\0" in path:
 try:
     cwd = event.get("cwd") if isinstance(event.get("cwd"), str) else "."
     paths = [path, str((Path(cwd) / path).resolve())] if path else [path]
-except (OSError, RuntimeError):
+except (OSError, RuntimeError, ValueError):
     deny("the path could not be resolved; name the file itself")
 for candidate in paths:
     name = PurePosixPath(candidate).name
@@ -355,7 +362,7 @@ if event.get("tool_name") == "Grep" and tool_input.get("glob") is not None:
             named_stores(v) for v in variants if not v.startswith("!")):
         deny("the Grep glob names a secret file, which is never opened")
 # Outside a git work tree Grep honours no .gitignore and reads every file under its folder.
-if event.get("tool_name") == "Grep" and target.is_dir() and not inside_git(target):
+if event.get("tool_name") == "Grep" and os.path.isdir(target) and not inside_git(target):
     globs = None if not names or any(n.startswith("!") for n in names) else [shell_pattern(n) for n in names]
     # Not lowercased: that narrows a negated class, and .[!E]nv still reads .env.
     found = secret_under(target, keep=globs and (lambda n: any(glob_may_match(n, g) for g in globs)))

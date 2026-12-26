@@ -17,6 +17,7 @@ from project_files import git_active  # noqa: E402
 import aeion_settings  # noqa: E402
 import handovers  # noqa: E402
 
+MINIMUM_PYTHON = (3, 14)
 STALE_DAYS = 30
 WAITING = ("— WAITING-OWNER", "— BACKLOG")
 
@@ -44,7 +45,7 @@ try:
             break
         data += chunk
     event = json.loads(data or b"{}")
-except (ValueError, OSError):
+except (ValueError, OSError, RecursionError):
     event = {}
 
 
@@ -57,6 +58,11 @@ def capped(items):
 lines = []
 lines += ["Bounded intake: full reads/dumps above 64 KiB or 400 lines are refused.",
           "Use targeted Read ranges, limited searches and summaries; see knowledge/policies/bounded-intake.md."]
+# Said, never enforced: the guards still work on an older Python, and a refusal here would turn them off.
+if sys.version_info < MINIMUM_PYTHON:
+    lines.append(f"Python: the hooks run on {sys.version_info[0]}.{sys.version_info[1]}; the minimum is "
+                 f"{MINIMUM_PYTHON[0]}.{MINIMUM_PYTHON[1]}, as the first python3 in PATH: "
+                 "knowledge/operations/getting-started.md#prepare-your-agent")
 try:
     repository = git_active(ROOT)
 except subprocess.SubprocessError:
@@ -70,7 +76,7 @@ else:
     # The flow mode decides whether work ends in a reviewed push or a local commit; local unless set to team.
     if out("git", "config", "--local", "--get", "aeion.mode") != ["team"]:
         lines.append("Æion Template mode: local (git lifecycle off: no develop, review, PR or release gate; "
-                     "safety guards stay on). Team flow: README.md#team-git-flow")
+                     "safety guards stay on). Team flow: knowledge/operations/setups.md#team-git-flow")
     else:
         branch = " ".join(out("git", "branch", "--show-current")) or "a detached HEAD"
         lines.append(f"Æion Template mode: team on {branch} "
@@ -111,6 +117,11 @@ settings_line = f"doc gate: {gate}" + (f" ({gate_problem})" if gate_problem else
 if prof == "factory" or prof_problem:
     settings_line += f"; profile: {prof}" + (f" ({prof_problem})" if prof_problem else "")
 lines.append(settings_line)
+# After a compaction the rules are a summary at best. AGENTS.md first: it holds for answers and plans, not only edits.
+if isinstance(event, dict) and event.get("source") in ("compact", "clear") and gate != "off":
+    key = [doc for doc in aeion_settings.KEY_DOCS if (ROOT / doc).is_file()]
+    lines.append(f"context reset ({event['source']}): read AGENTS.md again now"
+                 + (f", and {', '.join(key)} before the next code edit or plan" if key else ""))
 if prof == "factory":
     skills = aeion_settings.skill_set(ROOT, "factory")
     muted = ", ".join(skills["muted"]) or "none"

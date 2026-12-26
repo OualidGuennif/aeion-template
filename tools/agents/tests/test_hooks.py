@@ -964,6 +964,37 @@ class HookTests(unittest.TestCase):
         self.call('antigravity',session_id=None,hook_event_name='SessionStart')
         self.agy('replace_file_content',{'TargetFile':str(self.root/'src/a.py')})
 
+    def test_the_key_docs_are_asked_once_through_the_adapter_and_at_a_local_stop(self):
+        # A session of its own: the shared fixture's was compacted by other tests.
+        self.event={**self.event,'session_id':f'key-docs-{os.getpid()}'}
+        docs=('knowledge/policies/engineering.md','knowledge/policies/owner-preferences.md')
+        (self.root/'knowledge/policies').mkdir()
+        for doc in ('AGENTS.md',*docs):
+            (self.root/doc).write_text('# Rules\n')
+        (self.root/'src').mkdir()
+        (self.root/'src/a.py').write_text('a = 1\n')
+        self.git('add','.')
+        self.git('commit','-qm','rules')
+        patch_text='*** Begin Patch\n*** Update File: src/a.py\n@@\n-a = 1\n+a = 2\n*** End Patch'
+        edit={'tool_name':'apply_patch','tool_input':{'command':patch_text}}
+        self.call(hook_event_name='SessionStart',source='startup')
+        with self.assertRaisesRegex(hook.GuardRefusal,f'first code edit of this context, read {", ".join(docs)}:'):
+            self.call(**edit)
+        self.assertEqual(self.call(**edit),{})
+        (self.root/'src/a.py').write_text('a = 2\n')
+        self.call(hook_event_name='PostToolUse',**edit)
+        # The first stop of the context asks; the next one lets the agent finish.
+        stop=self.call(hook_event_name='Stop')
+        self.assertEqual(stop.get('decision'),'block')
+        self.assertIn(f'not read in this context: {", ".join(docs)}.',stop['reason'])
+        self.assertEqual(self.call(hook_event_name='Stop'),{})
+        # A compaction opens a new context, where AGENTS.md is owed too; read through the shell, nothing is asked.
+        self.call(hook_event_name='SessionStart',source='compact')
+        with self.assertRaisesRegex(hook.GuardRefusal,f'read AGENTS.md, {", ".join(docs)}:'):
+            self.call(**edit)
+        self.call(hook_event_name='PostToolUse',tool_name='Bash',tool_input={'command':f'sed -n 1,80p AGENTS.md {" ".join(docs)}'})
+        self.assertEqual(self.call(hook_event_name='Stop'),{})
+
     def test_devin_edits_are_recorded_for_feedback_and_sign_off(self):
         key=hook.key('devin',self.event)
         log=Path(tempfile.gettempdir())/f'claude-edited-{key}'
@@ -1572,8 +1603,9 @@ class HookTests(unittest.TestCase):
             (self.root / name).write_bytes(b'x')
         (self.root / 'big.png').write_bytes(b'x' * 70000)
         # A read the intake guard refused never entered the context, so it spends nothing.
-        with self.assertRaisesRegex(hook.GuardRefusal, 'bounded intake'):
-            read('big.png')
+        big = read('big.png')
+        self.assertTrue(denied(big))
+        self.assertIn('bounded intake', big['hookSpecificOutput']['permissionDecisionReason'])
         # Droid re-encodes each image and resends it with every call: four fit in one epoch, the fifth is refused.
         for name in ('a.png', 'b.jpg', 'c.JPEG', 'd.webp'):
             self.assertFalse(denied(read(name)), name)
