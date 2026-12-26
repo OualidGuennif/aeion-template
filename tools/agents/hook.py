@@ -142,7 +142,7 @@ def advisory(root, event):
 
 # A tool whose name says it reads outside text, and a shell command that does: both results are data.
 NETWORK_TOOL = re.compile(r'fetch|search|browse|scrape|mcp', re.I)
-NETWORK_COMMAND = re.compile(r'\b(curl|wget|httpie|http|https|fetch|nc|ncat|ssh|scp|dig|nslookup|ftp)\b', re.I)
+NETWORK_COMMAND = re.compile(r'\b(curl|wget|httpie|http|https|fetch|nc|ncat|ssh|scp|dig|nslookup|ftp|gh|glab)\b', re.I)
 SHELL_TOOL = re.compile(r'^(bash|execute|shell|exec)$', re.I)
 
 

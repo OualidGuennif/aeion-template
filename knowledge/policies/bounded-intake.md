@@ -66,11 +66,11 @@ The fifth image Read in one Droid epoch is refused with the reason: the budget i
 is resent with every call, so check pages with a script that prints the numbers and leave the visual
 review to the owner; the budget restarts at the next compaction.
 
-Prompt defense (`.claude/hooks/prompt-defense.py`) never refuses either: it reads at most 64 KiB in
-total of a tool result the harness forwards, flags hidden characters, role markers, override phrases
-and an encoded payload once per session, and stays silent when no result arrives. The dsh, Pi and OpenCode
+Prompt defense (`.claude/hooks/prompt-defense.py`) never refuses either: it reads at most 256 KiB in
+total of a tool result the harness forwards, flags the shapes listed in [the security policy](security.md#prompt-defense-baseline)
+in one line, and stays silent when no result arrives. The dsh, Pi and OpenCode
 plugins forward a result under 256 KiB; Claude Code and Codex pass it through, and the scan still
-stops at 64 KiB.
+stops at 256 KiB.
 
 Token feedback (`.claude/hooks/token-feedback.py`) never refuses. Keep reasoning private and use
 tools directly; do not emit optional progress narration or intermediate JSON notes. After a tool
