@@ -178,6 +178,13 @@ def newest(root, paths):
     return latest
 
 
+class PlainReport(ElementTree.TreeBuilder):
+    """A report has no document type: with one, a file could name other files or grow without end."""
+
+    def doctype(self, name, public, system):
+        raise ElementTree.ParseError("a document type")
+
+
 def read_reports(names):
     """[(file, its JUnit tree)] of the files given, and of those in the folders given."""
     reports = []
@@ -186,7 +193,9 @@ def read_reports(names):
             try:
                 if file.stat().st_size > REPORT_BYTES:
                     raise Stop(f"{file}: over {REPORT_BYTES} bytes")
-                tree = ElementTree.parse(file).getroot()
+                parser = ElementTree.XMLParser(target=PlainReport())
+                parser.feed(file.read_bytes())
+                tree = parser.close()
             except (OSError, ElementTree.ParseError) as error:
                 raise Stop(f"{file}: not a readable JUnit report ({type(error).__name__})") from None
             if tree.tag in ("testsuite", "testsuites"):

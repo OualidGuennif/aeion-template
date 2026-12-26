@@ -261,7 +261,8 @@ class ProofTests(Repository):
             self.assertEqual(self.outcome(*self.report(skipped.replace("skipped", mark)), code=1), "failed")
         self.report(path=".aeion/test-reports/a.xml")
         self.assertEqual(self.outcome(code=0), "pass")
-        for text, problem in (("<broken", "not a readable JUnit report"), ("<project/>", "not a JUnit report")):
+        for text, problem in (("<broken", "not a readable JUnit report"), ("<project/>", "not a JUnit report"),
+                              ('<!DOCTYPE t [<!ENTITY a "a">]><testsuite name="&a;"/>', "not a readable JUnit report")):
             self.write(REPORT, text)
             self.assertIn(problem, self.answer("--report", str(self.root / REPORT), code=1)["findings"][0])
 
