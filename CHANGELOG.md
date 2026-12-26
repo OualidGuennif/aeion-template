@@ -15,6 +15,8 @@ dates them at release time. Spec: knowledge/policies/engineering.md
   with aeion-framework. The factory profile had no user guide before.
 - Added: `tools/framework/serve check|up|down` serves a project's own `spec/spec.json` with aeion-framework in Docker, on
   this machine only. The tested framework release is now 1.1.11.
+- Changed: Python 3.14 is now the minimum, as in aeion-framework (owner, 2026-12-26); it was 3.12.
+  The session start names an older one without stopping, and CI runs on 3.14, and on 3.15 in this repository.
 - Changed: a shorter README with a demo; its reference tables moved to the setups, the architecture and `command.md`.
 - Fixed: an agent can look at a screenshot over 64 KiB, except in Droid, which resends it whole; the intake guard sized
   pictures as if they were text.

@@ -32,6 +32,6 @@ body:
     id: environment
     attributes:
       label: Agent and system
-      placeholder: Claude Code 2.1.295, macOS 26, Python 3.13
+      placeholder: Claude Code 2.1.295, macOS 26, Python 3.14
     validations:
       required: true

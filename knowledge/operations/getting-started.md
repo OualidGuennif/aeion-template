@@ -19,7 +19,8 @@ are described in [setups](setups.md), plugins and loops in the [command referenc
 
 ## Prepare your agent
 
-Git and **Python 3.12+** for the checks and hooks. Shell tools support macOS, Linux and WSL.
+Git and **Python 3.14+** for the checks and hooks, the same minimum as aeion-framework. The hooks run the
+`python3` your agent finds first in its `PATH`; check it with `python3 --version`. Shell tools support macOS, Linux and WSL.
 Install `gh` for the GitHub PR workflow and your chosen agent separately:
 
 - [Claude Code](https://code.claude.com/docs/en/setup)

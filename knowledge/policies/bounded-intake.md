@@ -102,8 +102,8 @@ thresholds, long lines, explicit ranges, real native fields and misleading limit
 Local regular-file metadata and bounded reads establish the decision; no model or new package
 is involved. Owner tuning changes the checked-in constants and tests, not an ambient override.
 Durable facts belong in Knowledge; session noise stays out of AGENTS.md and handovers.
-The session start shows these intake limits first, then the flow mode, the doc gate's mode and
-framework mode, and after a compaction the [key docs](../components/doc-gate.md) to read again; the owner's settings never change an intake limit. Antigravity's start message is the
+The session start shows these intake limits first, then a Python older than the minimum, the flow mode, the
+doc gate's mode and framework mode, and after a compaction the [key docs](../components/doc-gate.md) to read again; the owner's settings never change an intake limit. Antigravity's start message is the
 exception: a system message carries only the adapter's own text, so it shows none of these, and the
 guards still enforce the limits ([agent compatibility](../operations/agent-compatibility.md)).
 

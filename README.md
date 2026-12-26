@@ -12,7 +12,7 @@
 </p>
 
 Works with **Claude Code, Codex, OpenCode, Pi, DeepSeek Harness, Devin, Droid, Antigravity and Grok**.
-Needs Git, Python 3.12+ and your agent. Nothing else to install.
+Needs Git, Python 3.14+ and your agent. Nothing else to install.
 
 ## Why
 

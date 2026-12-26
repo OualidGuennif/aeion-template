@@ -83,7 +83,11 @@ The pre-push and loops suites set `core.hooksPath` to `/dev/null` in their dispo
 host's global git hooks cannot refuse their pushes; `tools/git-hooks/tests/test_host_hooks.py` runs both
 under a global pre-push that refuses every push.
 
-The session start also names the doc gate's mode and framework mode, and, when the code carries
+CI runs every check on Python 3.14, the minimum. In Æion Template's own repository a second job runs the
+suites on 3.15; a project made from the template does not pay for it.
+
+The session start names a Python older than 3.14 and goes on: the guards still work there, and refusing to
+start would turn them off. It also names the doc gate's mode and framework mode, and, when the code carries
 `@req` IDs but no framework address is set, how the owner connects it
 ([framework mode](../components/framework-mode.md)).
 
@@ -244,7 +248,7 @@ type error reported then cleared, and the same after a fresh session. Roll back 
 `claude plugin uninstall native-lsp@aeion-local --scope project`.
 
 Agent-specific setup and qualification: [compatibility](agent-compatibility.md). Integration pins
-require Python 3.12+ excluding 3.14.1. `knowledge-check` also validates public root/setup docs.
+require Python 3.14+ excluding 3.14.1. `knowledge-check` also validates public root/setup docs.
 
 ## Passive pool checks
 

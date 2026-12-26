@@ -17,6 +17,7 @@ from project_files import git_active  # noqa: E402
 import aeion_settings  # noqa: E402
 import handovers  # noqa: E402
 
+MINIMUM_PYTHON = (3, 14)
 STALE_DAYS = 30
 WAITING = ("— WAITING-OWNER", "— BACKLOG")
 
@@ -57,6 +58,11 @@ def capped(items):
 lines = []
 lines += ["Bounded intake: full reads/dumps above 64 KiB or 400 lines are refused.",
           "Use targeted Read ranges, limited searches and summaries; see knowledge/policies/bounded-intake.md."]
+# Said, never enforced: the guards still work on an older Python, and a refusal here would turn them off.
+if sys.version_info < MINIMUM_PYTHON:
+    lines.append(f"Python: the hooks run on {sys.version_info[0]}.{sys.version_info[1]}; the minimum is "
+                 f"{MINIMUM_PYTHON[0]}.{MINIMUM_PYTHON[1]}, as the first python3 in PATH: "
+                 "knowledge/operations/getting-started.md#prepare-your-agent")
 try:
     repository = git_active(ROOT)
 except subprocess.SubprocessError:

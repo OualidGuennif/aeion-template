@@ -1855,7 +1855,8 @@ shutil.rmtree(parent)
 
 # session-start: at most 25 lines, and it names the flow mode.
 # The mode is read from the repository's local config, so each run gets a throwaway repository.
-def session_start(mode, global_mode=None, git=True, tasks=1, hooks_path=None, files=None, env=None, after=None, event=None):
+def session_start(mode, global_mode=None, git=True, tasks=1, hooks_path=None, files=None, env=None, after=None, event=None,
+                  version=None):
     repo = Path(tempfile.mkdtemp())
     for rel in (".claude/hooks/session-start.py", ".claude/hooks/project_files.py", ".claude/hooks/aeion_settings.py",
                 ".claude/hooks/handovers.py", "tools/repo-health/repo-health"):
@@ -1879,8 +1880,10 @@ def session_start(mode, global_mode=None, git=True, tasks=1, hooks_path=None, fi
         subprocess.run(["git", "config", "aeion.mode", mode], cwd=repo, capture_output=True, check=True, env=git_env)
     if hooks_path:
         subprocess.run(["git", "config", "core.hooksPath", hooks_path], cwd=repo, capture_output=True, check=True, env=git_env)
-    result = subprocess.run([sys.executable, str(repo / ".claude/hooks/session-start.py")], capture_output=True, text=True,
-                            cwd=repo, env=git_env, input=json.dumps(event or {}))
+    # With a version, the hook believes it runs on that Python, whichever one runs this suite.
+    pretend = ["-c", f"import runpy, sys; sys.version_info = {version}; runpy.run_path(sys.argv[1], run_name='__main__')"]
+    result = subprocess.run([sys.executable, *(pretend if version else []), str(repo / ".claude/hooks/session-start.py")],
+                            capture_output=True, text=True, cwd=repo, env=git_env, input=json.dumps(event or {}))
     if after:
         after(repo)
     shutil.rmtree(repo)
@@ -1999,6 +2002,15 @@ expect("session-start names the owner's gate", session_start(None, files={".aeio
        0, "doc gate: warn; framework: off")
 expect("session-start fails closed on an unreadable settings file",
        session_start(None, files={".aeion/settings.json": "{"}), 0, "doc gate: enforce (.aeion/settings.json is unreadable")
+# An older Python is named and never stops the start; the minimum and later are silent.
+for version in ((3, 9, 6), (3, 13, 9)):
+    expect(f"session-start names Python {version[0]}.{version[1]}", session_start(None, version=version), 0,
+           f"Python: the hooks run on {version[0]}.{version[1]}; the minimum is 3.14")
+for version in ((3, 14, 0), (3, 15, 2)):
+    result = session_start(None, version=version)
+    expect(f"session-start runs on Python {version[0]}.{version[1]}", result, 0, "doc gate: enforce")
+    if "Python:" in result.stdout:
+        failures.append(f"session-start asked for a newer Python than {version[0]}.{version[1]}")
 # After a compaction the rules are named again, the ones this project has; at a startup or with the gate off, not.
 rules = {doc: "# Rules\n" for doc in aeion_settings.KEY_DOCS}
 expect("session-start names the key docs after a compaction", session_start(None, files=rules, event={"source": "compact"}), 0,
