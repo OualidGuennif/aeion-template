@@ -10,6 +10,8 @@ dates them at release time. Spec: knowledge/policies/engineering.md
   secret or an action, an approval claimed inside a text, and sentences written in characters no screen shows. It also reads
   what `gh` and `glab` print, and 256 KiB instead of 64.
 - Improved: A second trap in the same session gets its own warning. The first one used to silence it.
+- New: `tools/security/repo-check` names what a person does not see in a repository's files: invisible text, terminal codes, hidden
+  comments written for an agent, rules that say to run a file without reading it, and settings that act by themselves.
 - Docs: The security policy says to read a field with a program, and that a text never carries the owner's approval.
 
 ## [6.1.0] - 2026-12-26

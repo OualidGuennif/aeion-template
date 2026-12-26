@@ -62,6 +62,9 @@ the repository's text, which may be written for the agent.
 | a start at each logon, the files where browsers keep passwords | Python it could not parse (STOP when it names a call that runs a program) |
 | editor tasks, agent hooks and servers, container commands, `.pth` files that start by themselves | `.envrc` |
 | hidden text direction, links leaving the folder, the seven known Hermes files | |
+| what a person does not see: invisible characters, terminal codes that rewrite a line, code past the edge of the screen, a comment or a hidden element written for an agent, a file name that hides characters | terminal codes in other texts |
+| an agent's rules that say to run a file without reading it, ask for a secret or claim an approval | |
+| settings that move an agent's traffic or approve its tools, a JSON field named twice, letters written as codes, packages from another address, git settings that run a program | |
 
 Exit 0: nothing found. 1: STOP. 2: part of it was not read: a folder or file that did not open, code or a
 start-up file over 5 MB, more than 50,000 files, or files that changed during the check. Only exit 0 is recorded,
