@@ -6,6 +6,10 @@ dates them at release time. Spec: knowledge/policies/engineering.md
 
 ## [Unreleased]
 
+## [6.0.0] - 2026-12-26
+
+- Changed: Python 3.14 is now the minimum, as in aeion-framework (owner, 2026-12-26); it was 3.12.
+  The session start names an older one without stopping, and CI runs on 3.14, and on 3.15 in this repository.
 - Added: the docs that hold for any code are asked for at the moments they matter, in local and team mode (owner,
   2026-12-25). `engineering.md` and `owner-preferences.md` before the first code edit or plan of a context, `AGENTS.md`
   too after a compaction, `security.md` for a sensitive path, `ui-ux.md` for an interface file, and what is still
@@ -15,8 +19,6 @@ dates them at release time. Spec: knowledge/policies/engineering.md
   with aeion-framework. The factory profile had no user guide before.
 - Added: `tools/framework/serve check|up|down` serves a project's own `spec/spec.json` with aeion-framework in Docker, on
   this machine only. The tested framework release is now 1.1.11.
-- Changed: Python 3.14 is now the minimum, as in aeion-framework (owner, 2026-12-26); it was 3.12.
-  The session start names an older one without stopping, and CI runs on 3.14, and on 3.15 in this repository.
 - Changed: a shorter README with a demo; its reference tables moved to the setups, the architecture and `command.md`.
 - Fixed: an agent can look at a screenshot over 64 KiB, except in Droid, which resends it whole; the intake guard sized
   pictures as if they were text.

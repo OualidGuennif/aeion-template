@@ -5,7 +5,7 @@ description: "Three independent switches (team flow, factory profile, framework 
 status: stable
 review_after: 2027-03-31
 generated:
-  by: aeion-template/5.1
+  by: aeion-template/6.0
   at: 2026-12-26
 verified:
   - at: 2026-12-26
