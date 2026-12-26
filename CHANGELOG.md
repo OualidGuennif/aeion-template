@@ -6,6 +6,8 @@ dates them at release time. Spec: knowledge/policies/engineering.md
 
 ## [Unreleased]
 
+## [6.1.0] - 2026-12-26
+
 - New: A specification committed with its lock works without a service. The agent gets each requirement when it opens the
   code, and cannot edit it before. Docker is now only for agents that cannot see the file, or for several projects.
 - Improved: One read gives up to 16 requirements, it was 8. Places named twice are named once.
