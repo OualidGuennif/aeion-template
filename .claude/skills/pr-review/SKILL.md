@@ -13,8 +13,7 @@ Two targets, same review. **Develop push:** the range `origin/develop..HEAD` (`g
 **Release:** the pull request `develop → main` (`gh pr view <n>`, `gh pr diff <n>`, `gh pr checks <n>`).
 1. Name the target: local changes (including untracked files), an exact commit range or a PR head.
    Read [the review checklist](references/review-checklist.md) and the touched contracts/callers/tests.
-2. Review in the current context by default. An agent profile from the pool is optional reading,
-   not permission to spawn a reviewer. If an independent reviewer is explicitly authorized and
+2. Review in the current context by default. If an independent reviewer is explicitly authorized and
    available, give it the target, project rules and relevant docs without seeding intended findings.
    Without that independent pass, label the result a local assessment; do not issue the formal
    `Review: OK` receipt required by the existing push gate. Never simulate independence.

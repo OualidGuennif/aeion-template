@@ -12,7 +12,7 @@
 </p>
 
 Works with **Claude Code, Codex, OpenCode, Pi, DeepSeek Harness, Devin, Droid, Antigravity and Grok**.
-Needs Git, Python 3.14+ and your agent. Nothing else to install.
+Needs Git, Python 3.14+ and your agent. Or only Docker: [everything is in the container](#no-install-use-the-container).
 
 ## Why
 
@@ -40,6 +40,16 @@ tools/agents/run claude                # or codex, opencode, pi, dsh, devin, dro
 Ask your agent to run `cat .env`. If it is refused, the hooks are on. Then give it the
 [setup prompt](knowledge/operations/getting-started.md#new-project), and it adapts the template to your project.
 
+### No install? Use the container
+
+It has Git, Python, Node, Claude Code, Codex and Pi. The agent sees your project's folder and nothing else of your machine:
+
+```bash
+docker compose --project-directory . -f .devcontainer/compose.yaml run --rm dev
+```
+
+VS Code (*Reopen in Container*) and GitHub Codespaces (*Create codespace*) open the same container.
+
 **Already have a project?** Your agent [adopts the template step by step](knowledge/operations/getting-started.md#existing-project),
 keeps what you have, and changes nothing before your yes.
 
@@ -57,12 +67,10 @@ It works alone, on your machine, with nothing to configure. When you want more, 
 The best results come from the last one. The template makes an agent follow your rules;
 [aeion-framework](https://github.com/OualidGuennif/aeion-framework) makes what you ask for exact. Each domain term is
 defined once, each requirement has an ID, and an agent cannot edit the code of `REQ-001` before it has read what
-`REQ-001` demands. With Docker, it takes two commands once your specification is written:
+`REQ-001` demands. Commit `spec/spec.json` and its lock, and it is on in every clone. No server, no Docker.
 
-```bash
-tools/framework/serve up
-tools/aeion-settings framework http://127.0.0.1:8787
-```
+Want the two together with a documentation site and a chat that answers from it? That is
+[aeion-core](https://github.com/OualidGuennif/aeion-core): one command.
 
 **[Choose your setup →](knowledge/operations/setups.md)**
 

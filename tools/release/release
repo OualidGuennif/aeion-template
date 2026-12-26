@@ -6,7 +6,8 @@
     tools/release/release --notes 1.3.0    print one version's GitHub release notes, in the format of
                                            knowledge/policies/release-notes.md; what they leave out goes to stderr
     tools/release/release --new-project    reset VERSION and CHANGELOG.md in a fresh copy, open the adapt task;
-                                           record the template release in .aeion-template for template-update
+                                           record the template release in .aeion-template for template-update;
+                                           remove the template's own specification, never one of yours
 
 A '## ' line is a heading; when an example or a code block makes that uncertain, the tool refuses and changes nothing.
 Each file is replaced in one step, VERSION last. A run that stops on the way (a full disk, a kill) is finished by the
@@ -15,6 +16,7 @@ come after the release pull request merges (skill ship)."""
 import argparse
 import contextlib
 import datetime
+import json
 import os
 import re
 import subprocess
@@ -24,11 +26,14 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path[:0] = [str(ROOT / ".claude/hooks"), str(ROOT / "tools/release")]
+from aeion_settings import fingerprint  # noqa: E402
 from handovers import TASK_HEADER  # noqa: E402 - the one text of an empty task list.
 import release_notes  # noqa: E402
 
 SEMVER = re.compile(r"(\d+)\.(\d+)\.(\d+)")
 UNRELEASED = "## [Unreleased]"
+# The fingerprint of knowledge/spec/spec.json as this release of the template ships it; its test fails when it is old.
+TEMPLATE_SPEC = "f49c0b22bfad9bfd8576419b9b6a633cc37f0591f8705225a17804e48ffacbe0"
 ADAPT = "## Adapt Æion Template to this project"
 ADAPT_ENTRY = f"""{ADAPT} — ACTIVE
 - Owner decision: <date>, started from Æion Template (knowledge/decisions/ADR-001).
@@ -80,6 +85,21 @@ def github_notes(root, changelog, cut, version):
     return text
 
 
+def drop_template_spec(root):
+    """Remove the specification of the template itself: its rules are not this project's, and the doc gate would read
+    them as such. Only from a fresh copy, and only the exact file the template ships: one you changed stays."""
+    folder = root / "knowledge/spec"
+    try:
+        spec = json.loads((folder / "spec.json").read_text(encoding="utf-8"))
+        lock = json.loads((folder / "axiom.lock.json").read_text(encoding="utf-8"))
+        shipped = (lock["spec_path"], lock["spec_sha256"], fingerprint(spec)) == ("spec.json", TEMPLATE_SPEC, TEMPLATE_SPEC)
+    except (OSError, ValueError, KeyError, TypeError):
+        return
+    if shipped and folder.resolve() == root / "knowledge/spec":
+        for name in ("spec.json", "axiom.lock.json"):
+            (folder / name).unlink()
+
+
 def new_project(root, date):
     """A copy of the template starts as a new project: version 0.1.0, no history, one task (adapt it)."""
     if template_clone(root):
@@ -91,6 +111,7 @@ def new_project(root, date):
     # The template release this copy came from is template-update's baseline; a second run keeps it.
     marker = root / ".aeion-template"
     if not marker.exists():
+        drop_template_spec(root)
         replace_whole(marker, f"v{(root / 'VERSION').read_text(encoding='utf-8').strip()}\n")
     # The adapt task goes first, once. Git keeps no copy of this file, so an entry already in it is never dropped.
     entries = sections(tasks)

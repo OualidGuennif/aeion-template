@@ -102,12 +102,17 @@ session = session if isinstance(session, str) and aeion_settings.SESSION_ID.full
 gate, gate_problem = aeion_settings.doc_gate(ROOT)
 prof, _, prof_problem = aeion_settings.profile(ROOT)
 url, _, framework_problem = aeion_settings.framework(ROOT)
-if framework_problem:
+held = (None, None, None, None) if url else aeion_settings.local_spec(ROOT)
+if framework_problem and not held[3]:
     framework = f"off ({framework_problem})"
 elif url:
     version, unready = aeion_settings.cached_health(ROOT, url)
     framework = (f"on → {url} (aeion-framework {version}, ready)" if version
                  else f"on → {url}, but {unready}; spec reads fail until it answers") + "; skill framework"
+elif held[0]:
+    framework = f"from {held[2]} in this repository ({held[1][:16]}), no service needed; skill framework"
+elif held[3]:
+    framework = f"off, and @req files stay closed: {held[3]}"
 else:
     framework = "off"
     # Committed @req annotations say this project is specified with aeion-framework; this clone is not connected.

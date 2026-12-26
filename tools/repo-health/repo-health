@@ -60,12 +60,7 @@ def longest_comment_block(text):
 
 def main(argv):
     files = checked_files()
-    candidates = [p for p in files if is_source(p) and not p.name.startswith("test_")]
-    # The versioned passive library preserves upstream formatting; its own integrity check is mandatory.
-    catalog = ROOT / "skills/catalog.json"
-    passive_pool = (catalog.is_file() and not catalog.is_symlink()
-                    and json.loads(catalog.read_text()).get("generator") == "aeion-skill-files-v2")
-    sources = [p for p in candidates if not (passive_pool and p.relative_to(ROOT).parts[0] == "skills")]
+    sources = [p for p in files if is_source(p) and not p.name.startswith("test_")]
     big, blocks, long_files, per_folder = [], [], [], {}
     for p in sources:
         text = p.read_text(encoding="utf-8", errors="replace")
@@ -89,7 +84,6 @@ def main(argv):
     counted = [name for name in top if name not in unshipped]
     card = {"agents_md_lines": lines("AGENTS.md"), "work_current_lines": lines("work/current.md"),
             "source_files_checked": len(sources), "source_suffixes": sorted(SOURCE),
-            "passive_pool_source_files_excluded": len(candidates) - len(sources),
             "files_over_1500_lines": big, "comment_blocks_over_20_lines": blocks, "top_level_folders": top,
             "top_level_folders_not_shipped": [name for name in top if name in unshipped],
             "unfilled_handovers": len(handovers.unfilled_files(ROOT)),

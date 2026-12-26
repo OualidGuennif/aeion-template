@@ -51,18 +51,10 @@ Mistakes in how these ideas are combined here are ours, not theirs.
   selection and source-based workflow discovery. Existing attribution above is retained.
 - **Anthropic official plugins / security-guidance contributors** (Apache-2.0 for that plugin):
   data-flow-oriented security inspection. Plugin-specific terms still apply; proprietary
-  `claude-security` definitions are not transplanted into the cross-host pool.
-- **Anthropic knowledge-work-plugins contributors** (upstream component terms apply): passive
-  specialist workflow references. https://github.com/anthropics/knowledge-work-plugins
+  `claude-security` definitions are not transplanted.
 
-The versioned skills/catalog.json records exact source commits, entrypoint fingerprints and license
-files. Native Template text is selectively adapted, not a wholesale copy of upstream prompts. The separate passive pool contains upstream skill/agent files and supporting resources,
-with three source-hash-bound scanner annotation comments recorded in tools/skills/annotations.json, with license texts under skills/licenses/.
-Three of those files are modified by source-hash-bound security patches recorded in tools/skills/patches.json: the
-skill-creator eval-viewer/generate_review.py and eval-viewer/viewer.html (Apache-2.0) and the continuous-learning-v2
-scripts/instinct-cli.py (MIT);
-each changed line is marked "Æion Template security patch".
-No upstream agent-launch mandate, model setting or generic threshold is adopted.
+The template's skills are adapted by hand; no upstream file is copied. No upstream agent-launch mandate, model setting or
+generic threshold is adopted.
 
 ## Superpowers license notice
 

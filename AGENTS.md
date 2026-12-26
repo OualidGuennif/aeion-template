@@ -28,7 +28,6 @@ knowledge/    canonical knowledge in the OKF format (index.md first): policies, 
 work/         local, ignored by git: current.md, the open tasks (session start creates it), and handovers/
 tech-watch/   the technical watch: method, and pending dated packages
 loops/        orchestrator.sh and its prompts, schedules, issue protocol, Decisions API client (off)
-skills/       versioned passive skills and agent profiles; no automatic agent launching
 tools/        knowledge/link/health checks, context budget, release, agent adapters, language servers,
               security/ (the crypto and repository checks), aeion-settings (the owner's switch) and framework/ (the aeion-framework client)
 .claude/      original hooks, maintained skills, path-scoped rules, hookify examples
@@ -56,7 +55,6 @@ A skill is `.agents/skills/<name>/SKILL.md`; open it when your agent does not of
 | --- | --- |
 | Agent setup, modes, runtime differences | [Getting started](knowledge/operations/getting-started.md); [Setups](knowledge/operations/setups.md); [Compatibility](knowledge/operations/agent-compatibility.md) |
 | Updating an adopted project to a new release | `.agents/skills/template-update/SKILL.md`; `tools/agents/template-update` |
-| Task guidance | `.agents/skills/skill-route/SKILL.md`: native first, optional passive pool; no automatic agents |
 | Any change | `knowledge/index.md`, then the doc of the area; `.agents/skills/plan/SKILL.md` |
 | A feature or component | `knowledge/policies/specs-first.md`; `.agents/skills/spec/SKILL.md`; the component doc |
 | Tracing code before changing it | its `Spec:` header; `tools/knowledge/doc-links --for FILE` names the docs the [doc gate](knowledge/components/doc-gate.md) asks you to read first |

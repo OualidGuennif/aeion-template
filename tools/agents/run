@@ -6,9 +6,11 @@ import os
 import re
 from pathlib import Path
 import signal
+import shutil
 import subprocess
 import sys
 import time
+import tomllib
 import uuid
 
 root = Path(__file__).resolve().parents[2]
@@ -168,6 +170,29 @@ def codex_has_config(arguments, key):
     return False
 
 
+def codex_unapproved(options):
+    """What a person has not approved yet in Codex, in words, or None. Codex skips a project's hooks without an error:
+    `codex exec` prints one warning line about the project, and says nothing about the hooks. An option gives each approval for one run."""
+    home = Path(os.environ.get('CODEX_HOME') or Path.home() / '.codex')
+    try:
+        held = tomllib.loads((home / 'config.toml').read_text(encoding='utf-8'))
+    except FileNotFoundError:
+        held = {}
+    except (OSError, ValueError):
+        return None  # Codex reads its own settings; it says what is wrong with them.
+    folders = [root]
+    if shutil.which('git'):
+        done = subprocess.run(['git', 'rev-parse', '--path-format=absolute', '--git-common-dir'], cwd=root, capture_output=True, text=True)
+        if done.returncode == 0:
+            folders.append(Path(done.stdout.strip()).parent)  # a worktree is trusted with its main checkout
+    projects, state = held.get('projects') or {}, (held.get('hooks') or {}).get('state') or {}
+    if '--trust' not in options and not any((projects.get(str(folder)) or {}).get('trust_level') == 'trusted' for folder in folders):
+        return 'this project is not trusted'
+    if '--dangerously-bypass-hook-trust' not in options and not any(str(name).startswith(f'{folder}/.codex/hooks.json:') for name in state for folder in folders):
+        return 'its hooks are not approved'
+    return None
+
+
 # `codex exec` and `opencode run` read a piped input before they start, like Pi's print mode (checked live
 # 2026-12-11 with an input held open), so a headless run gets an empty input unless the caller passes --stdin.
 # Only the subcommand counts: a prompt word or an option value that reads `run` leaves an interactive run its terminal.
@@ -258,6 +283,11 @@ if provider == 'dsh':
     patch = ['--patch', str(root / '.dsh/template.patch.yml')]
     launch(['dsh', '--profile', profile, *patch, *rest])
 if provider == 'codex':
+    # After `--` come the words of the prompt.
+    missing = shutil.which('codex') and codex_unapproved(arguments[:arguments.index('--')] if '--' in arguments else arguments)
+    if missing:
+        print(f'Æion Template: Codex runs without the hooks: {missing}. Nothing refuses .env or asks for a doc first. Once, on this '
+              'machine: run `tools/agents/run codex`, trust the project, approve the hooks in /hooks, then restart.', file=sys.stderr)
     launch(['codex', *arguments], stdin=piped)
 if provider == 'devin':
     launch(['devin', *arguments])

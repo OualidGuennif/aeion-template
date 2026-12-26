@@ -1,0 +1,6 @@
+{
+  "name": "Æion Template",
+  "build": { "dockerfile": "Dockerfile", "context": "." },
+  "remoteUser": "dev",
+  "mounts": ["source=aeion-${devcontainerId},target=/home/dev,type=volume"]
+}

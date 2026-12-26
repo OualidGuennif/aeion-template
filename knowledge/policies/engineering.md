@@ -145,10 +145,3 @@ tests for what changed still run.
 
 Locate the current owner of the behaviour, its tests and its spec; change the minimum; keep
 existing contracts unless the task requires changing them. No abstraction is created "for later".
-
-## Passive upstream data
-
-The root `skills/` pool preserves source skill/agent/resource files as data with their original
-licenses and fingerprints. Repository source-size/comment heuristics apply to authored code,
-including `tools/skills/`, while the identified passive pool has its own mandatory integrity
-check in `tools/template-tests`. No upstream executable is run by indexing/search/validation.

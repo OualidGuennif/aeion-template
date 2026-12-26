@@ -4,6 +4,7 @@ import contextlib
 import importlib.machinery
 import importlib.util
 import io
+import json
 import os
 import subprocess
 import sys
@@ -13,6 +14,8 @@ from pathlib import Path
 from unittest import mock
 
 TOOL = Path(__file__).resolve().parents[1] / "release"
+sys.path.insert(0, str(TOOL.parents[2] / ".claude/hooks"))
+from aeion_settings import fingerprint  # noqa: E402
 HEAD = "# Changelog\n\n## [Unreleased]\n"
 # Text that names the headings: a sentence, then an example.
 INTRO = ("# Changelog\n\nA change adds its line under `## [Unreleased]`, above ## [1.2.0] - 2026-10-01.\n\n"
@@ -234,6 +237,31 @@ class ReleaseTests(unittest.TestCase):
                                           str(self.root)], capture_output=True, text=True, timeout=10)
                 self.assertNotIn("work/current.md", checked.stdout if before != self.TASKS else "")
         self.assertEqual((self.root / "knowledge/spec/spec.json").read_text(), '{"kept": true}')
+
+    def test_new_project_does_not_inherit_the_rules_of_the_template(self):
+        folder, shipped = self.root / "knowledge/spec", TOOL.parents[2] / "knowledge/spec"
+        if not (shipped / "axiom.lock.json").exists():
+            self.skipTest("this project was made from the template: its rules are already gone")
+        folder.mkdir(parents=True)
+        spec, lock = (json.loads((shipped / name).read_text()) for name in ("spec.json", "axiom.lock.json"))
+        edited = dict(spec, project=dict(spec["project"], description="Ours now."))
+
+        def kept(spec, lock, fresh=True):
+            self.write("1.4.0\n", HEAD)
+            (folder / "spec.json").write_text(json.dumps(spec))
+            (folder / "axiom.lock.json").write_text(json.dumps(lock))
+            if fresh:
+                (self.root / ".aeion-template").unlink(missing_ok=True)
+            result = self.release("--new-project")
+            self.assertEqual(result.returncode, 0, result.stderr)
+            return sorted(path.name for path in folder.iterdir())
+        both = ["axiom.lock.json", "spec.json"]
+        self.assertEqual(kept(spec, lock), [])
+        self.assertEqual(kept(edited, lock), both, "a file its lock does not vouch for was changed by someone")
+        self.assertEqual(kept(edited, dict(lock, spec_sha256=fingerprint(edited))), both, "changed, with its lock")
+        self.assertEqual(kept(spec, dict(lock, spec_path="other.json")), both, "a lock that names another file")
+        # After the first run the project is yours, whatever its files say.
+        self.assertEqual(kept(spec, lock, fresh=False), both)
 
     def test_new_project_refuses_in_the_template_clone(self):
         self.write("1.4.0\n", HEAD)

@@ -380,8 +380,10 @@ qualification and setup commands are recorded below.
    account/provider settings.
 2. Claude: trust the workspace, then `tools/agents/run claude`.
 3. Codex: trust the project in native settings, review/enable the local hooks in `/hooks`, restart,
-   then `tools/agents/run codex`. A trusted project and trusted hook sources are distinct. Do not
-   disable trust checks globally to make discovery appear successful.
+   then `tools/agents/run codex`. A trusted project and trusted hook sources are distinct: two approvals, made
+   once per machine. `codex exec` never asks for them and goes on without the hooks, so the launcher says it when one is missing. In a
+   throwaway container, `codex exec --trust --dangerously-bypass-hook-trust` gives both for that run. Do not disable
+   trust checks globally to make discovery appear successful.
 4. OpenCode: `tools/agents/run opencode`. The root config selects the maintained skill directory;
    the native loader loads the local plugin directory. A database schema conflict can use
    `--isolated`, a separate ignored XDG profile; connect that profile's provider natively.

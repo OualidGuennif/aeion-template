@@ -24,7 +24,6 @@ They live in `.claude/skills/`, also reachable as `.agents/skills/<name>/SKILL.m
 | `retro` | weekly or after a long session: lessons into hooks, skills and preferences |
 | `loop-triage` | an outer-loop finding: turn it into an issue an inner loop can fix |
 | `adopt` | apply Æion Template to an existing repository, one phase at a time |
-| `skill-route` | pick the guidance for a task: native skills first, then the optional passive pool |
 | `template-update` | move an adopted project to a new template release |
 | `factory-run` | a headless worker does a ticket alone and leaves a receipt (factory profile) |
 | `goldfish-spec` | work from a zero-history aeion-spec brief |
@@ -59,6 +58,7 @@ tools/aeion-settings doc-gate enforce|warn|off      # the doc gate: refuse, remi
 tools/aeion-settings framework [URL|off]            # framework mode: probes the service, 1.1 up to 2.0
 tools/aeion-settings --profile human|factory         # factory: headless workers; one worker: AEION_PROFILE=factory
 tools/framework/serve check|up|down                 # serve spec/spec.json with aeion-framework in Docker
+tools/framework/spec list|pull PROJECT-010          # take a program's specification from your organization's registry
 tools/framework/axiom-api node REQ-001              # in framework mode: one requirement's brief
 tools/framework/axiom-api context REQ-001 --scope change   # what a change to it touches
 python3 tools/framework/tests/test_axiom_api.py     # the framework client against a local stand-in

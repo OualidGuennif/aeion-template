@@ -42,8 +42,6 @@ Verify native discovery/denial behavior. A folder existing is not proof that cal
 ## Preserve native integration boundaries
 Confirm which host discovers skills and which hooks it actually trusts. Shared skill links
 should resolve to one maintained definition; do not copy a second policy set per harness.
-If the project-local skills pool is present, use its files as optional guidance only, never register
-hundreds of source skills or agent profiles globally. A missing pool must not break adoption.
 
 Run a harmless allowed action and a safe refused fixture through the available native adapter
 when authorized; otherwise qualify only the static configuration. Keep an inventory of retained

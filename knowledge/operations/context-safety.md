@@ -194,11 +194,11 @@ Startup and the first prompt allow a native bootstrap before usage exists. All l
 requires a positive native observation. A bounded retry waits for asynchronous transcript writes;
 unavailable usage denies the current tool call (the agent keeps running and may retry it;
 PostToolUse passes; other events stop) without latching STOPPED, so a later valid observation
-can recover. Two calls pass without a count. A call closure admits is open at any size. And a
-compaction ends its transcript at its boundary, so its first answer has persisted no usage yet: in
-RECOVERING the first 20 tool calls pass unmeasured (the context is small by construction, and even a
-task-list update was denied), the first count ends that grace, and a transcript that never records
-usage is denied from the 21st call. A PostToolUse warning from the prompt-defense scan travels in the same assistant
+can recover. Two calls pass without a count. A call closure admits is open at any size. And a new
+session, or a compaction, which ends its transcript at its boundary, has persisted no usage before its
+first answer: there the first 20 tool calls pass unmeasured (the context is small by construction, and
+even a task-list update was denied), the first count ends that grace, and a transcript that never records
+usage is denied from the 21st call. A subagent's first calls have no such grace at its start. A PostToolUse warning from the prompt-defense scan travels in the same assistant
 context and changes no budget decision. Invalid complete records remain terminal: that is an
 integrity failure, not a size. A `compact_boundary` or compact SessionStart clears the
 old observation and ends a 450k or 500k closure. Smaller model windows retain

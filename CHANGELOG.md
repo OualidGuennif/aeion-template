@@ -6,6 +6,26 @@ dates them at release time. Spec: knowledge/policies/engineering.md
 
 ## [Unreleased]
 
+- New: A specification committed with its lock works without a service. The agent gets each requirement when it opens the
+  code, and cannot edit it before. Docker is now only for agents that cannot see the file, or for several projects.
+- Improved: One read gives up to 16 requirements, it was 8. Places named twice are named once.
+- Fixed: Another service, another pinned release or a changed specification is read again before an edit. The doc gate kept
+  the first answer.
+- Fixed: The stop's question no longer replaces the agent's answer: the agent is asked to give it again after. A headless run
+  prints only the last message.
+- Fixed: `tools/release/release --new-project` removes the template's own specification. A new project inherited rules that
+  are not its own.
+- New: `tools/framework/spec pull PROJECT-010` takes a program's accepted specification from your organization's registry. It
+  writes the file, its imports and its lock; you commit them, and nobody needs the registry afterwards.
+- New: `.devcontainer/` has everything in one container: Git, Python 3.14, Node, Claude Code, Codex and Pi. It works with Docker
+  alone, in VS Code and in GitHub Codespaces, and the agent sees only the project's folder.
+- Improved: `tools/agents/run codex` says when Codex will skip the hooks because nobody approved them. Codex itself says almost
+  nothing, and `.env` was then readable.
+- Improved: The template is five times smaller. The `skills/` library of 1,297 copied files and its `skill-route` selector are gone;
+  the template's own skills stay. A project that edited a copied file keeps it when it updates.
+- Fixed: The first tool call of a session is no longer refused while Claude Code writes its first usage record.
+- Docs: the setups say when a project needs the service, and most do not.
+
 ## [6.0.0] - 2026-12-26
 
 - New: `knowledge/operations/setups.md` explains every setup: local, team, factory, and with aeion-framework. The factory

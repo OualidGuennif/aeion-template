@@ -80,7 +80,7 @@ is not an independent review, a security certification or an exact-commit gate r
 ## Adaptation sources
 
 Technique sources: ECC `agents/code-reviewer.md` and Addy Osmani
-`skills/code-review-and-quality/SKILL.md`, at the commits recorded by the lifecycle
-catalog. Retained: surrounding-context checks, concrete failure evidence and noise
+`skills/code-review-and-quality/SKILL.md`, as read in October 2026.
+Retained: surrounding-context checks, concrete failure evidence and noise
 filtering. Rejected: mandatory agent spawning, fixed model, confidence percentages,
 generic line-count gates and blanket severity labels. Attribution remains in CREDITS.

@@ -6,14 +6,15 @@ description: Works with a project specified in aeion-framework's AxiomSpec when 
 # Framework
 
 ## Overview
-In framework mode the requirements live in an aeion-framework service, not in `knowledge/`. The
-component docs explain how the code works; the service says what it must do. Rules:
+In framework mode the requirements live in an AxiomSpec specification: the file `axiom.lock.json` vouches for in
+this repository, or an aeion-framework service. The component docs explain how the code works; the specification says
+what it must do. Rules:
 `knowledge/components/framework-mode.md`, and the framework's agent protocol (playbook 03).
 
 ## When to use
-Session start prints `framework: on → <address>`, or reading a file loads `AxiomSpec briefs`. With
-`framework: off`, and `@req` IDs in the code, the owner connects it (`tools/aeion-settings framework`);
-never connect it, or change the doc gate, yourself.
+Session start prints `framework: on → <address>` or `framework: from <file>`, or reading a file loads `AxiomSpec briefs`.
+With `framework: off`, and `@req` IDs in the code, the owner commits the specification and its lock or connects a service
+(`tools/aeion-settings framework`); never connect it, or change the doc gate, yourself.
 
 ## Process
 1. Find the requirements a change touches: the briefs a Read of the file loads, or
@@ -22,6 +23,9 @@ never connect it, or change the doc gate, yourself.
    `tools/framework/axiom-api context <ID>[,<ID>…]`.
 3. Before changing behavior: `tools/framework/axiom-api context <IDs> --scope change`, and continue
    with the `more:` command it prints until `complete` is true. Put the IDs in the plan.
+   Without a service only `node` answers here; the other questions go to a checkout of aeion-framework:
+   `AxiomSpec/axiom.py context|trace|gaps <spec.json> …`, with `--cursor` for the next page. No checkout: say in the plan
+   that the change scope was not read, and follow the `Linked:` IDs of the briefs with `node`.
 4. Implement. Annotate the code that implements a requirement with a comment holding `@req` and its
    IDs on one line; keep every annotation true to the code you leave.
 5. A requirement that looks wrong, or two that conflict: do not work around it. Write the problem,
@@ -45,4 +49,4 @@ code no longer implements; a change scope read without its last page.
 - [ ] The plan names the requirement IDs and the change scope was read to `complete: true`.
 - [ ] Every `@req` added or kept matches the code beside it.
 - [ ] Disagreements are in `axiom-proposals.md`, none worked around.
-- [ ] `gaps --phase implementation` was run and reported.
+- [ ] `gaps --phase implementation` was run and reported, or the report says why it could not run.

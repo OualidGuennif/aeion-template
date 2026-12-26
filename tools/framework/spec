@@ -1,0 +1,196 @@
+#!/usr/bin/env python3
+# Spec: knowledge/components/framework-mode.md
+"""Take a program's specification from your organization's registry (an aeion-framework service) into this repository.
+
+    tools/framework/spec list                          the programs the registry holds
+    tools/framework/spec pull PROGRAM [--version V]    write its accepted release here, with its lock and its imports
+    tools/framework/spec pull                          the same program again, at its accepted release of today
+
+--from URL names the registry, else AEION_REGISTRY; AEION_FRAMEWORK_TOKEN is sent when it is set. Commit what is written:
+agents read the files, so the registry is asked only by this command. Nothing is written over a specification edited here.
+Exit 0 done, 1 refused or unreachable, 2 bad arguments."""
+import argparse
+import json
+import os
+import posixpath
+import re
+import sys
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / ".claude/hooks"))
+import aeion_settings as settings  # noqa: E402
+
+SECONDS = 60  # the first question after a new release can make the registry verify its whole store
+NAME = re.compile(r"[A-Z][A-Z0-9_]*-[0-9]{3,6}")
+VERSION = re.compile(r"[0-9]+\.[0-9]+\.[0-9]+")
+DIGEST = re.compile(r"[0-9a-f]{64}")
+
+
+class Refused(Exception):
+    """Why nothing was written, in words the reader can act on."""
+
+
+def ask(base, path):
+    """The JSON answer of the registry."""
+    try:
+        status, body, _ = settings.request(base + path, SECONDS)
+    except settings.InsecureToken as error:
+        raise Refused(str(error)) from None
+    except (OSError, ValueError) as error:
+        raise Refused(f"the registry at {base} is unreachable ({type(error).__name__})") from None
+    if status != 200 or not isinstance(body, dict):
+        said = body if isinstance(body, dict) else {}
+        raise Refused(f"{said.get('code', f'HTTP {status}')} from {base}{path}: {said.get('detail', 'no answer')}")
+    return body
+
+
+def release(base, digest, project, version=None):
+    """One release, only when its content is what its digest, its project and its version say."""
+    if not DIGEST.fullmatch(str(digest)):
+        raise Refused(f"the registry named no digest for {project}")
+    spec = ask(base, f"/v1/releases/{digest}")
+    try:
+        said = settings.fingerprint(spec), spec["project"]["id"], spec["release"]["version"]
+    except (KeyError, TypeError, ValueError):
+        raise Refused(f"the registry's answer for {project} is not a specification") from None
+    if said[:2] != (digest, project) or version not in (None, said[2]) or not VERSION.fullmatch(said[2]):
+        raise Refused(f"the registry answered {said[1]} {said[2]} ({said[0][:16]}) for {project} ({digest[:16]})")
+    return spec
+
+
+def choose(base, program, version):
+    """The digest to take: the accepted release, or the named version when it passes. A tie is a person's to settle."""
+    project = ask(base, f"/v1/projects/{program}")
+    if version is None:
+        head = project["accepted_head"]
+        if project["tied_heads"]:
+            raise Refused(f"two releases claim the last version of {program} ({', '.join(d[:16] for d in project['tied_heads'])}); "
+                          "its owners settle it, or name an older one with --version")
+        if head is None:
+            raise Refused(f"{program} has no accepted release: its approvals or its chain do not pass")
+        version = head["version"]  # Two that pass may share it, below a newer one that does not.
+    found = [row for row in project["releases"] if row["version"] == version]
+    passed = [row["spec_sha256"] for row in found if row["status"] == "pass"]
+    if len(passed) != 1:
+        held = ", ".join(f"{row['version']} ({row['status']})" for row in project["releases"])
+        raise Refused(f"{program} has {'no single accepted' if found else 'no'} version {version}; it holds {held}")
+    return passed[0]
+
+
+def held_here(root):
+    """(where the lock is, its content, the specification's path) of this repository; the default places when it has none."""
+    locks = [name for name in (settings.SPEC_LOCK, *(f"{folder}{settings.SPEC_LOCK}" for folder in settings.SPEC_FOLDERS)) if (root / name).exists()]
+    if len(locks) > 1:
+        raise Refused(f"several specification locks: {', '.join(locks)}")
+    if not locks:
+        if (root / "spec/spec.json").exists():
+            raise Refused("spec/spec.json is here without a lock: nothing says where it comes from, so it is not replaced")
+        return settings.SPEC_LOCK, None, "spec/spec.json"
+    try:
+        lock = json.loads((root / locks[0]).read_text(encoding="utf-8"))
+        path = posixpath.normpath(posixpath.join(posixpath.dirname(locks[0]), lock["spec_path"]))
+        whole = settings.fingerprint(json.loads(settings._own_file(root, path))) == lock["spec_sha256"]
+    except (OSError, ValueError, KeyError, TypeError) as error:
+        raise Refused(f"{locks[0]} or its specification cannot be read ({type(error).__name__}); restore them from git") from None
+    if not whole:
+        raise Refused(f"{path} was edited here: its lock no longer matches. Restore it, or propose the change where the "
+                      "specification is written")
+    return locks[0], lock, path
+
+
+def imports(base, spec):
+    """{file name: release} of everything the specification imports, and what that imports in turn."""
+    found, waiting = {}, list(spec["imports"])
+    while waiting:
+        item = waiting.pop()
+        if not NAME.fullmatch(item["project_id"]) or not VERSION.fullmatch(item["version"]):
+            raise Refused(f"an import has no usable name: {item['project_id']} {item['version']}")
+        name = f"{item['project_id']}-{item['version']}.json"
+        if name not in found:
+            found[name] = release(base, item["spec_sha256"], item["project_id"], item["version"])
+            waiting += found[name]["imports"]
+    return found
+
+
+def write(path, value):
+    """The whole file or none of it."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    part = path.with_name(f".{path.name}.part")
+    part.write_text(json.dumps(value, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+    os.replace(part, path)
+
+
+def pull(root, base, program, version):
+    lock_at, lock, spec_at = held_here(root)
+    program = program or (lock or {}).get("project_id")
+    if not program:
+        raise Refused("name the program: tools/framework/spec list shows them")
+    if lock and lock["project_id"] != program:
+        raise Refused(f"this repository holds {lock['project_id']}; to change program, remove {lock_at} and {spec_at} first")
+    digest = choose(base, program, version)
+    if lock and lock["spec_sha256"] == digest:
+        print(f"{program} {lock['version']} is already here ({digest[:16]}).")
+        return
+    spec = release(base, digest, program, version)
+    beside = imports(base, spec)
+    folder = (root / spec_at).parent / "imports"
+    for name, text in beside.items():
+        write(folder / name, text)
+    write(root / spec_at, spec)
+    write(root / lock_at, {"project_id": program, "version": spec["release"]["version"],
+                           "spec_path": posixpath.relpath(spec_at, posixpath.dirname(lock_at) or "."), "spec_sha256": digest})
+    for old in folder.glob("*.json") if folder.is_dir() else ():
+        if old.name not in beside:
+            old.unlink()
+    was = f", it was {lock['version']}" if lock else ""
+    print(f"{spec_at}: {program} {spec['release']['version']}{was}, {spec['project']['name']} ({digest[:16]}).")
+    if beside:
+        print(f"It imports {', '.join(sorted(name[:-5] for name in beside))}, written in {folder.relative_to(root)}/.")
+    print(f"Read the change with git diff, then commit {posixpath.dirname(spec_at)}/ and {lock_at}.")
+
+
+def listing(base):
+    rows = ask(base, "/v1/snapshots")["snapshots"]
+    for program in sorted({row["project_id"] for row in rows}):
+        head = ask(base, f"/v1/projects/{program}")["accepted_head"]
+        name = release(base, head["spec_sha256"], program)["project"]["name"] if head else "no accepted release"
+        print(f"{program}  {head['version'] if head else '-':<8} {name}")
+    if not rows:
+        print("The registry holds no specification yet.")
+
+
+def main(argv):
+    parser = argparse.ArgumentParser(prog="tools/framework/spec", description=__doc__.split("\n")[0])
+    common = argparse.ArgumentParser(add_help=False)
+    common.add_argument("--from", dest="base", metavar="URL", default=os.environ.get("AEION_REGISTRY"))
+    common.add_argument("--root", default=str(ROOT), help=argparse.SUPPRESS)
+    sub = parser.add_subparsers(dest="command", required=True)
+    sub.add_parser("list", parents=[common])
+    take = sub.add_parser("pull", parents=[common])
+    take.add_argument("program", nargs="?")
+    take.add_argument("--version")
+    options = parser.parse_args(argv)
+    if options.command == "pull" and options.program and not NAME.fullmatch(options.program):
+        parser.error("PROGRAM is an ID like PROJECT-010")
+    try:
+        if not options.base:
+            raise Refused("no registry: give its address with --from URL, or set AEION_REGISTRY")
+        base = options.base.rstrip("/")
+        if problem := settings.address_problem(base):
+            raise Refused(problem)
+        if options.command == "list":
+            listing(base)
+        else:
+            pull(Path(options.root).resolve(), base, options.program, options.version)
+    except (KeyError, TypeError) as error:
+        print(f"spec: the registry's answer is not what aeion-framework promises ({type(error).__name__})", file=sys.stderr)
+        return 1
+    except (Refused, OSError) as error:
+        print(f"spec: {error}", file=sys.stderr)
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

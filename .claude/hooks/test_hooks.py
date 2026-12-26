@@ -2049,6 +2049,17 @@ expect("session-start names an unreachable framework address",
        session_start(None, env={"AEION_FRAMEWORK_URL": "http://127.0.0.1:9"}), 0, "framework: on → http://127.0.0.1:9, but")
 expect("session-start refuses a bad framework address", session_start(None, env={"AEION_FRAMEWORK_URL": "ftp://x"}), 0,
        "framework: off (AEION_FRAMEWORK_URL: the address must be an http")
+# A specification kept in the project needs no address; one its lock does not vouch for is said, and closes the code.
+kept = {"project": {"id": "PROJECT-900"}, "release": {"version": "0.1.0"}, "nodes": [], "edges": []}
+lock = {"project_id": "PROJECT-900", "version": "0.1.0", "spec_path": "spec/spec.json", "spec_sha256": aeion_settings.fingerprint(kept)}
+for git in (True, False):
+    expect(f"session-start names the specification of this repository (git {git})",
+           session_start(None, git=git, files={"spec/spec.json": json.dumps(kept), "axiom.lock.json": json.dumps(lock)}), 0,
+           f"framework: from spec/spec.json in this repository ({lock['spec_sha256'][:16]}), no service needed")
+kept["project"]["title"] = "changed"
+expect("session-start names a specification its lock does not vouch for",
+       session_start(None, files={"spec/spec.json": json.dumps(kept), "axiom.lock.json": json.dumps(lock)}), 0,
+       "framework: off, and @req files stay closed: axiom.lock.json does not hold the fingerprint of spec/spec.json")
 
 # doc gate: in a throwaway project, so the owner's own settings never decide a case.
 project = Path(tempfile.mkdtemp())
