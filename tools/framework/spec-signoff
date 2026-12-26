@@ -23,6 +23,7 @@ import re
 import runpy
 import subprocess
 import sys
+import tempfile
 import time
 import xml.etree.ElementTree as ElementTree
 from collections import namedtuple
@@ -407,7 +408,10 @@ def record(output, name, command):
     if (not path or not (root / path).is_file() or not re.fullmatch(r"python[0-9.]*" if python else r"(?:ba|z)?sh", Path(command[0]).name)
             or Path(*command[1:2]).resolve() != (root / path).resolve() or set(command[2:]) - ({"-v", "-b"} if python else set())):
         raise Stop(f"{name}: give the path of the test file from the top of the repository, then `python3 FILE [-v] [-b]` or `bash FILE`")
-    began = time.time_ns()
+    # The file system's own clock runs a little behind the machine's: just before its present tick is before any later change.
+    Path(output).parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryFile(dir=Path(output).parent) as clock:
+        began = os.fstat(clock.fileno()).st_mtime_ns - 1
     # Python would leave its compiled files in the tree, newer than this report.
     done = subprocess.run(command, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace",
                           env={**os.environ, "PYTHONDONTWRITEBYTECODE": "1"})
@@ -432,7 +436,6 @@ def record(output, name, command):
             case = ElementTree.SubElement(suite, "testcase", classname=f"{module}.{inside}".rstrip("."), name=test, file=path)
             if result != "ok":
                 ElementTree.SubElement(case, "skipped" if result == "skipped" else "failure")
-    Path(output).parent.mkdir(parents=True, exist_ok=True)
     ElementTree.ElementTree(suite).write(output)
     os.utime(output, ns=(began, began))
     return done.returncode
