@@ -408,7 +408,9 @@ def record(output, name, command):
             or Path(*command[1:2]).resolve() != (root / path).resolve() or set(command[2:]) - ({"-v", "-b"} if python else set())):
         raise Stop(f"{name}: give the path of the test file from the top of the repository, then `python3 FILE [-v] [-b]` or `bash FILE`")
     began = time.time_ns()
-    done = subprocess.run(command, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace")
+    # Python would leave its compiled files in the tree, newer than this report.
+    done = subprocess.run(command, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace",
+                          env={**os.environ, "PYTHONDONTWRITEBYTECODE": "1"})
     sys.stdout.write(done.stdout)
     suite = ElementTree.Element("testsuite", name=path)
     case = ElementTree.SubElement(suite, "testcase", name=Path(path).name, file=path)

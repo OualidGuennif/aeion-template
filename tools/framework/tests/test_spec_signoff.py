@@ -65,6 +65,7 @@ class Repository(unittest.TestCase):
         self.addCleanup(temporary.cleanup)
         self.root = Path(temporary.name).resolve()
         self.env = {name: value for name, value in os.environ.items() if not name.startswith(("AEION_", "GIT_"))}
+        self.env.pop("PYTHONDONTWRITEBYTECODE", None)      # as on a machine that keeps compiled files
         self.git("init", "-q", "-b", "main")
         self.write("src/ledger.py", f"# {MARK} REQ-001\ndef refund():\n    pass\n")
         self.write("src/log.py", "x = 1\n")
@@ -185,7 +186,9 @@ class TouchedTests(Repository):
         self.write("src/ledger.py", f"# {MARK} REQ-001\n")
         for arguments in ((), ("--diff", "")):
             with self.subTest(arguments):
-                self.assertEqual(self.answer(*arguments, code=1, GIT_TEST_ASSUME_DIFFERENT_OWNER="1")["result"], "stop")
+                # A machine's own git settings may trust every folder, as GitHub's do: they are left out.
+                refuses = {"GIT_TEST_ASSUME_DIFFERENT_OWNER": "1", "GIT_CONFIG_NOSYSTEM": "1", "GIT_CONFIG_GLOBAL": os.devnull}
+                self.assertEqual(self.answer(*arguments, code=1, **refuses)["result"], "stop")
         with self.assertRaises(subprocess.SubprocessError):
             settings.spec_locks(self.root / ".git")
 
