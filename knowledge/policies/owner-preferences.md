@@ -44,8 +44,9 @@ under its heading: `- <preference> (<source>, YYYY-MM-DD)`.
   for necessary user decisions and concise final results (chat, 2026-10-29).
 - `work/current.md` is never committed; every clone gets its own, created and checked at session start
   (chat, 2026-12-25)
-- GitHub release notes carry the changelog lines only, with no "Generated with Claude Code" line
-  (chat, 2026-11-04)
+- Every repository's GitHub release notes have one short format, made from `CHANGELOG.md` lines that start with
+  `- New: `, `- Improved: ` or `- Fixed: `, first sentence 140 characters at most, `(#12)` at the end
+  ([release notes](release-notes.md)); no "Generated with Claude Code" line (chat, 2026-11-04 and 2026-12-26)
 
 ## Engineering
 

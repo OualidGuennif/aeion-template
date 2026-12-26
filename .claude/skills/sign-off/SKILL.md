@@ -15,7 +15,7 @@ Done means proven and documented, not "the code is written". Reasons: `AGENTS.md
    report. Without a browser, report it NOT OBSERVED and ask the owner to look; never "works"
    (`knowledge/policies/ui-ux.md`).
 2. `tools/knowledge/doc-links --diff origin/develop --worktree` (`origin/main` without a develop branch; skipped without git): for each L3, update the doc (skill `okf-update`) or add `Docs-Checked: knowledge/<doc>.md -- <why no fact changed>` to a commit message.
-3. `CHANGELOG.md`: a line under `## [Unreleased]` for what users will notice. `work/current.md`: update the task's entry, or delete it when done.
+3. `CHANGELOG.md`: a line under `## [Unreleased]` for what users will notice. It starts with `- New: `, `- Improved: ` or `- Fixed: `, its first sentence has 140 characters at most, and `(#12)`, the pull request, ends it (`knowledge/policies/release-notes.md`). `work/current.md`: update the task's entry, or delete it when done.
 4. A repository with an `axiom.lock.json`: `tools/framework/spec-signoff --worktree --report <JUnit files>`
    (`knowledge/components/spec-signoff.md`). Read every rule it lists before you go on. Exit 1 is a stop: fix it. Exit 3 is
    unknown: run the named tests, or report the rule as not proven; never as passed. When it says that

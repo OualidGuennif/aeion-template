@@ -52,7 +52,38 @@ class ReleaseTests(unittest.TestCase):
                          HEAD + "\n## [1.3.0] - 2026-10-28\n\n### Added\n- Develop flow.\n\n## [1.2.0] - 2026-10-01\n\n- Old.\n")
         self.assertTrue(result.stdout.startswith("Release v1.3.0\n\n### Added\n- Develop flow."))
         notes = self.release("--notes", "1.3.0")
-        self.assertEqual(notes.stdout, "### Added\n- Develop flow.\n")
+        # The notes take their own format; the changelog keeps its lines.
+        self.assertEqual((notes.returncode, notes.stdout, notes.stderr), (0, "## New\n\n- New: Develop flow.\n", ""))
+
+    def test_notes_link_the_pull_request_and_the_version_before(self):
+        # A repair of an older version stands above it: the version before is the next lower one, not the next line.
+        self.write("1.3.0\n", HEAD + "\n## [1.2.1] - 2026-10-20\n\n- Fixed: a click is lost (#9).\n"
+                   "\n## [1.3.0] - 2026-10-12\n\n- New: A page (#8)\n- Fixed: the AB-7 door\n" + OLD)
+        plain = "## Bug fixes\n\n- Fixed: A click is lost.\n"
+        self.assertEqual(self.release("--notes", "1.2.1").stdout, plain)
+        subprocess.run(["git", "init", "-q", str(self.root)], check=True)
+        self.assertEqual(self.release("--notes", "1.2.1").stdout, plain)
+        # The origin's password stays where it is.
+        subprocess.run(["git", "-C", str(self.root), "remote", "add", "origin", "https://name:word@github.com/octo/shop.git"],
+                       check=True)
+        page = "https://github.com/octo/shop"
+        for version, lines, last in (
+                ("1.2.1", f"## Bug fixes\n\n- Fixed: A click is lost. ({page}/pull/9)\n\n", "compare/v1.2.0...v1.2.1"),
+                ("1.3.0", f"## New\n\n- New: A page. ({page}/pull/8)\n\n", "compare/v1.2.1...v1.3.0"),
+                ("1.2.0", "## Improvements\n\n- Improved: Old.\n\n", "commits/v1.2.0")):
+            result = self.release("--notes", version)
+            self.assertEqual((result.returncode, result.stdout), (0, f"{lines}**Full Changelog**: {page}/{last}\n"))
+            self.assertEqual("a ticket ('AB-7')" in result.stderr, version == "1.3.0", result.stderr)
+        # A folder of its own inside that repository has no address.
+        inner = self.root / "inner"
+        inner.mkdir()
+        for name in ("VERSION", "CHANGELOG.md"):
+            (inner / name).write_text((self.root / name).read_text())
+        self.assertEqual(self.release("--root", str(inner), "--notes", "1.2.1").stdout, plain)
+        # Without git the notes are the same as in a plain folder.
+        bare = subprocess.run([sys.executable, str(TOOL), "--root", str(self.root), "--notes", "1.2.1"], capture_output=True,
+                              text=True, timeout=10, env={"PATH": str(inner)})
+        self.assertEqual((bare.returncode, bare.stdout), (0, plain), bare.stderr)
 
     def test_major_and_patch_bumps(self):
         self.write("1.3.4\n", HEAD + "- Fix.\n")
@@ -110,9 +141,11 @@ class ReleaseTests(unittest.TestCase):
         result = self.release("minor")
         self.assertEqual((result.returncode, result.stdout), (0, "Release v1.3.0\n\n" + lines), result.stderr)
         self.assertEqual(self.state(), ("1.3.0\n", INTRO + "## [Unreleased]\n\n## [1.3.0] - 2026-10-28\n\n" + lines + OLD))
-        self.assertEqual(self.release("--notes", "1.3.0").stdout, lines)
-        self.assertEqual(self.release("--notes", "1.2.0").stdout, "- Old.\n")
-        self.assertEqual(self.release("--notes", "9.9.9").returncode, 1)
+        self.assertEqual(self.release("--notes", "1.3.0").stdout,
+                         "## Improvements\n\n- Improved: ```x``` and `## [Unreleased]`.\n")
+        self.assertEqual(self.release("--notes", "1.2.0").stdout, "## Improvements\n\n- Improved: Old.\n")
+        for version in ("9.9.9", "Unreleased"):
+            self.assertIn(f"has no section for {version}", self.release("--notes", version).stderr)
 
     def test_a_run_stopped_anywhere_is_finished_by_the_same_command(self):
         loader = importlib.machinery.SourceFileLoader("release_tool", str(TOOL))

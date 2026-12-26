@@ -15,7 +15,9 @@ version. Remove secrets and personal data from any output. A vulnerability goes 
 3. Make the smallest change that solves it. Read the doc that owns the area first
    (`tools/knowledge/doc-links --for FILE` names it), and update it when a fact changes.
 4. Add or update a test for a change in behaviour, and a line under `## [Unreleased]` in
-   [CHANGELOG.md](CHANGELOG.md) for what users will notice.
+   [CHANGELOG.md](CHANGELOG.md) for what users will notice. It starts with `- New: `, `- Improved: ` or
+   `- Fixed: `, its first sentence has 140 characters at most, and `(#12)`, the pull request, ends it
+   ([release notes](knowledge/policies/release-notes.md)).
 5. Run the checks, then open a pull request to the branch you started from.
 
 ```bash

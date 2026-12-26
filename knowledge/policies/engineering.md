@@ -114,7 +114,9 @@ local, without review, CI or a `work/current.md` entry, and pre-push lets the us
 tests for what changed still run.
 
 - Daily work is committed on `develop`; a parallel session uses a worktree on `task/<slug>` cut from
-  `develop` and merges back locally. Small commits, each with its `CHANGELOG.md` line under Unreleased.
+  `develop` and merges back locally. Small commits, each with its `CHANGELOG.md` line under Unreleased:
+  it starts with `- New: `, `- Improved: ` or `- Fixed: `, its first sentence has 140 characters at most, and `(#12)`,
+  the pull request, ends it ([release notes](release-notes.md)).
 - Before each push of `develop`, the skill `pr-review` reviews `origin/develop..HEAD`, verifies every finding and records `Review: OK` or `Review: NOT OK` (at most five findings)
   for the exact commit in `.aeion/reviews/<sha>.md`, then posts it on the commit. The hook
   `tools/git-hooks/pre-push` (`git config core.hooksPath tools/git-hooks`) refuses a push of `develop`
@@ -123,10 +125,9 @@ tests for what changed still run.
   green CI; then the local `develop` pulls it before new commits.
 - A release (skill `ship`): `tools/release/release <part>` bumps `VERSION` (SemVer) and dates the
   changelog (if it stops on the way, the same command finishes it); a pull request `develop → main` is
-  reviewed again and merged with a merge commit after a green CI; the merged commit is tagged `vX.Y.Z`
-  with its changelog section as release notes. The GitHub
-  release is named exactly `vX.Y.Z` — never a sentence, never a summary — and its body is that section,
-  unedited: the same simple bullet list as the first releases.
+  reviewed again and merged with a merge commit after a green CI; the merged commit is tagged `vX.Y.Z`.
+  The GitHub release is named exactly `vX.Y.Z` — never a sentence, never a summary — and its body is what
+  `tools/release/release --notes X.Y.Z` prints, unedited.
 - A new project starts with `tools/release/release --new-project`: `VERSION` 0.1.0, an
   empty `Unreleased`, and the "Adapt Æion Template to this project" entry first in the local `work/current.md`,
   dated today; `.aeion-template` records the template release copied

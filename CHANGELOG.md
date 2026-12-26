@@ -6,27 +6,20 @@ dates them at release time. Spec: knowledge/policies/engineering.md
 
 ## [Unreleased]
 
+- New: `tools/framework/spec-signoff` lists the rules a change touches, whether their tests passed, and who approves a changed rule. A result it cannot read is
+  unknown, never a pass; the network is asked only with `--instance`. Recipe: `knowledge/operations/write-an-axiomspec.md`.
+- New: `tools/framework/spec-change` says who may approve a changed rule: agents, only the owner, or nobody. A core rule, one whose risk is critical, is the
+  owner's, and so is a test of a core rule that is gone, renamed or skipped.
+- New: `tools/release/release --notes` writes the notes of every release in one short format. What it leaves out or cuts is
+  named on the error output, and `CHANGELOG.md` keeps its lines.
+- New: The rules of the template are written down in `knowledge/spec/spec.json`, each with the tests that check it.
+- Improved: Changelog lines now start with `- New: `, `- Improved: ` or `- Fixed: `, and their first sentence becomes the release note. It has 140
+  characters at most. Older lines still work (`knowledge/policies/release-notes.md`).
+- Improved: While the framework's service is down, the doc gate reads the rules of the pushed branch when their fingerprint is right.
+
 ## [5.0.1] - 2026-12-25
 
 - Docs: the README drops its link to the Æion modules, which visitors could not open.
-- Added: `tools/framework/spec-signoff` (owner, 2026-12-25). In a repository with an `axiom.lock.json` it lists the rules
-  a change touches, whether their tests ran and passed on this tree, and who approves a changed rule. Unknown is never a
-  pass: a result counts for the very file and class it names. A base is read by its whole name, so a tag called
-  `origin/main` hides nothing. It reads files and git, uses the standard library and asks the network only with `--instance`.
-  The sign-off skill calls it and the Stop hook puts its answer in the receipt. Recipe to write a specification, or to
-  change a rule: `knowledge/operations/write-an-axiomspec.md`.
-- Added: `tools/framework/spec-change` (owner, 2026-12-25). From the two texts of a specification it says whether agents may
-  approve the change (`ordinary`), only the owner (`core`: a rule whose risk is critical, before or after, or what it relies on)
-  or nobody (`invalid`). With the two versions of the test files of the core rules, a test that is gone, renamed or skipped is
-  the owner's, and one whose words change is named for the reviewers. So are every ordinary rule and every part that changed,
-  with the list of core rules, of the text and of those it imports (`--import`). One file, standard library only, for the program
-  that merges.
-- Changed: in framework mode, while the service is down, the doc gate loads the `@req` briefs from the specification of
-  the pushed branch, when its fingerprint matches `axiom.lock.json`. Every other case stays
-  closed, a local commit included.
-- Added: `knowledge/spec/`, the AxiomSpec of this repository (PROJECT-002): 11 rules, each with its test. Agents may
-  change them, except the core ones (risk critical), which only the owner changes. The lock sits beside the spec, because `template-update` never writes
-  `knowledge/spec/` into an adopted project and would copy a new file at the root.
 
 ## [5.0.0] - 2026-12-25
 

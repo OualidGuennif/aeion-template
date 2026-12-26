@@ -7,7 +7,9 @@ description: Cuts a release from develop to main behind a review and a green CI,
 
 ## Process
 1. On `develop`, pushed with `Review: OK`: `tools/release/release <major|minor|patch>` bumps `VERSION`
-   and dates the `Unreleased` lines of `CHANGELOG.md`; commit, review (skill `pr-review`), push.
+   and dates the `Unreleased` lines of `CHANGELOG.md`. `tools/release/release --notes X.Y.Z` prints the
+   release notes and names each line they cut or leave out: correct it in `CHANGELOG.md`
+   (`knowledge/policies/release-notes.md`). Commit, review (skill `pr-review`), push.
 2. `gh pr create --base main --head develop --title "Release vX.Y.Z"` with the printed body; skill
    `pr-review` on it; wait for a green `gh pr checks`.
 3. Release gate: skill `security-scan` on the changes since the last tag, `tools/knowledge/doc-links`.
@@ -16,7 +18,7 @@ description: Cuts a release from develop to main behind a review and a green CI,
    corrected, never skipped.
 5. Tag and publish: `git fetch origin`, `git tag -a vX.Y.Z origin/main -m vX.Y.Z`, `git push origin vX.Y.Z`,
    `gh release create vX.Y.Z --notes "$(tools/release/release --notes X.Y.Z)"`. The release name is exactly
-   `vX.Y.Z` (no sentence, no summary) and the body is that section unedited, like the first releases.
+   `vX.Y.Z` (no sentence, no summary) and the body is what the tool prints, unedited.
 6. Catch `develop` up: `git switch develop && git merge --ff-only origin/main && git push` (the pre-push
    hook accepts commits already on `main`). Fast-forward local `main` too.
 7. Deploy only through the project's deploy procedure and its guards, with a human's go when the project
