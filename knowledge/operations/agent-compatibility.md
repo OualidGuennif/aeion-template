@@ -157,8 +157,8 @@ with one line naming a missing agent binary and the setup link, exit 1.
 - The [doc gate](../components/doc-gate.md) runs in every harness through the adapter: each file an
   edit, a write or a patch names meets it before the tool runs, and a doc counts as read through the
   harness's read tool (as mapped above) or a shell reader (`cat`, `head`, `tail`, `sed`, …) on its path.
-  Codex reads only through its shell, and that is enough. A compact or resume SessionStart empties the
-  read set. OpenCode sends no compact SessionStart (only a startup before each prompt) and Antigravity
+  Codex reads only through its shell, and that is enough. A compact or clear SessionStart empties the
+  read set; a resume keeps it. OpenCode sends no compact SessionStart (only a startup before each prompt) and Antigravity
   sends one only when a conversation starts (the adapter passes it as a startup), so there a doc read
   before a compaction still counts.
 - In a plain folder without git, every hook command falls back from `git rev-parse --show-toplevel`

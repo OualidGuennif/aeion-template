@@ -3,7 +3,7 @@
 """Cut a SemVer release from CHANGELOG.md's Unreleased section; works with or without git.
 
     tools/release/release minor            bump VERSION, date the Unreleased lines, print the release PR body
-    tools/release/release --notes 1.3.0    print one version's section (the GitHub release notes)
+    tools/release/release --notes 1.3.0    print one version's section (the source of its GitHub note)
     tools/release/release --new-project    reset VERSION and CHANGELOG.md in a fresh copy, open the adapt task;
                                            record the template release in .aeion-template for template-update
 

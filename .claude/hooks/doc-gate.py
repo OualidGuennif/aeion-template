@@ -2,7 +2,7 @@
 # Spec: knowledge/components/doc-gate.md
 """The doc gate: the docs covering a file are read in the session before the file is edited.
 
-SessionStart  forgets what was read, except at startup: after a compaction or a resume the text is gone.
+SessionStart  forgets what was read after a compaction or a clear: the text is gone. A resume brings it back.
 PostToolUse   remembers each doc the session read (the Read tool, or a shell reader on its path) or
               wrote; in warn mode, after an edit, names the docs it skipped, once per file.
 PreToolUse    in enforce mode, refuses an Edit, MultiEdit, Write or NotebookEdit of a file whose covering
@@ -243,18 +243,16 @@ session = event.get("session_id")
 valid = aeion_settings.usable_session(session)
 base = Path(event["cwd"]) if isinstance(event.get("cwd"), str) and event["cwd"] else ROOT
 
-# A compacted, resumed or cleared context no longer holds what was read. A startup is a new session
-# with nothing remembered yet, and OpenCode sends one before every prompt, which must not empty the set.
+# A compacted or cleared context no longer holds what was read; a resumed one does, with its transcript. A startup is a
+# new session with nothing remembered yet, and OpenCode sends one before every prompt, which must not empty the set.
 if name == "SessionStart":
     # When this session began: the sign-off tells its work from what was already uncommitted.
     if valid and not state(session, "started").exists():
         remember(session, "started", ["started"])
-    if valid and event.get("source") != "startup":
-        for kind in ("read", "warned", "asked", "closing", "reset"):
+    if valid and event.get("source") not in ("startup", "resume"):
+        for kind in ("read", "warned", "asked", "closing"):
             state(session, kind).unlink(missing_ok=True)
-        # A resumed session gets its instructions back with its transcript; a compaction leaves a summary of them.
-        if event.get("source") != "resume":
-            remember(session, "reset", ["reset"])
+        remember(session, "reset", ["reset"])
     sys.exit(0)
 
 if name == "PostToolUse" and valid:

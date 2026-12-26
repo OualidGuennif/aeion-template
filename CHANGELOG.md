@@ -28,8 +28,12 @@ dates them at release time. Spec: knowledge/policies/engineering.md
   transcript or saved state is damaged, instead of crashing. A command naming an unknown `~user` no longer crashes the doc gate.
 - Fixed: the Bash guard answers a 128,000 character command in half a second; it took four, past its three-second limit.
 - Fixed: `tools/knowledge/doc-links --for` a file outside the project names no doc instead of crashing.
+- Fixed: the Bash guard no longer takes a push followed by another command for a force push (`git push && rm -f x`).
+- Fixed: a resumed session is not asked again for the docs it has read; its transcript still holds them.
 - Added: a test that every command, action and section the public docs name exists.
 - Fixed: `command.md` named `tools/aeion-settings show`, which does not exist, and left out four skills.
+- Docs: `AGENTS.md` gives the one shape of a release note, the shape every published release has; the engineering
+  policy and the `ship` skill asked for the changelog section unedited instead (owner, 2026-12-26).
 - Removed: the `docs/` folder. Its slides described an older workflow; the Superpowers license notice it held is now in
   `CREDITS.md`. An update leaves a project's own `docs/` files alone.
 

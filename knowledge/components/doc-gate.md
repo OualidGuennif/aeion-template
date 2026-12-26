@@ -7,8 +7,8 @@ generated:
   by: aeion-template/4.0
   at: 2026-11-12
 verified:
-  - at: 2026-12-25
-    what: ".claude/hooks/test_hooks.py: 1484 passed; tools/agents/tests/test_hooks.py: 102 tests OK; key docs asked once per context; live Claude Code session: the session start named them after a compaction"
+  - at: 2026-12-26
+    what: ".claude/hooks/test_hooks.py: 1517 passed; tools/agents/tests/test_hooks.py: 102 tests OK; a resume keeps the read set, a compaction empties it; key docs asked once per context, named after a compaction in a live Claude Code session (2026-12-25)"
   - at: 2026-12-22
     what: "tools/framework/tests/test_axiom_api.py: 24 passed; organization-mode current refusals, unheld pinned snapshot 404s (including opaque gateway 404s), and invalid snapshots fail closed, while definite node NOT_FOUND stays editable"
   - at: 2026-11-23
@@ -47,9 +47,11 @@ asks for the reading before it, when the doc can still shape the change.
 
 ## Inputs
 
-- **SessionStart** from a compaction, a resume or a clear (any source but `startup`): the read set and
+- **SessionStart** from a compaction or a clear (any source but `startup` and `resume`): the read set and
   the warned set are forgotten, since the agent no longer holds the text it read. A startup keeps them:
-  a new session already has its own empty set, and OpenCode sends a startup before every prompt.
+  a new session already has its own empty set, and OpenCode sends a startup before every prompt. A resume
+  keeps them too: it brings the transcript back, docs included. Where a resume starts a session key of its
+  own (Devin, Droid), the docs are asked for again.
   Antigravity's SessionStart, sent once when a conversation starts, reaches the gate as a startup.
 - **PostToolUse Read** of a `.md` file inside the project: recorded as read, whatever the range.
 - **PostToolUse Bash**: a `.md` path given to `cat`, `head`, `tail`, `sed`, `less`, `more`, `bat` or `nl`
@@ -93,7 +95,7 @@ asks for the reading before it, when the doc can still shape the change.
 ## Invariants
 
 1. A covered file is never edited in `enforce` before each covering doc was read in this session.
-2. A compaction or a resume the harness reports empties the read set, so the doc is read again.
+2. A compaction or a clear the harness reports empties the read set, so the doc is read again; a resume does not.
 3. Docs, `knowledge/` and `work/` are never gated, so writing the spec first is always possible.
 4. `warn` and `off` never refuse.
 5. Every harness can satisfy the gate: each reports its read tool or its shell to the adapter.
@@ -103,7 +105,7 @@ asks for the reading before it, when the doc can still shape the change.
 | Invariant | Test |
 | --- | --- |
 | 1, 3, 4 | `.claude/hooks/test_hooks.py` (`doc gate` cases) |
-| 2 | `.claude/hooks/test_hooks.py` (`doc gate forgets at session start`) |
+| 2 | `.claude/hooks/test_hooks.py` (`doc gate forgets at a compaction`, `doc gate keeps the reads at a resume`) |
 | 5 | `tools/agents/tests/test_hooks.py` (the gate through the adapter: Read, shell read, apply_patch; `test_droid_reads_open_the_doc_gate_without_a_post_tool_use`) |
 | 6 | `.claude/hooks/test_hooks.py` (`key docs`, `sign-off: local mode` and `session-start names the key docs` cases); `tools/agents/tests/test_hooks.py` (`test_the_key_docs_are_asked_once_through_the_adapter_and_at_a_local_stop`) |
 | 5, framework mode | `tools/framework/tests/test_axiom_api.py` (`test_shell_reads_load_briefs_before_an_edit`, `test_shell_reads_keep_unserved_requirements_closed`, `test_a_shell_read_shares_the_brief_budget_across_files`, `test_a_read_recorded_before_it_runs_loads_no_brief`, `test_org_mode_current_refusal_keeps_the_file_closed`, `test_pinned_snapshot_loads_briefs_and_opens_the_gate`) |
