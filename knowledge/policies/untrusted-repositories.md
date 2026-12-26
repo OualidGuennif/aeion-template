@@ -13,6 +13,8 @@ verified:
 sources:
   - resource: ../../tools/security/repo-check
     title: "The check: it reads a folder and runs nothing"
+  - resource: ../../tools/security/unseen.py
+    title: "What a file says that a person does not see"
   - resource: ../../.claude/hooks/foreign_repo.py
     title: "foreign_repo.py, which names this doc as its spec"
   - resource: ../../tools/security/tests/test_repo_check.py
@@ -52,7 +54,8 @@ A repository is foreign when its `origin` belongs to another account than this p
 ## What repo-check finds
 
 It opens files as data, parses Python without importing it, and prints its own words and escaped paths, never
-the repository's text, which may be written for the agent.
+the repository's text, which may be written for the agent. The shapes a person does not see are in
+`tools/security/unseen.py`.
 
 | STOP | READ |
 | --- | --- |
@@ -60,14 +63,14 @@ the repository's text, which may be written for the agent.
 | a text decoded or downloaded, then run; scrambled JavaScript | a large encoded block, or a bare internet address and port, in code that runs nothing |
 | a program loaded into memory, a compiled file, or a `.pyc` that runs whatever its source says | a scheduled task |
 | a start at each logon, the files where browsers keep passwords | Python it could not parse (STOP when it names a call that runs a program) |
-| editor tasks, agent hooks and servers, container commands, `.pth` files that start by themselves | `.envrc` |
+| editor tasks, agent hooks and servers, container commands, `.pth` files that start by themselves | `.envrc` without a download |
 | hidden text direction, links leaving the folder, the seven known Hermes files | |
 | what a person does not see: invisible characters, terminal codes that rewrite a line, code past the edge of the screen, a comment or a hidden element written for an agent, a file name that hides characters | terminal codes in other texts |
 | an agent's rules that say to run a file without reading it, ask for a secret or claim an approval | |
 | settings that move an agent's traffic or approve its tools, a JSON field named twice, letters written as codes, packages from another address, git settings that run a program | |
 
-Exit 0: nothing found. 1: STOP. 2: part of it was not read: a folder or file that did not open, code or a
-start-up file over 5 MB, more than 50,000 files, or files that changed during the check. Only exit 0 is recorded,
+Exit 0: nothing found. 1: STOP. 2: part of it was not read: a folder or file that did not open, code, an
+agent's rules or a start-up file over 5 MB or not plain text, more than 50,000 files, or files that changed during the check. Only exit 0 is recorded,
 in `.aeion/repo-check/`, and each check first drops what an earlier one recorded.
 
 The record holds the commit and a fingerprint of the files: each one's size, times and inode, because the guard has

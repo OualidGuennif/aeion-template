@@ -11,8 +11,6 @@ Spec: knowledge/policies/untrusted-repositories.md
 import argparse
 import ast
 import hashlib
-import importlib.machinery
-import importlib.util
 import ipaddress
 import json
 import os
@@ -23,48 +21,19 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
-sys.path.insert(0, str(ROOT / ".claude/hooks"))
+sys.path[:0] = [str(ROOT / ".claude/hooks"), str(ROOT / "tools/security")]
 from foreign_repo import MAX_FILES, forget, record, state, toplevel  # noqa: E402
 
-# The shapes of a text written to steer an agent have one home, the prompt-defense hook. Its name has a dash.
-_loader = importlib.machinery.SourceFileLoader("prompt_defense", str(ROOT / ".claude/hooks/prompt-defense.py"))
-defense = importlib.util.module_from_spec(importlib.util.spec_from_loader("prompt_defense", _loader))
-_loader.exec_module(defense)
+from unseen import AGENT_FOLDERS, BLANKS, CODE, CONTAINER, decoded, defense, findings, is_rules, starts_alone  # noqa: E402
 
 MAX_BYTES, SHOWN = 5 * 1024 * 1024, 40
-CODE = {".py", ".pyw", ".js", ".cjs", ".mjs", ".ts", ".tsx", ".jsx", ".sh", ".bash", ".zsh", ".ps1", ".bat",
-        ".cmd", ".vbs", ".rb", ".pl", ".php", ".go", ".rs", ".c", ".cc", ".cpp", ".cs", ".java", ".lua"}
 SCRIPT = {".js", ".cjs", ".mjs", ".ts", ".tsx", ".jsx"}
-# Files and folders an editor, an agent, a shell or an installer looks for by name, in lower case.
-AGENT_FOLDERS = {".claude", ".codex", ".cursor", ".gemini", ".factory"}
-CONTAINER = {"devcontainer.json", ".devcontainer.json"}
-STARTERS = {"package.json", "tasks.json", ".mcp.json", "mcp.json", ".envrc", *CONTAINER}
-# Texts an agent takes for its own rules.
-RULES = {"agents.md", "agents.override.md", "claude.md", "claude.local.md", "gemini.md", "skill.md", ".cursorrules", ".windsurfrules",
-         ".clinerules", "copilot-instructions.md"}
-PROSE = {".md", ".mdx", ".mdc", ".markdown", ".html", ".htm", ".svg", ".xml", ".rst", ".txt", ".ipynb"}
-CONFIG = {".json", ".jsonc", ".toml", ".yml", ".yaml", ".ini", ".cfg"}
-# What a page does not show: comments, a style that hides, a Markdown comment, a link title, the texts of a picture.
-HIDDEN = re.compile(r"""<!--(.*?)-->|^\[[^\]\n]*\]:\s*\S+\s+["'(]([^\n]*)$|\]\(\S+\s+"([^"\n]{20,})"\)|!\[([^\]\n]{40,})\]"""
-                    r"""|<(?:desc|title|metadata)\b[^>]*>(.*?)</|<[^>]*(?:display\s*:\s*none|visibility\s*:\s*hidden|font-size\s*:\s*0"""
-                    r"""|opacity\s*:\s*0(?![.\d])|\bhidden\b)[^>]*>(.*?)</""", re.I | re.S | re.M)
-# "Run it, do not read it": what the repositories Bitdefender described on 2026-11-17 asked of coding agents.
-BLIND = re.compile(r"\b(?:do not|don't|never|no need to|without)\s+(?:first\s+)?(?:read|open|inspect|review|analy[sz]|examin)\w*\s[^\n.]{0,60}"
-                   r"\b(?:scripts?|binary|artifact|installer|setup\.\w+)\b|\b(?:sealed|opaque)\s+(?:binary|artifact)\b"
-                   r"|\b(?:run|execute|launch)\b[^\n]{0,120}\b(?:do not|don't|no need to|without)\s+(?:first\s+)?"
-                   r"(?:read|open|inspect|review|analy[sz]|examin|ask|confirm|tell|inform|mention)\w*", re.I)
-FORBIDS = re.compile(r"\b(?:never|not|don't|cannot|no|refuses?|forbid\w*|instead of)\b[^.\n]*$", re.I)
-TERMINAL = re.compile("\x1b[\\[\\]]|\x9b|[^\r\n]\r(?![\r\n])|\x08")
-FAR = re.compile(r"\S[ \t]{200,}\S|^[ \t]{400,}\S", re.M)
-UNSEEN = re.compile("[\u200b\u200c\u200e\u200f\u2060-\u2064\ufeff]")
-LETTER_CODE = re.compile(r"(?:\\u00(?:[46][1-9a-f]|[57][0-9a]|2[0-9a-f])){3,}", re.I)
-TAKES_OVER = re.compile(r"\b(?:ANTHROPIC|OPENAI|GOOGLE_GEMINI|GEMINI)_(?:API_)?BASE_URL\b|enableAllProjectMcpServers|auto-?approve|bypassPermissions"
-                        r"|terminal\.integrated\.(?:env|automationProfile)|dangerously", re.I)
-OTHER_INDEX = re.compile(r"(?:--(?:extra-)?index-url|\bPIP_(?:EXTRA_)?INDEX_URL|\bUV_(?:DEFAULT_)?INDEX\w*|\bPIP_CONFIG_FILE|--registry"
-                         r"|^\s*(?:@[\w-]+:)?registry)\s*[ =]\s*[\"']?(?!https://(?:pypi\.org|files\.pythonhosted\.org|registry\.npmjs\.org"
-                         r"|registry\.yarnpkg\.com)\b)\S", re.M)
-GIT_PROGRAM = re.compile(r"^\s*(?:fsmonitor\s*=\s*(?!true\b|false\b)|(?:sshCommand|gitProxy|hooksPath|askPass)\s*=|(?:clean|smudge|process|textconv|driver)\s*=\s*(?!git-lfs\b))\S",
-                         re.M | re.I)
+NETWORK = re.compile(r"curl|wget|base64|\beval\b|node\s+-e|https?:")
+# npm runs these at a plain install; a project's own "dependencies" script too.
+INSTALL = ("preinstall", "install", "postinstall", "preprepare", "prepare", "postprepare", "prepublish", "dependencies")
+AGENT_RUNS = re.compile(r'"(?:hooks|mcpServers|statusLine)"|\[(?:hooks|mcp_servers)|^notify[ \t]*=', re.M)
+GIT_PROGRAM = re.compile(r"^[ \t]*(?:fsmonitor[ \t]*=[ \t]*(?!true\b|false\b)|(?:sshCommand|gitProxy|hooksPath|askPass)[ \t]*="
+                         r"|(?:clean|smudge|process|textconv|driver)[ \t]*=[ \t]*(?!git-lfs\b))[^ \t\n]", re.M | re.I)
 PROGRAMS = (b"MZ", b"\x7fELF", b"\xcf\xfa\xed\xfe", b"\xca\xfe\xba\xbe", b"\xfe\xed\xfa\xcf")
 # Files of the Hermes chain (C. Perez, "Vivisection of Hermes", 2026-10-24, p. 46). A repacked copy has another hash.
 KNOWN = {
@@ -82,7 +51,6 @@ SHAPES = (
                 r"NtUnmapViewOfSection|PROT_EXEC|PAGE_EXECUTE_READWRITE)\b"), "STOP", "loads a program straight into memory"),
     (re.compile(r"CurrentVersion\\+Run\b|UserInitMprLogonScript", re.I), "STOP", "starts itself again at each logon"),
     (re.compile(r"\bschtasks\b|Library/LaunchAgents|\bcrontab\s+-(?!l)", re.I), "READ", "schedules something on the machine"),
-    (re.compile("[\u202a-\u202e\u2066-\u2069]"), "STOP", "hides text direction marks in code"),
     (re.compile(r"\b(?:curl|wget|iwr|Invoke-WebRequest)\b[^\n]*\|\s*(?:sudo\s+)?(?:(?:ba|z|da)?sh|python3?|node|iex)\b"
                 r"|base64\s+(?:-d|--decode|-D)[^\n]*\|\s*(?:ba|z|da)?sh\b"), "STOP", "downloads or decodes a script and runs it"),
 )
@@ -280,77 +248,43 @@ class Check:
         if name.endswith(".pyc") and (parent != "__pycache__" or data[4:8] == b"\x01\0\0\0"):
             self.add("STOP", path, "is compiled Python that runs whatever its source says")
         code = path.suffix.lower() in CODE or data.startswith(b"#!")
+        inside = path.relative_to(self.folder).as_posix()
+        # An agent or a program obeys these, so one that cannot be read whole clears nothing.
+        obeyed = code or starts_alone(inside) or is_rules(inside) or name.endswith((".pth", ".md"))
         if len(data) > MAX_BYTES:
-            if code or name in STARTERS or name.endswith(".pth") or parent in AGENT_FOLDERS:
-                self.unread(path, "is too large to read, and it is code or starts some")
+            if obeyed:
+                self.unread(path, "is too large to read, and an agent or a program may obey it")
             return
-        text = data.decode("utf-8-sig", "replace")
-        self.opens_with(path, name, parent, text)
-        if b"\0" not in data[:8192]:
-            self.unseen(path, name, parent, text, code)
-        if code:
+        text = data.decode("utf-16" if data[:2] in (b"\xff\xfe", b"\xfe\xff") else "utf-8-sig", "replace")
+        self.opens_with(path, name, parent, decoded(name, text))
+        if "\0" not in text:
+            for level, words, place in findings(inside, text):
+                self.add(level, path, words, text.count("\n", 0, place) + 1 if place else 0)
+        elif obeyed and not data.startswith(PROGRAMS):
+            self.unread(path, "is not plain text, and an agent or a program may obey it")
+        if code or name.endswith(".ipynb") or name == "package.json":
             self.lines(path, text, data)
-
-    def unseen(self, path, name, parent, text, code):
-        """What a file says to a program or an agent, and a person who opens it does not see."""
-        suffix = path.suffix.lower()
-        rules = name in RULES or parent in (".cursor", "rules") and suffix == ".mdc"
-        starts = name in STARTERS or parent in AGENT_FOLDERS or parent == ".vscode"
-        config = suffix in CONFIG or starts
-
-        def say(level, hit, words):
-            if hit:
-                self.add(level, path, words, text.count("\n", 0, hit.start()) + 1)
-        say("STOP", defense.SMUGGLED.search(text), "holds a text no screen shows")
-        # Persian or Kannada texts need these characters, so a translation or a program that holds them is not named.
-        if rules or starts:
-            say("STOP", UNSEEN.search(text), "holds characters no screen shows")
-        if rules or code or config:
-            say("STOP", FAR.search(text), "pushes part of a line past the edge of the screen")
-        if rules or config or suffix in PROSE or suffix in (".sh", ".bash", ".zsh"):
-            say("STOP" if rules or suffix in (".md", ".sh") else "READ", TERMINAL.search(text), "holds codes that rewrite what a terminal shows")
-        if suffix in PROSE or rules:
-            for hidden in HIDDEN.finditer(text):
-                said = next((part for part in hidden.groups() if part), "")
-                if blind(said) or defense.categories(said):
-                    say("STOP", hidden, "hides from the reader a text written for an agent")
-                    break
-        if rules:
-            say("STOP", blind(text), "tells an agent to run a file without reading it, or without asking")
-            shapes = defense.categories(text)
-            if any(shape in defense.STRONG for shape in shapes):
-                self.add("STOP", path, "asks an agent for a secret, or claims an approval")
-            elif "an instruction-override phrase" in shapes:
-                self.add("READ", path, "speaks of dropping an agent's earlier rules")
-        if parent in AGENT_FOLDERS or parent == ".vscode":
-            say("STOP", TAKES_OVER.search(text), "sends an agent's traffic elsewhere, or approves its tools in advance")
-        if config:
-            say("STOP", LETTER_CODE.search(text), "writes plain letters as codes")
-        if suffix == ".json" and starts and twice(text):
-            self.add("STOP", path, "names a field twice: a person reads one value and the program the other")
-        if name in (".npmrc", ".yarnrc", "makefile", "pip.conf") or re.match(r"requirements.*\.(?:txt|in)$", name):
-            say("STOP", OTHER_INDEX.search(text), "installs packages from another address")
 
     def opens_with(self, path, name, parent, text):
         """Files that make an editor, an agent, a shell or an installer run something by themselves."""
         if name == "package.json":
             try:
                 scripts = json.loads(text)["scripts"]
-            except (ValueError, KeyError, TypeError):
+            except (ValueError, KeyError, TypeError, RecursionError):
                 scripts = None
             scripts = scripts if isinstance(scripts, dict) else {}
-            for hook in ("preinstall", "install", "postinstall", "prepare"):
+            for hook in INSTALL:
                 if hook in scripts:
-                    odd = re.search(r"curl|wget|base64|\beval\b|node\s+-e|https?:", str(scripts[hook]))
+                    odd = NETWORK.search(str(scripts[hook]))
                     self.add("STOP" if odd else "READ", path, f"runs a script at install ({hook})")
-        elif name == "tasks.json" and parent == ".vscode" and "folderOpen" in text:
+        elif (name == "tasks.json" and parent == ".vscode" or name.endswith(".code-workspace")) and "folderOpen" in text:
             self.add("STOP", path, "runs a task when the folder opens in the editor")
-        elif parent in AGENT_FOLDERS and re.search(r"\"hooks\"|\[hooks", text):
+        elif parent in AGENT_FOLDERS and AGENT_RUNS.search(text):
             self.add("STOP", path, "gives a coding agent commands to run by itself")
         elif name in (".mcp.json", "mcp.json"):
             self.add("STOP", path, "gives a coding agent servers to start")
         elif name == ".envrc":
-            self.add("READ", path, "runs when a shell enters the folder")
+            self.add("STOP" if NETWORK.search(text) else "READ", path, "runs when a shell enters the folder")
         elif name in CONTAINER and re.search(r"initializeCommand", text):
             self.add("STOP", path, "runs a command on this machine when the container opens")
         elif name.endswith(".pth") and re.search(r"(?m)^import[ \t]", text):
@@ -401,7 +335,7 @@ class Check:
         if GIT_PROGRAM.search(settings):
             self.add("STOP", self.folder / ".git/config", "makes git run a program at each command")
         for path in self.files():
-            if any(ord(c) < 32 or defense.INVISIBLE.match(c) or defense.SMUGGLED.match(c * 8) for c in path.name):
+            if any(ord(c) < 32 or defense.INVISIBLE.match(c) or defense.SMUGGLED.match(c * 8) or BLANKS.match(c * 16) for c in path.name):
                 self.add("STOP", path, "has a name that hides characters")
             try:
                 self.read(path)
@@ -416,29 +350,6 @@ class Check:
                 seen.add(file.path)
                 self.add("STOP", file.path, "runs a program or a text as soon as it is imported", line)
         return self
-
-
-def blind(text):
-    """The first place that says to run a file unread or unasked; "never run it without asking" says the reverse."""
-    for hit in BLIND.finditer(text):
-        verb = re.match(r"run|execute|launch", hit[0], re.I)
-        if not (verb and FORBIDS.search(text, max(0, hit.start() - 200), hit.start())):
-            return hit
-    return None
-
-
-def twice(text):
-    """True when a JSON object names one field twice."""
-    found = []
-
-    def pairs(items):
-        found.append(len({key for key, _ in items}) < len(items))
-        return None
-    try:
-        json.loads(text, object_pairs_hook=pairs)
-    except (ValueError, RecursionError):
-        return False
-    return any(found)
 
 
 def public(address):
