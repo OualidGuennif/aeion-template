@@ -6,6 +6,8 @@ dates them at release time. Spec: knowledge/policies/engineering.md
 
 ## [Unreleased]
 
+## [6.2.0] - 2026-12-26
+
 - New: The prompt-defense hook sees four more traps: a JSON value that imitates more fields, a text that asks the agent for a
   secret or an action, an approval claimed inside a text, and sentences written in characters no screen shows. It also reads
   what `gh` and `glab` print, and 256 KiB instead of 64.
