@@ -100,6 +100,8 @@ class Registry(unittest.TestCase):
                 ("no program of that name", lambda: None, "NOT_FOUND"),
                 ("nothing accepted", lambda: self.publish(good, status="unknown"), "no accepted release"),
                 ("two last versions", lambda: self.publish(good, tied=("a" * 64, "b" * 64)), "two releases claim the last version"),
+                ("two accepted ones of one version, below a newer one that is not", lambda: (
+                    self.publish(good, text(name="Another")), self.publish(text(version="1.1.0"), status="fail")), "no single accepted version 1.0.0"),
                 ("another content under the digest", lambda: (self.publish(good), self.service.set(f"/v1/releases/{digest}", 200, other)),
                  "the registry answered PROJECT-011"),
                 ("no specification", lambda: (self.publish(good), self.service.set(f"/v1/releases/{digest}", 200, {"a": 1})), "is not a specification"),

@@ -1,17 +1,17 @@
-# A shell with Git, Python, Node, Claude Code, Codex and Pi, on this project only:
-#   docker compose -f .devcontainer/compose.yaml run --rm dev
-# The container sees this folder and nothing else of your machine. Agent sign-ins stay in the volume `home`.
-name: aeion-dev
+# A shell with Git, Python, Node, Claude Code, Codex and Pi, on this project only. From the project's folder:
+#   docker compose --project-directory . -f .devcontainer/compose.yaml run --rm dev
+# The container sees this folder and nothing else of your machine. Sign-ins, sessions and what you trusted stay in the volume
+# `agent-home`, one for each project: an agent never reads another project's.
 services:
   dev:
-    build: .
+    build: .devcontainer
     image: aeion-dev
     init: true
     volumes:
-      - ..:/workspaces/project
-      - home:/home/dev
+      - .:/workspaces/project
+      - agent-home:/home/dev
     working_dir: /workspaces/project
     cap_drop: [ALL]
     security_opt: ["no-new-privileges:true"]
 volumes:
-  home:
+  agent-home:

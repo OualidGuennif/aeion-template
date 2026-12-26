@@ -170,9 +170,9 @@ def codex_has_config(arguments, key):
     return False
 
 
-def codex_unapproved():
+def codex_unapproved(options):
     """What a person has not approved yet in Codex, in words, or None. Codex skips a project's hooks without an error:
-    `codex exec` prints one warning line about the project, and says nothing about the hooks."""
+    `codex exec` prints one warning line about the project, and says nothing about the hooks. An option gives each approval for one run."""
     home = Path(os.environ.get('CODEX_HOME') or Path.home() / '.codex')
     try:
         held = tomllib.loads((home / 'config.toml').read_text(encoding='utf-8'))
@@ -186,9 +186,9 @@ def codex_unapproved():
         if done.returncode == 0:
             folders.append(Path(done.stdout.strip()).parent)  # a worktree is trusted with its main checkout
     projects, state = held.get('projects') or {}, (held.get('hooks') or {}).get('state') or {}
-    if not any((projects.get(str(folder)) or {}).get('trust_level') == 'trusted' for folder in folders):
+    if '--trust' not in options and not any((projects.get(str(folder)) or {}).get('trust_level') == 'trusted' for folder in folders):
         return 'this project is not trusted'
-    if not any(str(name).startswith(f'{folder}/.codex/hooks.json:') for name in state for folder in folders):
+    if '--dangerously-bypass-hook-trust' not in options and not any(str(name).startswith(f'{folder}/.codex/hooks.json:') for name in state for folder in folders):
         return 'its hooks are not approved'
     return None
 
@@ -283,8 +283,9 @@ if provider == 'dsh':
     patch = ['--patch', str(root / '.dsh/template.patch.yml')]
     launch(['dsh', '--profile', profile, *patch, *rest])
 if provider == 'codex':
-    missing = shutil.which('codex') and codex_unapproved()
-    if missing and '--dangerously-bypass-hook-trust' not in arguments:
+    # After `--` come the words of the prompt.
+    missing = shutil.which('codex') and codex_unapproved(arguments[:arguments.index('--')] if '--' in arguments else arguments)
+    if missing:
         print(f'Æion Template: Codex runs without the hooks: {missing}. Nothing refuses .env or asks for a doc first. Once, on this '
               'machine: run `tools/agents/run codex`, trust the project, approve the hooks in /hooks, then restart.', file=sys.stderr)
     launch(['codex', *arguments], stdin=piped)

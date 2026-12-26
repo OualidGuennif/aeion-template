@@ -45,7 +45,7 @@ Ask your agent to run `cat .env`. If it is refused, the hooks are on. Then give 
 It has Git, Python, Node, Claude Code, Codex and Pi. The agent sees your project's folder and nothing else of your machine:
 
 ```bash
-docker compose -f .devcontainer/compose.yaml run --rm dev
+docker compose --project-directory . -f .devcontainer/compose.yaml run --rm dev
 ```
 
 VS Code (*Reopen in Container*) and GitHub Codespaces (*Create codespace*) open the same container.

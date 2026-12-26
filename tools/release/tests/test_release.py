@@ -240,6 +240,8 @@ class ReleaseTests(unittest.TestCase):
 
     def test_new_project_does_not_inherit_the_rules_of_the_template(self):
         folder, shipped = self.root / "knowledge/spec", TOOL.parents[2] / "knowledge/spec"
+        if not (shipped / "axiom.lock.json").exists():
+            self.skipTest("this project was made from the template: its rules are already gone")
         folder.mkdir(parents=True)
         spec, lock = (json.loads((shipped / name).read_text()) for name in ("spec.json", "axiom.lock.json"))
         edited = dict(spec, project=dict(spec["project"], description="Ours now."))

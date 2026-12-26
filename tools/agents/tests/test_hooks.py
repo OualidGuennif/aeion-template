@@ -835,8 +835,15 @@ class HookTests(unittest.TestCase):
             (home/'config.toml').write_text(text)
             self.assertIn(expected,said('exec','review'),text)
             self.assertEqual(bool(said('exec','review')),bool(expected),text)
+        # Each approval has its own option; the words of a prompt give none.
+        hooks,project='--dangerously-bypass-hook-trust','--trust'
+        (home/'config.toml').write_text(trusted)
+        self.assertEqual(said('exec',hooks,'review'),'')
         (home/'config.toml').unlink()
-        self.assertEqual(said('exec','--dangerously-bypass-hook-trust','review'),'')
+        self.assertEqual(said('exec',project,hooks,'review'),'')
+        self.assertIn('its hooks are not approved',said('exec',project,'review'))
+        for words in ((hooks,'review'),('--',project,hooks)):
+            self.assertIn('this project is not trusted',said('exec',*words),words)
 
     def test_headless_codex_and_opencode_never_wait_on_an_open_input(self):
         # `codex exec` and `opencode run` also read a piped input before they start (checked live 2026-12-11 with an

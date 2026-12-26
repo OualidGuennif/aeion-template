@@ -69,7 +69,7 @@ def choose(base, program, version):
                           "its owners settle it, or name an older one with --version")
         if head is None:
             raise Refused(f"{program} has no accepted release: its approvals or its chain do not pass")
-        return head["spec_sha256"]
+        version = head["version"]  # Two that pass may share it, below a newer one that does not.
     found = [row for row in project["releases"] if row["version"] == version]
     passed = [row["spec_sha256"] for row in found if row["status"] == "pass"]
     if len(passed) != 1:

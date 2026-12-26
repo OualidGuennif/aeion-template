@@ -40,10 +40,11 @@ Install `gh` for the GitHub PR workflow and your chosen agent separately:
 Or install none of it: the container in `.devcontainer/` has Git, Python 3.14, Node, `gh`, Claude Code, Codex and Pi.
 
 ```bash
-docker compose -f .devcontainer/compose.yaml run --rm dev      # a shell in this project; then: claude, codex or pi
+docker compose --project-directory . -f .devcontainer/compose.yaml run --rm dev  # then: claude, codex or pi
 ```
 
-- The agent sees this folder and nothing else of your machine. Sign-ins stay in the Docker volume `aeion-dev_home`.
+- The agent sees this folder and nothing else of your machine. Sign-ins and sessions stay in the Docker volume
+  `<folder>_agent-home`, one for each project.
 - Sign in once, inside: `claude`, `codex login --device-auth`, or `pi`. An API key also works: `run --rm -e ANTHROPIC_API_KEY dev`.
 - VS Code and GitHub Codespaces read the same folder. Another agent: `build --build-arg AGENTS="npm-package@version …"`.
 - On Linux, build it once with your user number: `build --build-arg UID=$(id -u)`.
