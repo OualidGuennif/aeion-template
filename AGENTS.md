@@ -19,8 +19,7 @@ win; on conflict keep theirs and note it in `knowledge/policies/owner-preference
 
 **Plan first.** For any non-trivial task, enter plan mode, propose, and wait for a yes.
 
-**Recently changed (2026-11-12).** `CHANGELOG.md` says what changed and when, newest first;
-`work/current.md` says what is open now. Where these disagree with prose here, they win.
+**Now.** `CHANGELOG.md` (what changed, newest first) and `work/current.md` (what is open) win over prose here.
 
 ## Repository map
 
@@ -79,9 +78,8 @@ A skill is `.agents/skills/<name>/SKILL.md`; open it when your agent does not of
 3. Uncertain, missing or failed means *no*: fail closed.
 4. English in code, comments, docs and commits.
 
-Rule owners: read-only loops and what no loop may do, `knowledge/operations/loops.md`; the
-450k/500k handover and compaction rule, `knowledge/operations/context-safety.md`; installs only on
-the owner's yes, `knowledge/policies/owner-preferences.md`.
+Rule owners: read-only loops and what no loop may do, `knowledge/operations/loops.md`; the 450k/500k handover and compaction
+rule, `knowledge/operations/context-safety.md`; installs only on the owner's yes, `knowledge/policies/owner-preferences.md`.
 
 ## How code is written here
 
@@ -99,6 +97,10 @@ changed pass and `CHANGELOG.md` gets its line; there is no branch, review, CI or
   merge into it locally. Before each `develop` push, skill `pr-review` records `Review: OK` for
   `origin/develop..HEAD`; `tools/git-hooks/pre-push` refuses a push without it. A release is a reviewed
   pull request `develop → main`, merged with a merge commit after a green CI, then tagged (skill `ship`).
+- **Release note**, in every mode: named `vX.Y.Z`, written for users, always `## New`, `## Improvements`, `## Bug fixes`
+  in that order, without the empty ones. One plain sentence per change: `- New: …`, `- Improved: …` (also a removal, or
+  `After the update, …` for a step to do) or `- Fixed: …`, then `(link)` to its own pull request if it had one. Last line:
+  `**Full Changelog**: https://github.com/<owner>/<repo>/compare/vOLD...vNEW`. No introduction, no signature.
 
 ## Feedback you get
 
@@ -110,7 +112,6 @@ and CI do the same, and an `exit 2` names the rule and its fix.
 - The project's tests for what changed pass; `CHANGELOG.md` has its `Unreleased` line.
 - Touched docs are updated with their links (`tools/knowledge/doc-links --diff origin/develop`
   passes); `work/current.md` is updated or its entry deleted (skill `sign-off`).
-- Team flow: `develop` pushed with `Review: OK`; a release PR reviewed and green in CI.
 
 ## What not to do
 

@@ -6,6 +6,9 @@ dates them at release time. Spec: knowledge/policies/engineering.md
 
 ## [Unreleased]
 
+- Docs: `AGENTS.md` gives the one shape of a release note, the shape every published release has; the engineering
+  policy and the `ship` skill asked for the changelog section unedited instead (owner, 2026-12-26).
+
 ## [6.0.0] - 2026-12-26
 
 - Changed: Python 3.14 is now the minimum, as in aeion-framework (owner, 2026-12-26); it was 3.12.
