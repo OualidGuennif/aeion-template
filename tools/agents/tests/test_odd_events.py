@@ -1,5 +1,4 @@
 #!/usr/bin/env python3
-# Spec: knowledge/operations/build-and-test.md
 """Send every hook and every harness adapter odd events, as their agents start them: one process per event.
 
 A crashed hook refuses the call without saying why where the agent blocks on a failure, and lets it run where the
