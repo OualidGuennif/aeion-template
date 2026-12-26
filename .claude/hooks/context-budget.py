@@ -14,7 +14,7 @@ event = {}
 try:
     event = json.loads(sys.stdin.read(2 * 1024 * 1024))
     print(json.dumps(handle(ROOT, event)))
-except (ValueError, KeyError, TypeError, AttributeError, OSError, subprocess.SubprocessError):
+except (ValueError, KeyError, TypeError, AttributeError, OSError, RecursionError, subprocess.SubprocessError):
     name = event.get("hook_event_name") if isinstance(event, dict) else None
     print(json.dumps(stop(name, "Æion Template context verification unavailable; refusing further work.")))
     sys.exit(0)

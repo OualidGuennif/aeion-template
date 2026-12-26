@@ -1061,7 +1061,7 @@ def main():
             result = {'decision': 'allow'}
     except GuardRefusal as error:
         result = fail(provider, event.get('hook_event_name'), str(error))
-    except (ValueError, KeyError, IndexError, TypeError, OSError, RecursionError, subprocess.SubprocessError):
+    except (ValueError, KeyError, IndexError, TypeError, AttributeError, OSError, RecursionError, subprocess.SubprocessError):
         name = event.get('hook_event_name') if isinstance(event, dict) else None
         result = fail(provider, name, 'Æion Template adapter verification unavailable; resolve the hook/check error before continuing.')
     print(json.dumps(result))

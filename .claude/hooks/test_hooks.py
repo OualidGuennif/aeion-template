@@ -47,6 +47,14 @@ for name, event, code in (("guard-bash.py", {}, 2), ("guard-path.py", {}, 2), ("
     if "Traceback" in result.stderr:
         failures.append(f"{name} crashed on an odd event: {result.stderr!r}")
 
+# A long command is answered within the three seconds .claude/settings.json gives the guard; past them it is refused.
+start = time.monotonic()
+result = subprocess.run([sys.executable, str(HOOKS / "guard-bash.py")], capture_output=True, text=True, cwd=ROOT,
+                        input=json.dumps({"tool_input": {"command": "echo " + "QUJD" * 32_000 + " | base64 -d > x.bin"}}))
+expect("guard-bash allows a long harmless command", result, 0)
+if time.monotonic() - start > 3:
+    failures.append(f"guard-bash took {time.monotonic() - start:.1f} s for a 128,000 character command")
+
 # guard-bash: refused, asked, allowed.
 for command in ["cat .env", "cat env.local", "printenv", "cat /proc/1/environ", "python3 -c 'import os; print(os.environ)'", "node -e 'console.log(process.env)'",
                 "python3 <<'EOF'\nimport os\nprint(os.environ)\nEOF", "echo 'print(dict(os.environ))' | python3",
@@ -934,7 +942,8 @@ with tempfile.TemporaryDirectory() as intake_dir:
 after = Path(tempfile.mkdtemp())
 for folder in (".claude/hooks", "tools/knowledge", "knowledge"):
     (after / folder).mkdir(parents=True, exist_ok=True)
-shutil.copy(HOOKS / "after-edit.py", after / ".claude/hooks/after-edit.py")
+for name in ("after-edit.py", "aeion_settings.py", "project_files.py"):
+    shutil.copy(HOOKS / name, after / ".claude/hooks" / name)
 document = after / "knowledge/fixture.md"
 document.write_text("Synthetic document.\n")
 checker = after / "tools/knowledge/knowledge-check"

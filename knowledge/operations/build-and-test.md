@@ -58,6 +58,7 @@ CI action revisions are pinned to upstream commit SHAs; review upstream changes 
 | Knowledge reachability | `tools/knowledge/orphans`: a document nothing links | the root |
 | Docs and code links | `tools/knowledge/doc-links` (`--diff origin/develop` before a push) | the root |
 | Public docs: every tool path, action and `#section` they name exists | `tools/knowledge/tests/test_public_docs.py` | the root |
+| Odd events: every hook and every agent's adapter answers them, and a forbidden call stays refused | `tools/agents/tests/test_odd_events.py` | the root |
 | Comments, file size, caps | `tools/repo-health/repo-health` | the root |
 | Cryptography in a change | `tools/security/crypto-check --diff BASE`: a forbidden algorithm, or a compatibility-only one without its ADR ([crypto policy](../policies/crypto.md); skill `security-scan`) | the root, in git |
 | A repository from another account | `tools/security/repo-check FOLDER`, before any of its code runs ([untrusted repositories](../policies/untrusted-repositories.md)) | the root |
@@ -82,6 +83,10 @@ temporary folder of its own per run, so another user's files in a shared `/tmp` 
 The pre-push and loops suites set `core.hooksPath` to `/dev/null` in their disposable repositories, so a
 host's global git hooks cannot refuse their pushes; `tools/git-hooks/tests/test_host_hooks.py` runs both
 under a global pre-push that refuses every push.
+
+`tools/agents/tests/test_odd_events.py` draws its events from a fixed seed, so a failure repeats, and keeps the
+events that once crashed a hook. A new hook joins its `HOOKS` list; a wider search changes `SEED` and `EVENTS`
+in a copy, never in CI.
 
 CI runs every check on Python 3.14, the minimum. In Æion Template's own repository a second job runs the
 suites on 3.15; a project made from the template does not pay for it.

@@ -74,6 +74,17 @@ def unbound_session(session):
     return isinstance(session, str) and UNBOUND_SESSION.fullmatch(session) is not None
 
 
+def usable_session(session):
+    """Whether a session id can be part of the name of a file in the temporary folder: no separator, and short
+    enough that the longest name built on it still fits the 255 bytes a file system allows."""
+    if not isinstance(session, str) or any(char in session for char in "/\\\0"):
+        return False
+    try:
+        return 0 < len(session.encode("utf-8")) <= 200
+    except UnicodeEncodeError:
+        return False
+
+
 def sign_off_report(session):
     """The factory sign-off receipt of this session, relative to the root, or None for an unusable session id or
     an unbound one, which another session of the clone shares."""

@@ -13,6 +13,8 @@ import sys
 import tempfile
 from pathlib import Path
 
+import aeion_settings
+
 ROOT = Path(__file__).resolve().parents[2]
 CHECK_TIMEOUT_SECONDS = 2
 
@@ -48,18 +50,21 @@ def run(*command):
 
 try:
     event = json.load(sys.stdin)
-except (ValueError, OSError):
+except (ValueError, OSError, RecursionError):
     fail("After-edit could not read its input; verification is unavailable.")
 if not isinstance(event, dict) or not isinstance(event.get("tool_input"), dict):
     fail("After-edit requires a tool_input object.")
 session = event.get("session_id", "none")
-if not isinstance(session, str) or not session or any(char in session for char in "/\\\0"):
+if not aeion_settings.usable_session(session):
     fail("After-edit requires a valid session identifier.")
 # NotebookEdit names its file notebook_path.
 file_path = event["tool_input"].get("file_path", event["tool_input"].get("notebook_path"))
 if not isinstance(file_path, str) or not file_path or "\0" in file_path:
     fail("After-edit requires a nonempty file_path string.")
-path = Path(file_path).resolve()
+try:
+    path = Path(file_path).resolve()
+except (OSError, RuntimeError, ValueError):
+    fail("After-edit could not resolve the edited path; verification is unavailable.")
 # os.path.isfile answers no for a name the system refuses, where Path.is_file raises.
 if ROOT not in path.parents or not os.path.isfile(path):
     sys.exit(0)

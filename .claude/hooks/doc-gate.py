@@ -13,6 +13,7 @@ The key docs (aeion_settings.KEY_DOCS), which hold for any code, are asked for o
 edit or plan: that call is refused once, and the next one goes through whether they were read or not.
 Docs, knowledge/ and work/ are never gated. Exit 2 refuses; exit 0 allows."""
 import json
+import os
 import re
 import shlex
 import subprocess
@@ -59,8 +60,13 @@ def inside(raw, base):
     """The project-relative path of raw, or None outside the project."""
     if not isinstance(raw, str) or not raw or "\0" in raw:
         return None
-    path = Path(raw).expanduser()
-    path = (path if path.is_absolute() else base / path).resolve()
+    try:
+        # Expanded as a shell does: ~name stays as written when this machine has no such user.
+        path = Path(os.path.expanduser(raw))
+        path = (path if path.is_absolute() else base / path).resolve()
+    except (OSError, RuntimeError, ValueError):
+        # A name the system cannot hold is no file of the project; guard-path.py refuses an edit of it.
+        return None
     return path.relative_to(ROOT).as_posix() if path.is_relative_to(ROOT) else None
 
 
@@ -227,14 +233,14 @@ def describe(rel, docs, ids):
 
 try:
     event = json.load(sys.stdin)
-except (ValueError, OSError):
+except (ValueError, OSError, RecursionError):
     event = None
-if not isinstance(event, dict):
+if not isinstance(event, dict) or not isinstance(event.get("tool_name"), (str, type(None))):
     deny("Doc gate: the hook input is unreadable, so the edit cannot be checked. " + SWITCH)
 name, tool = event.get("hook_event_name"), event.get("tool_name")
 data = event.get("tool_input") if isinstance(event.get("tool_input"), dict) else {}
 session = event.get("session_id")
-valid = isinstance(session, str) and bool(session) and not any(char in session for char in "/\\\0")
+valid = aeion_settings.usable_session(session)
 base = Path(event["cwd"]) if isinstance(event.get("cwd"), str) and event["cwd"] else ROOT
 
 # A compacted, resumed or cleared context no longer holds what was read. A startup is a new session

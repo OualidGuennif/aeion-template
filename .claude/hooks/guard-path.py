@@ -258,10 +258,12 @@ def check_intake(path, tool, data):
 
 try:
     event = json.load(sys.stdin)
-except (ValueError, OSError):
+except (ValueError, OSError, RecursionError):
     deny("the hook input could not be read; refusing rather than guessing")
 if not isinstance(event, dict) or not isinstance(event.get("tool_input"), dict):
     deny("the hook event must contain a tool_input object")
+if not isinstance(event.get("tool_name", ""), str):
+    deny("the tool name must be a string")
 tool_input = event["tool_input"]
 # Grok names the file target_file (read_file) or target_directory (list_dir). The Claude
 # settings hook sees that raw payload, so map those names before the path checks.
@@ -291,7 +293,7 @@ if "\0" in path:
 try:
     cwd = event.get("cwd") if isinstance(event.get("cwd"), str) else "."
     paths = [path, str((Path(cwd) / path).resolve())] if path else [path]
-except (OSError, RuntimeError):
+except (OSError, RuntimeError, ValueError):
     deny("the path could not be resolved; name the file itself")
 for candidate in paths:
     name = PurePosixPath(candidate).name
@@ -360,7 +362,7 @@ if event.get("tool_name") == "Grep" and tool_input.get("glob") is not None:
             named_stores(v) for v in variants if not v.startswith("!")):
         deny("the Grep glob names a secret file, which is never opened")
 # Outside a git work tree Grep honours no .gitignore and reads every file under its folder.
-if event.get("tool_name") == "Grep" and target.is_dir() and not inside_git(target):
+if event.get("tool_name") == "Grep" and os.path.isdir(target) and not inside_git(target):
     globs = None if not names or any(n.startswith("!") for n in names) else [shell_pattern(n) for n in names]
     # Not lowercased: that narrows a negated class, and .[!E]nv still reads .env.
     found = secret_under(target, keep=globs and (lambda n: any(glob_may_match(n, g) for g in globs)))

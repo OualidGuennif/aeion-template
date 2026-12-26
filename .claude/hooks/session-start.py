@@ -45,7 +45,7 @@ try:
             break
         data += chunk
     event = json.loads(data or b"{}")
-except (ValueError, OSError):
+except (ValueError, OSError, RecursionError):
     event = {}
 
 

@@ -20,7 +20,12 @@ dates them at release time. Spec: knowledge/policies/engineering.md
 - Changed: a shorter README with a demo; its reference tables moved to the setups, the architecture and `command.md`.
 - Fixed: an agent can look at a screenshot over 64 KiB, except in Droid, which resends it whole; the intake guard sized
   pictures as if they were text.
-- Fixed: the Bash guard and the after-edit hook answer an event they cannot read instead of crashing on it.
+- Added: `tools/agents/tests/test_odd_events.py` sends every hook and every agent's adapter hundreds of odd events and
+  checks that each gets an answer, and that a forbidden call stays refused.
+- Fixed: what it found. Every hook answers an event it cannot read, and the adapter refuses the call when a session's
+  transcript or saved state is damaged, instead of crashing. A command naming an unknown `~user` no longer crashes the doc gate.
+- Fixed: the Bash guard answers a 128,000 character command in half a second; it took four, past its three-second limit.
+- Fixed: `tools/knowledge/doc-links --for` a file outside the project names no doc instead of crashing.
 - Added: a test that every command, action and section the public docs name exists.
 - Fixed: `command.md` named `tools/aeion-settings show`, which does not exist, and left out four skills.
 - Removed: the `docs/` folder. Its slides described an older workflow; the Superpowers license notice it held is now in

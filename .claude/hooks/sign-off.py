@@ -214,7 +214,7 @@ def local_closing(event, session):
 # A reminder, not a guard: unreadable input or an unusable session id has nothing recorded to check.
 try:
     event = json.load(sys.stdin)
-except (ValueError, OSError):
+except (ValueError, OSError, RecursionError):
     sys.exit(0)
 if not isinstance(event, dict) or event.get("stop_hook_active"):
     sys.exit(0)
@@ -231,7 +231,7 @@ is_factory = aeion_settings.profile(ROOT)[0] == "factory"
 if not is_factory and event.get("on_demand") is True:
     sys.exit(0)
 session = event.get("session_id", "none")
-if not isinstance(session, str) or not session or any(char in session for char in "/\\\0"):
+if not aeion_settings.usable_session(session):
     sys.exit(0)
 # Human local mode, the default, has no task-closure ritual, only one question; team flow and factory mode check.
 if not is_factory and git("config", "--local", "--get", "aeion.mode").stdout.strip() != "team":
