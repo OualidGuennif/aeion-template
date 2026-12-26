@@ -98,9 +98,9 @@ changed pass and `CHANGELOG.md` gets its line; there is no branch, review, CI or
   `origin/develop..HEAD`; `tools/git-hooks/pre-push` refuses a push without it. A release is a reviewed
   pull request `develop → main`, merged with a merge commit after a green CI, then tagged (skill `ship`).
 - **Release note**, in every mode: named `vX.Y.Z`, written for users, always `## New`, `## Improvements`, `## Bug fixes`
-  in that order, without the empty ones. One plain sentence per change: `- New: …`, `- Improved: …` (also a removal, or
-  `After the update, …` for a step to do) or `- Fixed: …`, then `(link)` to its own pull request if it had one. Last line:
-  `**Full Changelog**: https://github.com/<owner>/<repo>/compare/vOLD...vNEW`. No introduction, no signature.
+  in that order, without the empty ones. Ten lines at most, one plain sentence per change: `- New: …`, `- Improved: …` (also
+  a removal, or `After the update, …` for a step to do) or `- Fixed: …`, then `(link)` to its own pull request if it had one.
+  Last line: `**Full Changelog**: https://github.com/<owner>/<repo>/compare/vOLD...vNEW`. No introduction, no signature.
 
 ## Feedback you get
 
