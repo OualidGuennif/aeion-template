@@ -56,10 +56,8 @@ under its heading: `- <preference> (<source>, YYYY-MM-DD)`.
 
 ## Engineering
 
-- Keep the minimum active native skills; use the large shared skill/agent pool as passive
-  reference material, with no automatic agent launching, imposed model or generic source-derived
-  thresholds. Enrich only from ECC, Addy Osmani agent-skills and the two Anthropic plugin
-  repositories; local develop edits authorized, no push requested (chat, 2026-10-31).
+- Keep the minimum active native skills, with no automatic agent launching, imposed model or generic source-derived
+  thresholds. No library of copied skills: models no longer need one (chat, 2026-10-31 and 2026-12-26).
 - Avoid overengineering: design a new feature or service from first principles, but in an existing
   or production-critical system the smallest fitting change wins, a redesign needs a concrete gain
   and the owner's yes, and the author's design preference comes first; take from ub-mode only what

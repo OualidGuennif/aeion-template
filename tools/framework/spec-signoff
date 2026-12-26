@@ -10,7 +10,8 @@ of them, newer than every changed file; without it, the ignored folder .aeion/te
 started in apps/shop names its files from there: put its report in .aeion/test-reports/apps/shop.
 `record` runs one test file that writes no JUnit, as `python3 FILE [-v] [-b]` or `bash FILE` and nothing else, and notes its
 exit status as such a report, dated from its start, with the name of each test when a unittest script runs with -v.
---import gives a text the specification imports, when it is not one of this repository, now or at the base.
+--import gives a text the specification imports, when this repository holds it neither as a specification nor in the
+imports/ folder beside it.
 --allow-planned accepts a test the spec itself marks planned; it is still shown as unknown. --instance also asks the
 aeion-framework service, two seconds at most: it informs and never decides.
 It also says who approves the change of a rule, in the words of tools/framework/spec-change beside it: agents, or the owner.
@@ -330,6 +331,8 @@ def examine(root, options, base):
             return None
     pairs = [(lock, Spec(root, lock), of_before(lock)) for lock in locks]
     imports = [Path(text).read_bytes() for text in options.imports] + [text.text.encode() for _, *both in pairs for text in both if text]
+    # What tools/framework/spec wrote beside a specification. A text counts by its fingerprint, never by its name.
+    imports += [file.read_bytes() for _, spec, _ in pairs for file in sorted((root / spec.path).parent.glob("imports/*.json"))]
     for lock, spec, old in pairs:
         touched, moved = spec.touched(old, changed, texts), old is None or old.sha256 != spec.sha256
         entry = {"project": spec.project["id"], "version": spec.version, "spec_sha256": spec.sha256, "changed": moved, "touched": []}

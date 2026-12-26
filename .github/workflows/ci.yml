@@ -44,6 +44,18 @@ jobs:
           python-version: "3.15"
       - run: ./tools/template-tests
 
+  # The container of .devcontainer/, for people who install nothing on their machine.
+  dev-container:
+    name: Development container
+    if: github.repository == 'OualidGuennif/aeion-template'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - run: docker compose -f .devcontainer/compose.yaml build --build-arg UID="$(id -u)"
+      - run: >-
+          docker compose -f .devcontainer/compose.yaml run --rm -T dev
+          bash -c 'claude --version && codex --version && pi --version && tools/knowledge/knowledge-check && tools/skills/lint'
+
   # Add your build and test job here.
 
   secret-scan:

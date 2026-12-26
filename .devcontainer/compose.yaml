@@ -1,0 +1,17 @@
+# A shell with Git, Python, Node, Claude Code, Codex and Pi, on this project only:
+#   docker compose -f .devcontainer/compose.yaml run --rm dev
+# The container sees this folder and nothing else of your machine. Agent sign-ins stay in the volume `home`.
+name: aeion-dev
+services:
+  dev:
+    build: .
+    image: aeion-dev
+    init: true
+    volumes:
+      - ..:/workspaces/project
+      - home:/home/dev
+    working_dir: /workspaces/project
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+volumes:
+  home:

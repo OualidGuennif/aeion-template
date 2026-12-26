@@ -1,104 +1,52 @@
 ---
 type: Reference
-title: "Native skills and passive source guidance"
-description: "Native-first skill selection, selective enrichment and the boundary between a role document and an authorized agent execution."
+title: "Skills"
+description: "Which skills a profile activates, what a skill may and may not authorize, and the check they pass."
 status: stable
-review_after: 2027-01-29
+review_after: 2027-06-26
 generated:
   by: aeion-template/local-skill-maintenance
-  at: 2026-10-31
+  at: 2026-12-26
 sources:
   - resource: ../../.claude/skills/
-    title: "Maintained native definitions"
-  - resource: ../../tools/skills/annotations.json
-    title: "Exact-source-bound scanner annotations"
-  - resource: ../../tools/skills/patches.json
-    title: "Exact-source-bound security patches"
-  - resource: ../../tools/skills/pool.py
-    title: "Deterministic pool inventory and search"
+    title: "The maintained skills"
   - resource: ../../tools/skills/lint
-    title: "Native skill front matter, trigger and body-size gate"
+    title: "The check of front matter, trigger and size"
   - resource: ../../.agents/skills/
     title: "Shared discovery links"
 ---
 
-# Native skills and passive source guidance
+# Skills
 
-Æion Template keeps its native task skills (`framework` for framework mode, plus `factory-run` and `goldfish-spec` for the headless `factory` profile) and one selector, `skill-route`.
-`tools/aeion-settings --profile factory` (or `AEION_PROFILE=factory`) switches the active skill set without mutating tracked files: `factory` activates `factory-run` and `goldfish-spec` while muting human-only maintenance skills (`adopt`, `pr-taste`, `retro`, `tech-watch`, `template-update`); the default `human` profile does the inverse (`tools/aeion-settings skills [--json]`).
-It does not activate a second skill framework or register a source library globally.
-The [selector](../../.claude/skills/skill-route/SKILL.md) gives native guidance priority;
-copied source material supplies a concrete missing technique only when useful.
+A skill is a short procedure for one task: plan, build, test, debug, review, ship. The maintained files are in
+`.claude/skills/`, and `.agents/skills/` links to them for the other agents. [The command reference](../../command.md#skills)
+lists them. An agent opens the skill that owns the task and nothing else.
 
-## Optional workspace library
+## Profiles
 
-The project-local `skills/` library indexes canonical definitions from ECC, Addy Osmani's agent-skills, Anthropic's
-official plugins and knowledge-work-plugins. A skill is in `skills/<source>/[<plugin>/]<name>/` and an agent
-definition in `skills/agents/<source>/[<plugin>/]<name>.md`, the plugin level only where upstream has one. The pool contains real versioned files and resources, not source symlinks. Metadata search
-returns a small candidate list before any full definition is read. Reading, searching
-and integrity checks require neither third-party source copies nor the lifecycle folder. If the optional source copies are absent, native Template tasks continue to work.
+`tools/aeion-settings --profile factory` (or `AEION_PROFILE=factory` for one worker) changes the active set without
+touching a tracked file. `factory` turns on `factory-run` and `goldfish-spec`, and mutes the skills only a person needs:
+`adopt`, `pr-taste`, `retro`, `tech-watch` and `template-update`. The default `human` profile does the reverse.
+`tools/aeion-settings skills [--json]` prints the result.
 
-Read the lifecycle pool policy before using a candidate. Only one relevant technique
-and genuinely distinct specialist guidance belong in the task context. Neither a
-raw source instruction nor a profile's `model`, `tools` or delegation fields grant
-authority. A role document is optional reading, not a request to create an agent.
-No source-derived generic size, coverage or confidence threshold becomes a gate.
+## What a skill does not authorize
 
-## Native review and authority
+A skill is guidance. It never grants a tool, a model or a permission, and never starts an agent. The project's rules and
+the owner win over it. A review is independent only when another authorized reviewer made it: a self-assessment says so,
+and does not produce the push gate's receipt ([review checklist](../../.claude/skills/pr-review/references/review-checklist.md)).
+`security-scan` keeps a manual review apart from the result of a scanner.
 
-The [review checklist](../../.claude/skills/pr-review/references/review-checklist.md)
-requires a reachable failure scenario, exact location and existing-defense analysis;
-it allows zero findings. Review in the current context by default. An independent
-review pass may be used only with actual authorization and available tooling; a
-local self-assessment cannot masquerade as that pass or create a formal push-gate
-receipt. Existing exact-commit gate mechanics remain unchanged.
+## The check
 
-`security-scan` separates a manual boundary review from an actual scanner result.
-Native-only proprietary plugins remain native-only; absent tools are coverage
-limits. Installing a plugin, sending source to an external scanner and publishing
-findings each keep their own authorization boundary.
+`tools/skills/lint` reads every folder under `.agents/skills/` that holds a `SKILL.md`: a `name` that matches its folder, a
+description of at most 1024 characters that says when to use it, a body of at most 150 lines, and no name declared twice.
+It prints one `FAIL <folder>: <reason>` line per problem and exits 1, or `PASS: <n> skills`. The words it accepts for the
+trigger are `when`, `whenever`, `before`, `after`, `monthly`, `weekly`, `periodic` and `at the end`.
+`tools/skills/tests/test_lint.py` holds its cases, and `tools/template-tests` runs it.
 
-## The native set, linted
+It proves the form of a skill. Whether a model follows it well is a question for `tools/evals/`.
 
-`tools/skills/lint` checks every folder under `.agents/skills/` that holds a `SKILL.md`:
-a `name` matching its folder, a description of at most 1024 characters that names its
-trigger, a body of at most 150 lines, and no name declared twice. It prints one
-`FAIL <folder>: <reason>` line per violation and exits 1, or `PASS: <n> skills`. The trigger
-rule accepts the forms the native set uses: `when`, `whenever`, `before`, `after`,
-`monthly`, `weekly`, `periodic` or `at the end`. `tools/skills/tests/test_lint.py` holds the
-fixtures and `tools/template-tests` runs it.
+## No library of copied skills
 
-## Maintenance and evidence
-
-The sibling lifecycle `AUTOMATION.md` is a model-independent maintenance brief. Its run
-updates the four source copies first, then rebuilds the passive catalog and verifies
-pins, all copied-file/license fingerprints and physical contents. It does not create a timer.
-Native Template edits still require the owner's plan approval; source updates alone
-do not authorize policy changes. Existing approvals for the same scope are reused.
-
-The current update strengthens diagnosis, behavioral tests, refusal paths, review
-noise filtering, working-state preservation and completion claims. It does not
-prove that every LLM will select or follow the right skill. Syntax/link tests and
-catalog checks are structural evidence; cross-host task-quality improvement needs
-real comparative runs. No hook/runtime installation or new service is required.
-
-A refresh takes upstream versions at least 14 days old, after a review of what changed, and leaves out the
-plugins in `LEFT_OUT` (`tools/skills/pool.py`). It verifies the existing physical pool, materializes a new snapshot, then rechecks
-the moved previous snapshot before installing. Previous trees remain in ignored
-`.aeion/skill-pool-backup-*` storage; unknown files or local content edits cause a refusal.
-The test suite includes concurrent-edit and post-rename interruption regressions.
-
-The three reviewed ECC SAST false positives use per-rule inline annotations, not a pool
-exclusion: a fixed verifier argv call and two generated-XML self-checks. The registry
-binds each comment to an exact original file hash and line. Catalog entries retain both
-original and materialized hashes; a changed upstream file requires renewed review.
-
-Two pooled scripts carry behavior patches from `tools/skills/patches.json`: the skill-creator
-eval viewer serves only its own localhost origin and escapes its embedded data and every
-benchmark value its page writes (quotes included), and the
-continuous-learning-v2 instinct import refuses redirects. Each patch is bound to the exact
-upstream file hash and a unique needle, applies in order before the annotations, and its
-lines say "Æion Template security patch"; the [pool policy](../../skills/README.md) has the detail.
-A patch or annotation bound to a path that no source has stops the refresh, so a moved source
-folder can never ship an unpatched file. The paths name the workspace's source folders as they are
-on disk: claude-plugins-official still lives in `third-party/aeion-factory/`.
+Up to 6.0.0 the template shipped 1,297 files copied from public skill collections, for reference: four files out of five
+in every clone. Current models do not need them, so they left. A project that wants one keeps its own copy.

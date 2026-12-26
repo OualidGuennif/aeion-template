@@ -50,6 +50,18 @@ class SettingsTests(unittest.TestCase):
         return subprocess.run([sys.executable, str(CLI), "--root", str(self.root), *args], capture_output=True, text=True,
                               stdin=subprocess.DEVNULL, env={**environment, **(env or {})}, timeout=30)
 
+    def test_off_says_when_the_specification_of_the_project_still_applies(self):
+        spec = {"project": {"id": "PROJECT-900"}, "release": {"version": "0.1.0"}, "nodes": [], "edges": []}
+        held = {"project_id": "PROJECT-900", "version": "0.1.0", "spec_path": "spec.json", "spec_sha256": settings.fingerprint(spec)}
+        (self.root / settings.SPEC_LOCK).write_text(json.dumps(held))
+        for title, said in ((None, f"framework: from spec.json in this repository ({held['spec_sha256'][:16]}), no service"),
+                            ("changed", "framework: off, and @req files stay closed: ")):
+            if title:
+                spec["project"]["title"] = title
+            (self.root / "spec.json").write_text(json.dumps(spec))
+            for command in (("framework", "off"), ()):
+                self.assertIn(said, self.cli(*command).stdout)
+
     # The reader.
     def test_a_missing_file_is_empty_and_valid(self):
         self.assertEqual(settings.load(self.root), ({}, None))
@@ -261,8 +273,6 @@ class SettingsTests(unittest.TestCase):
             with self.subTest(git=git), tempfile.TemporaryDirectory() as folder:
                 root = Path(folder)
                 (root / "notes.md").write_text(ANNOTATION)
-                (root / "skills/x").mkdir(parents=True)
-                (root / "skills/x/run.py").write_text(ANNOTATION)
                 (root / "src").mkdir()
                 (root / "src/app.py").write_text("x = 1  # @req is a word here\n")
                 self.track(root, git)

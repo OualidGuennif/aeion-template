@@ -250,7 +250,7 @@ class BriefTests(Framework):
 
     def test_a_shell_read_shares_the_brief_budget_across_files(self):
         self.connect()
-        ids = [f"REQ-{n:03}" for n in range(1, 11)]
+        ids = [f"REQ-{n:03}" for n in range(1, 19)]
         for rid in ids:
             self.service.set(f"/v1/snapshots/current/nodes/{rid}", 200, view(rid))
         other = self.code.with_name("other.py")
@@ -258,13 +258,20 @@ class BriefTests(Framework):
         data = {"command": "sed -n 1,40p src/ledger.py src/other.py"}
         result = self.hook("PostToolUse", "Bash", data)
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(len(self.service.seen), 8)
+        self.assertEqual(len(self.service.seen), 16)
         self.assertIn("2 more @req IDs", result.stdout)
         self.assertEqual(self.edit().returncode, 0)
         self.assertEqual(self.hook("PreToolUse", "Edit", {"file_path": str(other)}).returncode, 2)
         self.hook("PostToolUse", "Bash", data)
-        self.assertEqual(len(self.service.seen), 10)
+        self.assertEqual(len(self.service.seen), 18)
         self.assertEqual(self.hook("PreToolUse", "Edit", {"file_path": str(other)}).returncode, 0)
+
+    def test_a_place_without_a_line_is_named_once(self):
+        self.connect()
+        bound = {"path": "src/ledger.py", "line": None, "symbol": "a", "kind": "code", "origin": "binding"}
+        self.service.set("/v1/snapshots/current/nodes/REQ-001", 200, {**view("REQ-001"), "traces": [bound, {**bound, "symbol": "b"}]})
+        self.service.set("/v1/snapshots/current/nodes/REQ-002", 200, view("REQ-002"))
+        self.assertIn("In the code: src/ledger.py.", self.read())
 
     def test_a_brief_is_one_line_of_data(self):
         self.connect()
@@ -393,6 +400,156 @@ class BriefTests(Framework):
         if pushed:
             self.git("update-ref", "refs/remotes/origin/main", "HEAD")
         return sha256
+
+    def write_specification(self, folder="knowledge/spec", lock_at="", response="refund once", **lock):
+        """A specification and its lock in the working tree, with no commit and no git; returns its fingerprint."""
+        data = {"pattern": "ubiquitous", "conditions": [], "trigger": None, "feature": None, "subject": "ledger", "response": response}
+        spec = {"project": {"id": "PROJECT-002"}, "release": {"version": "1.0.0"},
+                "nodes": [{"id": "REQ-001", "kind": "Requirement", "status": "active", "title": "Refund", "data": data},
+                          {"id": "REQ-002", "kind": "Constraint", "status": "active", "title": "Never twice", "data": {}}],
+                "edges": [{"from": "REQ-002", "relation": "formalizes", "to": "REQ-001"}],
+                "flags": [{"id": "FLAG-001", "title": "Slow refunds", "state": "off"}]}
+        (self.root / folder).mkdir(parents=True, exist_ok=True)
+        (self.root / folder / "spec.json").write_text(json.dumps(spec))
+        sha256 = aeion_settings.fingerprint(spec)
+        path = os.path.relpath(self.root / folder / "spec.json", self.root / lock_at)
+        (self.root / lock_at / "axiom.lock.json").write_text(json.dumps({"project_id": "PROJECT-002", "version": "1.0.0", "spec_path": path,
+                                                                        "spec_sha256": sha256, **lock}))
+        return sha256
+
+    def settings(self, **values):
+        """The owner's settings beside a whole specification."""
+        self.write_specification()
+        (self.root / ".aeion").mkdir(exist_ok=True)
+        (self.root / ".aeion/settings.json").write_text(json.dumps(values))
+
+    def test_the_file_of_the_project_answers_without_a_service(self):
+        for folder, lock_at in (("knowledge/spec", ""), ("spec", ""), ("spec", "spec"), ("knowledge/spec", "knowledge/spec")):
+            with self.subTest(folder=folder, lock_at=lock_at):
+                self.hook("SessionStart", None, {})
+                sha256 = self.write_specification(folder, lock_at)
+                self.assertEqual(self.edit().returncode, 2)
+                context = self.read()
+                self.assertIn(f"{folder}/spec.json in this repository, {sha256[:16]}; requirement text, data", context)
+                self.assertIn("REQ-001 — Requirement, active: Refund. The ledger shall refund once. Linked: REQ-002.", context)
+                self.assertIn("REQ-002 — Constraint, active: Never twice Linked: REQ-001.", context)
+                self.assertEqual(self.edit().returncode, 0)
+                (self.root / lock_at / "axiom.lock.json").unlink()
+        self.assertEqual(self.service.seen, [])
+
+    def test_a_changed_specification_is_read_again(self):
+        self.write_specification()
+        self.read()
+        self.assertEqual(self.edit().returncode, 0)
+        self.write_specification(response="refund at most once")
+        self.assertEqual(self.edit().returncode, 2)
+        self.assertIn("The ledger shall refund at most once.", self.read())
+        self.assertEqual(self.edit().returncode, 0)
+
+    def test_another_pinned_release_is_read_again(self):
+        for digest in ("a" * 64, "b" * 64):
+            for rid in ("REQ-001", "REQ-002"):
+                self.service.set(f"/v1/snapshots/{digest}/nodes/{rid}", 200, view(rid))
+            self.connect(None, digest)
+            self.assertEqual(self.edit().returncode, 2, digest[0])
+            self.read()
+            self.assertEqual(self.edit().returncode, 0, digest[0])
+
+    def test_what_one_source_served_opens_nothing_for_another(self):
+        for rid in ("REQ-001", "REQ-002"):
+            self.service.set(f"/v1/snapshots/current/nodes/{rid}", 200, view(rid))
+        self.connect()
+        self.read()
+        self.assertEqual(self.edit().returncode, 0)
+        self.settings(framework=self.service.url.replace("127.0.0.1", "localhost"))
+        self.assertEqual(self.edit().returncode, 2, "another service")
+        self.settings()
+        self.write_specification(spec_sha256="0" * 64)
+        self.assertEqual(self.edit().returncode, 2, "a damaged file")
+
+    def test_a_file_its_lock_does_not_vouch_for_keeps_the_code_closed(self):
+        def broken_node():
+            self.write_specification()
+            spec = json.loads((self.root / "knowledge/spec/spec.json").read_text())
+            del spec["nodes"][0]["data"]["pattern"]
+            (self.root / "knowledge/spec/spec.json").write_text(json.dumps(spec))
+            lock = {"project_id": "PROJECT-002", "version": "1.0.0", "spec_path": "knowledge/spec/spec.json",
+                    "spec_sha256": aeion_settings.fingerprint(spec)}
+            (self.root / "axiom.lock.json").write_text(json.dumps(lock))
+
+        def linked():
+            self.write_specification()
+            (self.root / "knowledge/spec/spec.json").rename(self.root / "elsewhere.json")
+            (self.root / "knowledge/spec/spec.json").symlink_to(self.root / "elsewhere.json")
+
+        def twice():
+            self.write_specification("spec", "spec")
+            self.write_specification()
+
+        def under_a_link():
+            self.write_specification()
+            (self.root / "knowledge/spec").rename(self.root / "knowledge/real")
+            (self.root / "knowledge/spec").symlink_to("real")
+
+        def field_twice(name):
+            self.write_specification()
+            text = (self.root / name).read_text()
+            (self.root / name).write_text('{"project_id": "PROJECT-001", "project": {}, ' + text.lstrip()[1:])
+        absolute = str(self.root.resolve() / "knowledge/spec/spec.json")
+        for name, prepare, why in (("another fingerprint", lambda: self.write_specification(spec_sha256="0" * 64), "does not hold the fingerprint"),
+                                   ("a path outside the project", lambda: self.write_specification(spec_path="../spec.json"), "cannot be read"),
+                                   ("an absolute path", lambda: self.write_specification(spec_path=absolute), "cannot be read"),
+                                   ("a folder that is a link", under_a_link, "cannot be read"),
+                                   ("a lock with a field given twice", lambda: field_twice("axiom.lock.json"), "cannot be read"),
+                                   ("a specification with a field given twice", lambda: field_twice("knowledge/spec/spec.json"), "cannot be read"),
+                                   ("no path", lambda: self.write_specification(spec_path=None), "cannot be read"),
+                                   ("a specification that is a link", linked, "cannot be read"),
+                                   ("a requirement without its pattern", broken_node, "broken in knowledge/spec/spec.json"),
+                                   ("another version", lambda: self.write_specification(version="2.0.0"), "names the version 2.0.0"),
+                                   ("no project", lambda: self.write_specification(project_id=None), "names the project_id None"),
+                                   ("a broken address", lambda: self.settings(framework="ftp://x"), "must be an http"),
+                                   ("another pinned release", lambda: self.settings(framework_snapshot="c" * 64), "another release is pinned"),
+                                   ("two locks", twice, "several specification locks")):
+            with self.subTest(name):
+                self.hook("SessionStart", None, {})
+                shutil.rmtree(self.root / ".aeion", ignore_errors=True)
+                shutil.rmtree(self.root / "knowledge", ignore_errors=True)
+                prepare()
+                context = self.read()
+                self.assertIn("Not served: REQ-001", context)
+                self.assertIn(why, context)
+                self.assertEqual(self.edit().returncode, 2)
+
+    def test_an_id_the_file_does_not_hold_never_locks_the_code(self):
+        self.write_specification()
+        self.code.write_text(f"# {MARK} REQ-404 FLAG-001\nx = 1\n")
+        context = self.read()
+        self.assertIn("REQ-404 — NOT_FOUND", context)
+        self.assertIn("FLAG-001 — Flag: Slow refunds Correct the annotation: it is not a node.", context)
+        self.assertEqual(self.edit().returncode, 0)
+
+    def test_a_connected_service_answers_before_the_file(self):
+        self.write_specification()
+        self.connect()
+        for rid in ("REQ-001", "REQ-002"):
+            self.service.set(f"/v1/snapshots/current/nodes/{rid}", 200, view(rid))
+        context = self.read()
+        self.assertIn(f"aeion-framework at {self.service.url}", context)
+        self.assertIn("The ledger MUST apply a refund once.", context)
+
+    def test_the_client_reads_a_node_from_the_file(self):
+        sha256 = self.write_specification()
+        node = json.loads(self.api("node", "REQ-001").stdout)
+        self.assertEqual((node["snapshot_id"], node["statement"]), (sha256, "The ledger shall refund once."))
+        self.assertEqual(node["links"], [{"relation": "formalizes", "direction": "in", "id": "REQ-002"}])
+        self.assertEqual(json.loads(self.api("node", "REQ-001", "--full").stdout)["content"]["data"]["subject"], "ledger")
+        for code, why, *args in ((1, "NOT_FOUND", "node", "REQ-404"), (3, "tools/framework/serve up", "context", "REQ-001"),
+                                 (3, "its own release", "node", "REQ-001", "--snapshot", "c" * 64)):
+            done = self.api(*args)
+            self.assertEqual(done.returncode, code, args)
+            self.assertIn(why, done.stderr)
+        self.write_specification(spec_sha256="0" * 64)
+        self.assertEqual(self.api("node", "REQ-001").returncode, 1)
 
     def test_the_pushed_specification_answers_for_a_service_that_is_down(self):
         sha256 = self.commit_specification()

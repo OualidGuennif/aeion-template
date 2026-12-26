@@ -1,7 +1,7 @@
 ---
 type: Decision
 title: "ADR-002 AxiomSpec comes from aeion-framework, and only when the owner connects it"
-description: "The embedded AxiomSpec engine is removed; framework mode reads the spec from an aeion-framework service, is off by default, and is switched on by the API address alone, never by a committed file."
+description: "The embedded AxiomSpec engine is removed; framework mode is off by default. The address of an aeion-framework service turns it on, and since 2026-12-26 so does a specification committed with its lock."
 status: stable
 generated:
   by: aeion-template/4.0
@@ -39,6 +39,18 @@ keeps its `knowledge/spec/` byte for byte and migrates it with the framework's s
 supported range (1.1 up to 2.0) and the tested release live in two constants the tech-watch moves. With
 framework mode on and the service down, annotated files stay closed in `enforce` until it answers;
 the owner can switch the gate to `warn`.
+
+## Amended 2026-12-26: the file of the repository answers without a service
+The decision above asked for a running service even when the specification sits in the same repository. Measured
+on eleven setups: with the file and no service, session start said `off` and an agent edited code carrying ten
+requirements without seeing one. A clone without Docker had the rules and could not read them.
+
+A committed `axiom.lock.json` (at the root, in `spec/` or in `knowledge/spec/`) now turns on the reads from the file it
+names, when the fingerprint, the project and the version match. The lock is the switch: it states a fact about the
+repository, the same in every clone, which an address is not. An address still wins, and a broken address, another pinned
+release or a file its lock does not vouch for is an error that closes the annotated code, never a reason to read
+something else. The template still carries no engine: it looks one object up. The graph questions (`context`, `trace`,
+`gaps`) belong to the framework, as a command on the file or as a service.
 
 ## Alternatives considered
 - Keep the engine and follow the framework's format: two implementations of one spec, always behind.

@@ -53,21 +53,7 @@ sources:
 
 Mistakes in how these ideas are combined here are ours, not theirs.
 
-## Bounded skill maintenance sources
+## Skill sources
 
-Native skill enrichment and the passive, versioned `skills/` pool use only ECC, Addy Osmani
-agent-skills, Anthropic claude-plugins-official and knowledge-work-plugins. The pool catalog
-records exact commits, copied resource hashes and nearest license files. CREDITS retains
-attribution; plugin-specific restrictions override repository-level licenses. Ten proprietary
-Claude Security definitions are metadata-only, not materialized for cross-host use.
-No model, automatic agent-launch obligation or generic quality threshold is imported.
-
-Three ECC resource lines have reviewed, rule-specific scanner annotation comments. Their
-exact original file hashes, locations and reasoning are in tools/skills/annotations.json;
-the catalog retains original and materialized hashes. Other findings and changed source
-files are not suppressed, and the complete pool remains in SAST scope.
-
-Two resources change behavior through reviewed security patches in tools/skills/patches.json,
-each bound to the exact original file hash and marked "Æion Template security patch" in the code:
-the skill-creator eval viewer, its server and its page (Apache-2.0), and the continuous-learning-v2
-instinct import (MIT).
+The template's skills borrow techniques from ECC, Addy Osmani's agent-skills and Anthropic's official plugins, adapted by
+hand. No upstream file is copied. [CREDITS](../../CREDITS.md) keeps the attribution.

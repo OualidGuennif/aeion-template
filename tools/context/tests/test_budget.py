@@ -171,12 +171,18 @@ class BudgetTests(unittest.TestCase):
         self.transcript.write_text("")
         self.call(hook_event_name="SessionStart", source="startup")
         self.assertEqual(self.call(hook_event_name="UserPromptSubmit"), {})
-        # The tool call is denied, but the agent keeps running so it can retry the call.
-        self.assertEqual(self.call()["hookSpecificOutput"]["permissionDecision"], "deny")
-        self.assertNotIn("continue", self.call())
-        self.assertEqual(self.call(hook_event_name="PostToolUse"), {})
-        self.observe(1000)
-        self.assertEqual(self.call(), {})
+        # A new session is small, so its first calls run unmeasured: refusing the first one only cost a retry.
+        with patch.object(budget, "UNMEASURED_GRACE", 2):
+            self.assertEqual([self.call(), self.call()], [{}, {}])
+            # Then a call is denied, but the agent keeps running so it can retry it.
+            self.assertEqual(self.call()["hookSpecificOutput"]["permissionDecision"], "deny")
+            self.assertNotIn("continue", self.call())
+            self.assertEqual(self.call(hook_event_name="PostToolUse"), {})
+            self.observe(1000)
+            self.assertEqual(self.call(), {})
+            # Once measured, an unknown reading denies again.
+            self.transcript.write_text("")
+            self.assertEqual(self.call()["hookSpecificOutput"]["permissionDecision"], "deny")
 
     def test_delayed_usage_after_compaction_can_recover_without_new_prompt(self):
         self.call(hook_event_name="SessionStart", source="compact")

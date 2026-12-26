@@ -19,7 +19,7 @@
                                                   blocks once
     tools/aeion-settings framework [URL]          connect: asks for the address when none is given,
                                                   checks /health/ready and the version, then saves it
-    tools/aeion-settings framework off            framework mode off
+    tools/aeion-settings framework off            no service; a specification kept in the project still applies
 
 Exit 0 when the setting is saved or shown, or the receipt is current; 1 when the service or the address
 is refused, or the receipt is missing, another session's, needs_fix or stale (also not the latest run's), the
@@ -34,6 +34,14 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / ".claude/hooks"))
 import aeion_settings as settings  # noqa: E402
+
+
+def without_service(root, otherwise):
+    """The framework line when no address is set: a specification kept in the project applies on its own."""
+    _, sha256, path, problem = settings.local_spec(root)
+    if sha256:
+        return f"framework: from {path} in this repository ({sha256[:16]}), no service; remove {settings.SPEC_LOCK} to turn it off"
+    return f"framework: off, and @req files stay closed: {problem}" if problem else otherwise
 
 
 def show(root):
@@ -51,7 +59,7 @@ def show(root):
     if problem:
         print(f"framework: off ({problem})")
     elif not url:
-        print("framework: off (no API address; turn it on with tools/aeion-settings framework <url>)")
+        print(without_service(root, "framework: off (no API address; turn it on with tools/aeion-settings framework <url>)"))
     else:
         print(f"framework: on → {url} (from {'AEION_FRAMEWORK_URL' if source == 'env' else settings.SETTINGS})")
         snap, snap_source, snap_problem = settings.framework_snapshot(root)
@@ -213,7 +221,7 @@ def main(argv):
         data.pop("framework", None)
         data.pop("framework_snapshot", None)
         settings.save(root, data)
-        print("framework: off")
+        print(without_service(root, "framework: off"))
         return 0
     return connect(root, args.url, args.snapshot)
 

@@ -34,7 +34,7 @@ FIELDS = ("input_tokens", "cache_creation_input_tokens", "cache_read_input_token
 DOC_ROOTS = ("knowledge/", "work/")
 DOC_FILES = {"AGENTS.md", "CLAUDE.md", "README.md", "command.md", "Workflow_Agent.md", "CREDITS.md"}
 CHECKS = (("tools/knowledge/knowledge-check",), ("tools/repo-health/repo-health",))
-# Tool calls a just-compacted epoch may make before its first answer persists its usage.
+# Tool calls a new session, or a just-compacted epoch, may make before its first answer persists its usage.
 UNMEASURED_GRACE = 20
 
 
@@ -446,12 +446,12 @@ def apply_usage(root, session, state, name, event, usage):
     elif usage is None:
         reason = "Æion Template native usage temporarily unavailable; work is blocked. Retry after transcript persistence; no terminal stop was latched."
         # Transcripts persist asynchronously: deny only this call so the agent can retry it, not stop the agent.
-        # Two calls need no measurement. A compaction ends its transcript with its boundary, so the new epoch reads
-        # no usage until its first answer persists, and its context is small by construction: denying its first
-        # call (even a task-list update) only costs a retry. A bounded grace keeps a transcript that never
-        # records usage from running unmeasured. And a call closure admits is open at any size.
-        recovering = state.get("state") == "RECOVERING" and state.get("unmeasured", 0) < UNMEASURED_GRACE
-        if name == "PreToolUse" and recovering:
+        # Two calls need no measurement. A new session and a new epoch after a compaction read no usage until their
+        # first answer persists, and their context is small by construction: denying the first call (even a
+        # task-list update) only costs a retry. A bounded grace keeps a transcript that never records usage from
+        # running unmeasured. And a call closure admits is open at any size.
+        small = state.get("state") == "RECOVERING" or not (state.get("measured") or event.get("agent_id"))
+        if name == "PreToolUse" and small and state.get("unmeasured", 0) < UNMEASURED_GRACE:
             state["unmeasured"] = state.get("unmeasured", 0) + 1
         elif name == "PreToolUse" and closure_tool(root, {**event, "session_id": session}):
             pass
@@ -460,7 +460,7 @@ def apply_usage(root, session, state, name, event, usage):
         elif name != "PostToolUse":
             result = stop(name, reason)
     else:
-        state["bootstrapped"] = True
+        state["bootstrapped"] = state["measured"] = True
         state.pop("unmeasured", None)
         # A verified receipt settles the debt the 500k stopgap deferred; the state machine then continues as before.
         if state.get("closure_owed") == "due" and ready(root, session, state):

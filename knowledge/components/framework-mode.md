@@ -1,7 +1,7 @@
 ---
 type: Component
 title: "Framework mode and the owner's settings"
-description: "The owner's per-clone settings (the doc gate, execution profile, aeion-framework address), and what framework mode adds once an address is set: a bounded API client and the @req briefs the doc gate waits for."
+description: "The owner's per-clone settings (the doc gate, execution profile, aeion-framework address), and what framework mode adds once a specification is committed or a service is connected: @req briefs and a bounded client."
 status: draft
 generated:
   by: aeion-template/4.0
@@ -26,6 +26,9 @@ sources:
   - id: serve
     resource: ../../tools/framework/serve
     title: "The Docker helper that serves the project's own specification"
+  - id: spec
+    resource: ../../tools/framework/spec
+    title: "The command that takes a program's specification from a registry"
   - id: tests
     resource: ../../tools/framework/tests/
     title: "The settings and client regressions, against a local stand-in service"
@@ -42,9 +45,10 @@ sources:
 ## Intent
 
 Let a project use aeion-framework's AxiomSpec without making it anyone else's burden. Framework mode
-is off by default; the owner turns it on by giving the API address of the service that holds the
-project's spec. Agents then read the requirements from that service: on demand with
-`tools/framework/axiom-api`, and automatically as briefs when they read code annotated with `@req`.
+is off by default. Two things turn it on: a specification committed in the repository with its `axiom.lock.json`, which
+needs no service, or the API address of the service that holds the project's spec, which the owner gives and which wins.
+Agents then read the requirements on demand with `tools/framework/axiom-api`, and automatically as briefs when they
+read code annotated with `@req`.
 The same per-clone settings carry the doc gate's mode. Agents read the settings and never change them.
 [ADR-002](../decisions/ADR-002-framework-optional.md) records why.
 
@@ -56,9 +60,11 @@ The same per-clone settings carry the doc gate's mode. Agents read the settings 
 | `AEION_PROFILE` | `human` or `factory`, overriding the file for one process tree (CI, container, sandbox, Orca) | whoever starts the process | each read |
 | `AEION_FRAMEWORK_URL` | an address overriding the file for one process tree (CI, a container, a sandbox) | whoever starts the process | each read |
 | `AEION_FRAMEWORK_SNAPSHOT` | `current` or a 64-hex release digest overriding `framework_snapshot` for one process tree (organization-mode services) | whoever starts the process | each read |
+| `AEION_REGISTRY` | the address of the organization's registry, read by `tools/framework/spec` alone: it never turns the service mode on | whoever starts the command | each command |
 | `AEION_FRAMEWORK_TOKEN` | a gateway token, sent as `Authorization: Bearer` over https or to this machine only; never stored, never printed | the owner's environment | each request |
 | `{address}/health/ready` | `version` of the running aeion-framework service | the service | at connect, which clears the cache; at session start, cached ten minutes in `.aeion/framework-health.json` |
 | `{address}/v1/snapshots/{current or digest}/…` | `nodes/{id}`, `context`, `trace`, `gaps` (aeion-framework 1.1.11) | the service | each request; `current` is the one release a sandbox service serves |
+| `axiom.lock.json` at the root, in `spec/` or in `knowledge/spec/`, and the one file its `spec_path` names | the whole specification, at most 1 MiB, when no address is set | the project | each event that needs it; the fingerprint is checked each time |
 | committed code | `@req` annotations: `@req A-001 B-002`, `@req: A-001`, `@req(A-001, B-002)`, every ID on the `@req` line | the project | each session start; each Read of the file |
 
 ## Inputs
@@ -98,7 +104,11 @@ The same per-clone settings carry the doc gate's mode. Agents read the settings 
 
 - `doc_gate()` answers `enforce`, `warn` or `off`; `enforce` when absent. The [doc gate](doc-gate.md) reads it at each event.
 - `profile()` answers `human` or `factory` and its source (`env`, `file`, or `None`); defaults and fails closed to `human`. `skill_set()` resolves `human`/`factory` through [Aeion Packs](aeion-packs.md) (`packs/human-dev/pack.toml` and `packs/autonomous-factory/pack.toml`, falling back to the built-in muted sets on legacy clones and failing closed to `human` on corruption) and partitions native skills under `.agents/skills/` into `active` and `muted`.
-- `framework()` answers the address and its source, or none: no address means framework mode is off.
+- `framework()` answers the address and its source, or none.
+- `local_spec()` answers the specification of the working tree, its fingerprint and its path when its lock vouches for it; nothing
+  when there is no lock; a problem when there are several locks, a link or a path out of the project, another fingerprint, project or
+  version, a specification in parts, a broken address, or another pinned release. `spec_view()` gives one object of it as the
+  service's lookup does.
 - Connect saves the address only after `/health/ready` answers 200 with a `version` from 1.1 up to,
   not including, 2.0 (tested 1.1.11), then prints the Claude Code MCP command for `{address}/mcp/`
   without running it. Refusals, exit 1, nothing saved: an invalid address, an unreachable service, a
@@ -113,6 +123,12 @@ The same per-clone settings carry the doc gate's mode. Agents read the settings 
   cached health answer and prints the connect command; it never writes the owner's settings. A failed start prints the end
   of the container's log, exit 1, and leaves no container. `check` runs the framework's file checker without network and
   returns its exit code.
+- `tools/framework/spec pull PROGRAM [--version V]` writes the accepted release of a program where the lock is, `axiom.lock.json` and
+  `spec/spec.json` by default, and everything it imports in `imports/` beside it. It recomputes each fingerprint, and writes nothing when
+  the release is not accepted, when two releases claim the last version, when the repository holds another program, or when its
+  specification was edited here. `spec-signoff` reads that `imports/` folder. Exit 0 done, 1 refused, 2 bad arguments.
+- Without an address, `axiom-api node ID [--full]` answers from the file; `context`, `trace` and `gaps` need the whole graph, so they
+  exit 3 and name the service and the framework's own command.
 - `axiom-api` prints the service's JSON answer on stdout, exit 0. The paged reads follow `next_cursor`
   up to `--pages` and merge the pages (`items`, `omissions`); a page left over is named on stderr with
   the command that continues it. A problem document prints `CODE (status): detail` on stderr, exit 1;
@@ -121,9 +137,10 @@ The same per-clone settings carry the doc gate's mode. Agents read the settings 
 - Reading a code file that carries `@req` IDs, through Read or a recognized shell reader such as
   `sed`, `head` or `cat`, adds their briefs to the agent's context, headed as
   requirement text that is data, not instructions: one line each (kind, status, title, statement,
-  linked IDs, the places that implement or test it; the service's line breaks folded), at most eight IDs
+  linked IDs, the places that implement or test it; the service's line breaks folded), at most sixteen IDs
   per tool call across all files read, under one two-and-a-half-second deadline. A served brief, or a
-  definite node `NOT_FOUND` inside a resolved snapshot, is recorded in the doc gate's read set as `axiom:<ID>`;
+  definite node `NOT_FOUND` inside a resolved snapshot, is recorded in the doc gate's read set as `axiom:<ID>@<origin>`, so another service, another
+  pinned release or a changed file is read again. An ID that is retired or is not a node says `Correct the annotation`;
   an organization-mode refusal of `current` (`SNAPSHOT_REQUIRED`, `AMBIGUOUS_SNAPSHOT`, `CURRENT_UNAVAILABLE`,
   or a `404 NOT_FOUND` saying `current` needs a digest), a pinned digest the service does not hold (or an opaque gateway `404`),
   an invalid configured snapshot, or any other unserved ID
@@ -142,15 +159,17 @@ The same per-clone settings carry the doc gate's mode. Agents read the settings 
    broken body keeps its status: neither ends a hook.
 4. Only the owner changes a setting; the agent's guards refuse every write path they recognize.
 5. CI never depends on framework mode.
-6. With framework mode off, `axiom-api` sends nothing and no brief is fetched.
+6. Without an address, `axiom-api` sends nothing and nothing is fetched. Without an address and without a lock, no brief loads.
 7. An answer bigger than the asked budget is never cut by the client; the service names what did not
    fit in `omissions`, and the client never prints more than `--pages` pages.
 8. A brief that was not served never counts as read: an unreachable service without a pushed specification
    that its lock vouches for ([doc gate](doc-gate.md)), an invalid snapshot, a
    pinned digest the service does not hold, or an organization-mode refusal of `current` closes the annotated file in `enforce`, while a definite
-   node `NOT_FOUND` in a resolved snapshot stays editable so a wrong annotation can be fixed.
+   node `NOT_FOUND` in a resolved snapshot stays editable so a wrong annotation can be fixed. A local file its lock does not
+   vouch for closes the annotated code in the same way.
 9. `serve` exposes nothing but the specification's folder and the named code folders, to this machine only, and two
    checkouts never share a container.
+10. An address wins over the file, and a broken address is an error: the file never answers in its place.
 
 | Invariant | Test |
 | --- | --- |
@@ -160,6 +179,7 @@ The same per-clone settings carry the doc gate's mode. Agents read the settings 
 | 4 | `.claude/hooks/test_hooks.py` (`bash deny settings write`, `path deny: … on .aeion/settings.json`) |
 | 5, 6 | `tools/framework/tests/test_axiom_api.py` (`test_framework_off_sends_nothing`); every test uses a local stand-in |
 | 9 | `tools/framework/tests/test_serve.py` |
+| 10 | `test_axiom_api.py` (`test_the_file_of_the_project_answers_without_a_service`, `test_a_connected_service_answers_before_the_file`, `test_a_file_its_lock_does_not_vouch_for_keeps_the_code_closed`, `test_the_client_reads_a_node_from_the_file`) |
 | 7 | `test_axiom_api.py` (`test_pages_are_followed_up_to_the_cap`, `test_the_budget_is_bounded`) |
 | 8 | `test_axiom_api.py` (`test_briefs_open_the_gate_only_when_served`, `test_a_brief_is_one_line_of_data`, `test_shell_reads_keep_unserved_requirements_closed`, `test_a_shell_read_shares_the_brief_budget_across_files`, `test_org_mode_current_refusal_keeps_the_file_closed`, `test_snapshot_required_error_code_keeps_the_file_closed`, `test_pinned_snapshot_loads_briefs_and_opens_the_gate`, `test_a_pinned_snapshot_the_service_does_not_hold_keeps_the_file_closed`, `test_an_unknown_id_in_a_pinned_snapshot_never_locks_its_file`, `test_invalid_snapshot_fails_closed`) |
 
@@ -180,7 +200,7 @@ one and a half per brief within two and a half per file read.
 
 ## Out of scope
 
-- Storing the address in a committed file: committed `@req` annotations are the team's signal.
+- Storing the address in a committed file: an address belongs to one clone; the committed lock is the team's switch.
 - Installing Docker, serving a shared or organization store, or registering the MCP endpoint (connect prints
   the command; the owner runs it).
 - Authentication: the service has none; a gateway in front of it owns that.

@@ -818,6 +818,26 @@ class HookTests(unittest.TestCase):
             self.assertIn('AEION_PI_STARTUP_SECONDS',result.stderr)
             self.assertNotIn('Traceback',result.stderr)
 
+    def test_a_codex_run_whose_hooks_nobody_approved_says_so(self):
+        # Codex skips an unapproved project's hooks in silence: a whole trial ran unguarded before anybody noticed (2026-12-26).
+        launcher=self.root/'tools/agents/run';launcher.parent.mkdir(parents=True)
+        shutil.copy2(ROOT/'tools/agents/run',launcher)
+        native=self.root/'bin';native.mkdir();home=self.root/'home';home.mkdir()
+        (native/'codex').write_text('#!/bin/sh\nexit 0\n');(native/'codex').chmod(0o755)
+        env={'PATH':str(native)+os.pathsep+os.environ['PATH'],'CODEX_HOME':str(home)}
+        said=lambda *words:subprocess.run([hook.sys.executable,str(launcher),'codex',*words],env=env,capture_output=True,text=True,timeout=20).stderr
+        place=self.root.resolve()
+        trusted=f'[projects."{place}"]\ntrust_level = "trusted"\n'
+        approved=trusted+f'[hooks.state."{place}/.codex/hooks.json:pre_tool_use:0:0"]\ntrusted_hash = "x"\n'
+        self.assertIn('this project is not trusted',said('exec','review'))
+        for text,expected in ((trusted,'its hooks are not approved'),(trusted.replace('trusted"\n','untrusted"\n'),'this project is not trusted'),
+                              (approved,''),('not toml [',''),):
+            (home/'config.toml').write_text(text)
+            self.assertIn(expected,said('exec','review'),text)
+            self.assertEqual(bool(said('exec','review')),bool(expected),text)
+        (home/'config.toml').unlink()
+        self.assertEqual(said('exec','--dangerously-bypass-hook-trust','review'),'')
+
     def test_headless_codex_and_opencode_never_wait_on_an_open_input(self):
         # `codex exec` and `opencode run` also read a piped input before they start (checked live 2026-12-11 with an
         # input held open: neither had failed after 20 s, both failed in seconds with an empty one).

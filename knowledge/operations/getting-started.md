@@ -37,6 +37,18 @@ Install `gh` for the GitHub PR workflow and your chosen agent separately:
 - [Google Antigravity](https://antigravity.google/docs/hooks) (`agy` CLI or IDE) — reads
   `AGENTS.md`, `.agents/skills` and `.agents/hooks.json`
 
+Or install none of it: the container in `.devcontainer/` has Git, Python 3.14, Node, `gh`, Claude Code, Codex and Pi.
+
+```bash
+docker compose -f .devcontainer/compose.yaml run --rm dev      # a shell in this project; then: claude, codex or pi
+```
+
+- The agent sees this folder and nothing else of your machine. Sign-ins stay in the Docker volume `aeion-dev_home`.
+- Sign in once, inside: `claude`, `codex login --device-auth`, or `pi`. An API key also works: `run --rm -e ANTHROPIC_API_KEY dev`.
+- VS Code and GitHub Codespaces read the same folder. Another agent: `build --build-arg AGENTS="npm-package@version …"`.
+- On Linux, build it once with your user number: `build --build-arg UID=$(id -u)`.
+- Codex cannot start its own sandbox in a container, so there it has full access, to this container only.
+
 Keep authentication, provider and model choices in the agent's native user settings. Never
 commit credentials to the project.
 
@@ -49,7 +61,7 @@ in step 3. A present configuration file alone does not prove the hooks are activ
 1. [Create a repository from this template](https://github.com/OualidGuennif/aeion-template/generate),
    then clone your new repository and open its folder.
    Reset the copied release metadata and tasks: `tools/release/release --new-project` (version 0.1.0, an
-   empty changelog, one task: adapt the template to this project).
+   empty changelog, one task: adapt the template to this project). It also removes the template's own specification.
 2. Prepare your harness (once), then start it in that folder:
 
    | Harness | Start | What to do first |

@@ -52,6 +52,8 @@ import handovers  # noqa: E402
 import aeion_settings  # noqa: E402
 
 DOC_PREFIXES = ("knowledge/", "work/", ".claude/", "tech-watch/")
+# The agent's next message becomes its last one, and headless callers read only that.
+LAST_WORD = "\nThen give your full answer again: this message replaces the one before it."
 # The change listings leave out the ignored .aeion/ state, as aeion_settings.work_state does for the receipt's tree.
 SCOPE = ("--", ".", ":(exclude).aeion")
 
@@ -208,7 +210,8 @@ def local_closing(event, session):
     aeion_settings.doc_log(session, "closing").write_text("asked\n", encoding="utf-8")
     print(json.dumps({"decision": "block", "reason": (
         f"Before you say it is done ({len(code)} code file(s) changed):\n" + "\n".join(f"- {line}" for line in missing)
-        + "\nThen report only the checks that ran (AGENTS.md, Definition of done). Asked once; go on if it does not apply.")}))
+        + "\nThen report only the checks that ran (AGENTS.md, Definition of done). Asked once; go on if it does not apply."
+        + LAST_WORD)}))
 
 
 # A reminder, not a guard: unreadable input or an unusable session id has nothing recorded to check.
@@ -429,6 +432,6 @@ else:
     reason = ("Sign-off before stopping: " + (str(len(code)) + " code file(s) you edited changed since the base branch."
                                              if code else "no code file you edited changed.") + "\n"
               + "\n".join(fresh[:10])
-              + ("\nUpdate them (skill okf-update), or say in your answer why no documented fact changed." if code else ""))
+              + ("\nUpdate them (skill okf-update), or say in your answer why no documented fact changed." if code else "") + LAST_WORD)
 print(json.dumps({"decision": "block", "reason": reason}))
 sys.exit(0)

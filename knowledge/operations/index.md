@@ -10,7 +10,7 @@ generated:
 
 # Operations
 
-- [Native skills and passive source guidance](skill-selection.md)
+- [Skills: profiles, limits and their check](skill-selection.md)
 - [Context safety and handover](context-safety.md)
 
 | Concept | Status | Notes |

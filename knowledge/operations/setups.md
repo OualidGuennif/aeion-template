@@ -1,7 +1,7 @@
 ---
 type: Runbook
 title: "Setups: from local to the full potential"
-description: "Three independent switches (team flow, factory profile, framework mode), the five setups they make, and how to run aeion-framework with Docker."
+description: "Three independent switches (team flow, factory profile, framework mode), the five setups they make, and when aeion-framework needs its service."
 status: stable
 review_after: 2027-03-31
 generated:
@@ -24,13 +24,14 @@ sources:
 [Back to the overview](../../README.md)
 
 The template has three switches. All are off by default, none needs another, and you can turn any of
-them on later. Only you flip them: the agent's guard refuses to.
+them on later. The first two and the address of a service are yours to set: the agent's guard refuses to. Framework mode
+also comes with a specification committed in the repository.
 
 | Switch | Off (default) | On |
 | --- | --- | --- |
 | [Team flow](#team-git-flow) | The agent commits on your branch, you push | Work on `develop`, a recorded review before each push, releases by pull request |
 | [Factory profile](#factory-profile) | You talk with the agent and it waits for your yes | A worker runs alone from a ticket and leaves a receipt |
-| [Framework mode](#unlock-the-full-potential) | `knowledge/` says what the code must do | Requirements with IDs, read from [aeion-framework](https://github.com/OualidGuennif/aeion-framework) |
+| [Framework mode](#unlock-the-full-potential) | `knowledge/` says what the code must do | Requirements with IDs, in the format of [aeion-framework](https://github.com/OualidGuennif/aeion-framework) |
 
 The safety hooks (secrets, doc gate, context limits) are the same in every setup.
 
@@ -108,30 +109,20 @@ a prototype, `knowledge/` alone is enough.
 
 ### 1. Write the specification
 
-You need [Docker](https://docs.docker.com/get-started/get-docker/), started. Give your agent this request:
+Give your agent this request:
 
 > Clone https://github.com/OualidGuennif/aeion-framework next to this project, outside it, and check out its
 > latest release tag. Read playbooks/01_NEW_PROJECT_AXIOMSPEC.md, AxiomSpec/docs/03_CANONICAL_MODEL.md and
 > AxiomSpec/docs/04_AUTHORING_WORKFLOW.md there. Then write spec/spec.json in this project with me, for its
 > first feature only: the domain terms first, then the goals, the requirements and the constraints. Ask me one
 > question at a time. Keep what I have not decided as an open Decision, and never answer it for me. Run
-> tools/framework/serve check until it passes. Do not write product code.
+> its AxiomSpec/axiom.py check on the file until it passes, then write axiom.lock.json at the root as
+> knowledge/operations/write-an-axiomspec.md says. Do not write product code.
 
-Commit `spec/spec.json`: it is your specification, and each colleague serves it from their own clone.
+Commit both files. The lock holds the fingerprint of the specification: with it, framework mode is on in every clone,
+with nothing to run and nothing to configure. A file its lock does not vouch for closes the code instead.
 
-### 2. Serve it and connect
-
-```bash
-tools/framework/serve check                             # is the specification valid?
-tools/framework/serve up                                # serve it on this machine only
-tools/aeion-settings framework http://127.0.0.1:8787    # connect this clone, once
-```
-
-The first run builds the image, which takes a few minutes. Code outside `src/`? Name the folders:
-`tools/framework/serve up apps packages`. The container sees the spec's folder and those folders, read-only,
-and nothing else of your project.
-
-### 3. Link the code
+### 2. Link the code
 
 Put the requirement's ID above the code that decides the behaviour; your agent does it from then on:
 
@@ -148,27 +139,72 @@ the available captured capacity, then the ledger shall refuse the request withou
 ledger state. Linked: DEC-001, GOAL-001, TERM-001. In the code: src/ledger.py:1.
 ```
 
+### 3. Do you need the service?
+
+Most projects do not. The service is the same specification behind HTTP and MCP:
+
+| Your case | Use |
+| --- | --- |
+| One repository, its specification inside | The file. Nothing to start |
+| Agents that cannot see the file, or an MCP client | The service: `tools/framework/serve up` |
+| The specification lives elsewhere, or several projects share it | The file again: [take it from your registry](#one-registry-for-many-programs) |
+
+With [Docker](https://docs.docker.com/get-started/get-docker/) started:
+
+```bash
+tools/framework/serve check                             # is the specification valid?
+tools/framework/serve up                                # serve it on this machine only
+tools/aeion-settings framework http://127.0.0.1:8787    # connect this clone, once
+```
+
+The first run builds the image, which takes a few minutes. Code outside `src/`? Name the folders:
+`tools/framework/serve up apps packages`. The container sees the spec's folder and those folders, read-only,
+and nothing else of your project. Once connected, the service answers and the file does not.
+
+### One registry for many programs
+
+In an organization the specifications have a home of their own: a Git repository with one folder per program, reviewed by the
+people who own it. One aeion-framework container serves that folder to everybody, read-only. A product repository takes the
+program it builds:
+
+```bash
+export AEION_REGISTRY=https://spec.example.com     # and AEION_FRAMEWORK_TOKEN, when the registry asks for one
+tools/framework/spec list                          # the programs it holds
+tools/framework/spec pull PROJECT-010              # writes spec/, its imports and axiom.lock.json
+```
+
+Commit what it writes. Agents and CI then read the files, so the registry can be away and nobody waits for it. Later,
+`tools/framework/spec pull` takes the accepted release of the day, and its pull request shows exactly which rules changed.
+It refuses a release that is not accepted, one whose content is not what its fingerprint says, and it never replaces a
+specification somebody edited here. To run a registry: [aeion-core](https://github.com/OualidGuennif/aeion-core), or the framework's
+[deployment guide](https://github.com/OualidGuennif/aeion-framework/blob/main/server/DEPLOYMENT.md#one-registry-for-an-organization).
+
 ### Day to day
 
-| When | Do |
-| --- | --- |
-| The specification changed | `tools/framework/serve check`, then `tools/framework/serve up` again |
-| What does a change to a requirement touch? | `tools/framework/axiom-api context REQ-001 --scope change` |
-| Which requirements have no code yet? | `tools/framework/axiom-api gaps --phase implementation` |
-| A second project at the same time | `tools/framework/serve up --port 8788`, then connect that clone to that port |
-| A factory worker | the same settings, or `AEION_FRAMEWORK_URL=http://127.0.0.1:8787` for that worker only |
-| Stop, or leave framework mode | `tools/framework/serve down` · `tools/aeion-settings framework off` |
+`$FW` is your checkout of aeion-framework, and its Python has the packages of `AxiomSpec/qa/requirements-qa.txt`.
+
+| When | From the file | With the service |
+| --- | --- | --- |
+| What does one requirement say? | `tools/framework/axiom-api node REQ-001` | the same |
+| What does a change to it touch? | `$FW/AxiomSpec/axiom.py context spec/spec.json REQ-001 --scope change` | `tools/framework/axiom-api context REQ-001 --scope change` |
+| Which requirements have no code yet? | `$FW/AxiomSpec/axiom.py gaps spec/spec.json --phase implementation --repo .` | `tools/framework/axiom-api gaps --phase implementation` |
+| A picture for people | `$FW/AxiomSpec/axiom.py diagram spec/spec.json --view map` | the same command |
+| The specification changed | check it, then write its new fingerprint in the lock | `tools/framework/serve check`, then `serve up` again |
+| A second project at the same time | nothing to do | `tools/framework/serve up --port 8788`, then connect that clone to that port |
+| A factory worker | nothing to do | the same settings, or `AEION_FRAMEWORK_URL=http://127.0.0.1:8787` for that worker only |
+| Stop | remove `axiom.lock.json` | `tools/framework/serve down` · `tools/aeion-settings framework off` |
 
 ### When something is wrong
 
 | You see | Why, and what to do |
 | --- | --- |
+| `off, and @req files stay closed: …` at the session start | The lock does not vouch for the file, or the settings are broken: the line says which |
 | `Docker is installed but does not answer` | Start Docker Desktop, or the Docker service |
 | `the service did not start` | The specification is not valid: `tools/framework/serve check` names each problem |
-| The agent gets an old requirement | The service keeps the specification it started with: `tools/framework/serve up` |
-| Edits of `@req` files are refused | The service is down: `tools/framework/serve up`. To go on without it: `tools/aeion-settings doc-gate warn` |
+| The agent gets an old requirement from the service | It keeps the specification it started with: `tools/framework/serve up` |
+| Edits of `@req` files are refused while connected | The service is down: `tools/framework/serve up`. To read the file instead: `tools/aeion-settings framework off` |
 | `NOT_FOUND` beside an ID | The code names an ID the specification does not hold: fix one or the other |
 
-The service has no login, so it listens on your machine only. To share one service between machines, follow the
-framework's [deployment guide](https://github.com/OualidGuennif/aeion-framework/blob/main/server/DEPLOYMENT.md).
+`tools/framework/serve` listens on your machine only. To share specifications between machines, use
+[a registry](#one-registry-for-many-programs).
 CI never needs it. Details and limits: [framework mode](../components/framework-mode.md).

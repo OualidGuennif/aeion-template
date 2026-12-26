@@ -62,6 +62,11 @@ REQUEST_SECONDS = 3
 # The file that names a repository's own specification and its fingerprint, and the folders it may be in besides the root.
 SPEC_LOCK = "axiom.lock.json"
 SPEC_FOLDERS = ("spec/", "knowledge/spec/")
+# What an @req may name besides a node, and what aeion-framework's lookup calls it.
+SPEC_OBJECTS = {"environments": "Environment", "flags": "Flag", "imports": "Import", "bindings": "Binding", "actors": "Actor",
+                "sources": "Source", "context_assets": "ContextAsset"}
+# One file of a specification, as aeion-framework bounds it.
+SPEC_BYTES = 1_048_576
 
 
 def req_ids(text):
@@ -615,18 +620,18 @@ def cached_health(root, url, now=None):
 
 
 def annotated(root, limit=5000):
-    """Whether the project's code names aeion-framework requirements (@req ID). Markdown and the passive
-    skills pool are prose, never annotations. An unreadable tree answers no: this only drives a hint."""
+    """Whether the project's code names aeion-framework requirements (@req ID). Markdown is prose,
+    never an annotation. An unreadable tree answers no: this only drives a hint."""
     root = Path(root)
     try:
         if git_active(root):
-            done = subprocess.run(["git", "grep", "-qIE", REQ_GIT, "--", ".", ":!*.md", ":!skills/"],
+            done = subprocess.run(["git", "grep", "-qIE", REQ_GIT, "--", ".", ":!*.md"],
                                   cwd=root, capture_output=True, timeout=5)
             return done.returncode == 0
         for count, relative in enumerate(project_files(root)):
             if count >= limit:
                 return False
-            if relative.endswith(".md") or relative.startswith("skills/"):
+            if relative.endswith(".md"):
                 continue
             try:
                 with open(root / relative, "rb") as stream:
@@ -670,6 +675,76 @@ def spec_locks(root, commit=None):
 def lock_in_place(name):
     """Whether a lock is where every tool looks for one."""
     return name == SPEC_LOCK or name.startswith(SPEC_FOLDERS)
+
+
+def local_spec(root):
+    """(specification, fingerprint, project-relative path, problem) from the files of this checkout, with or without git.
+    All None when the project holds no lock; a problem, and no specification, when its lock does not vouch for one. The
+    owner's settings stand: a broken address, or another pinned release, is a problem and never a reason to read the file."""
+    root, held = Path(root).resolve(), []
+    try:
+        for name in (SPEC_LOCK, *(f"{folder}{SPEC_LOCK}" for folder in SPEC_FOLDERS)):
+            if os.path.lexists(root / name):
+                held.append(name)
+        if not held:
+            return None, None, None, None
+        if len(held) > 1:
+            return None, None, None, f"several specification locks: {', '.join(held)}"
+        lock = json.loads(_own_file(root, held[0]), object_pairs_hook=_one_value_each)
+        path = posixpath.normpath(posixpath.join(posixpath.dirname(held[0]), lock["spec_path"]))
+        spec = json.loads(_own_file(root, path), object_pairs_hook=_one_value_each)
+        found = fingerprint(spec)
+    except (OSError, ValueError, KeyError, TypeError, AttributeError, RecursionError) as error:
+        return None, None, None, f"{held[0] if held else SPEC_LOCK} or its specification cannot be read ({type(error).__name__})"
+    if found != lock.get("spec_sha256"):
+        return None, None, path, f"{held[0]} does not hold the fingerprint of {path} (it is {found})"
+    if not isinstance(spec, dict) or not isinstance(spec.get("nodes"), list) or not isinstance(spec.get("edges"), list):
+        return None, None, path, f"{path} is not one whole specification; one stored in parts needs the service"
+    for key, section, field in (("project_id", "project", "id"), ("version", "release", "version")):
+        named = spec[section].get(field) if isinstance(spec.get(section), dict) else None
+        if not named or lock.get(key) != named:
+            return None, None, path, f"{held[0]} names the {key} {lock.get(key)}, and {path} names {named}"
+    pinned, _, problem = framework_snapshot(root)
+    problem = framework(root)[2] or problem
+    if not problem and pinned not in ("current", found):
+        problem = f"another release is pinned ({pinned[:16]})"
+    return (None, None, path, problem) if problem else (spec, found, path, None)
+
+
+def _one_value_each(pairs):
+    """A JSON object whose fields are each given once: two readers never take two different values from one file."""
+    if len(dict(pairs)) != len(pairs):
+        raise ValueError("a field is given twice")
+    return dict(pairs)
+
+
+def _own_file(root, name):
+    """The bytes of a regular file of the project, by a relative path, through no link, never past the size bound."""
+    path = root / name
+    if posixpath.isabs(name) or path.resolve() != path or not path.is_relative_to(root) or not path.is_file():
+        raise ValueError(f"{name} is not a file of the project")
+    if path.stat().st_size > SPEC_BYTES:
+        raise ValueError(f"{name} is over {SPEC_BYTES} bytes")
+    return path.read_bytes()
+
+
+def spec_view(spec, sha256, rid, full=False):
+    """What the service's lookup answers for rid, from the file: the parts one file can give. None for an unknown ID."""
+    held = ((kind or item["kind"], item) for section, kind in (("nodes", None), *SPEC_OBJECTS.items())
+            for item in spec.get(section) or [] if item.get("id") == rid)
+    keys = (("ApprovalKey", key) for key in (spec.get("approval") or {}).get("keys") or [] if key.get("id") == rid)
+    kind, node = next(held, None) or next(keys, (None, None))
+    if node is None:
+        return None
+    links = [{"relation": edge.get("relation"), "direction": "out" if edge["from"] == rid else "in",
+              "id": edge["to"] if edge["from"] == rid else edge["from"]}
+             for edge in spec["edges"] if rid in (edge["from"], edge["to"])]
+    links.sort(key=lambda link: (str(link["relation"]), link["direction"], link["id"]))
+    view = {"snapshot_id": sha256, "id": rid, "kind": kind, "status": node.get("status"),
+            "title": node.get("title") or node.get("name"),
+            "statement": requirement_statement(node) if kind == "Requirement" else None,
+            "links": links, "links_total": len(links)}
+    return {**view, "content": node} if full else view
 
 
 def pushed_spec(root):
