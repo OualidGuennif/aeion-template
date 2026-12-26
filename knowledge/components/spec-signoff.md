@@ -50,7 +50,8 @@ tools/framework/spec-signoff record .aeion/test-reports/x.xml ops/tests/test_x.s
   pushed one first: a local tag or branch called `origin/main` never stands for `refs/remotes/origin/main`. `--worktree` adds uncommitted and
   untracked files; without it the tree must be exactly HEAD. `--json` prints one document.
 - `--report PATH`, repeated: a JUnit file or a folder. A file with a document type (`<!DOCTYPE`) is refused. Without it, `.aeion/test-reports` when that folder exists.
-- `--import TEXT.json`, repeated: a specification this one imports, when it is not in this repository, now or on the base.
+- `--import TEXT.json`, repeated: a specification this one imports, when it is not in this repository, now or on the base, nor in
+  the `imports/` folder beside the specification, where `tools/framework/spec pull` writes it.
 - `--allow-planned`: a test the specification marks `planned` does not change the exit code. It stays shown as unknown.
 
 How each runner writes its report:
