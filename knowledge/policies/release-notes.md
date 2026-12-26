@@ -15,10 +15,6 @@ sources:
     title: "Its tests"
   - resource: owner-message:2026-12-26
     title: "The owner asked for one format in every repository"
-  - resource: https://github.com/Adyen/adyen-web/releases
-    title: "Where the three sections and the one-sentence lines come from"
-  - resource: https://github.com/Dokploy/dokploy/releases
-    title: "Where the title and the last line come from"
 ---
 
 # Release notes and changelog lines

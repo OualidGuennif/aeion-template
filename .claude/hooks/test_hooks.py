@@ -48,12 +48,13 @@ for name, event, code in (("guard-bash.py", {}, 2), ("guard-path.py", {}, 2), ("
         failures.append(f"{name} crashed on an odd event: {result.stderr!r}")
 
 # A long command is answered within the three seconds .claude/settings.json gives the guard; past them it is refused.
-start = time.monotonic()
-result = subprocess.run([sys.executable, str(HOOKS / "guard-bash.py")], capture_output=True, text=True, cwd=ROOT,
-                        input=json.dumps({"tool_input": {"command": "echo " + "QUJD" * 32_000 + " | base64 -d > x.bin"}}))
-expect("guard-bash allows a long harmless command", result, 0)
-if time.monotonic() - start > 3:
-    failures.append(f"guard-bash took {time.monotonic() - start:.1f} s for a 128,000 character command")
+for label, command in (("harmless", "echo " + "QUJD" * 32_000 + " | base64 -d > x.bin"), ("push", "git push " * 14_000)):
+    start = time.monotonic()
+    result = subprocess.run([sys.executable, str(HOOKS / "guard-bash.py")], capture_output=True, text=True, cwd=ROOT,
+                            input=json.dumps({"tool_input": {"command": command}}))
+    expect(f"guard-bash allows a long {label} command", result, 0)
+    if time.monotonic() - start > 3:
+        failures.append(f"guard-bash took {time.monotonic() - start:.1f} s for a {len(command):,} character {label} command")
 
 # guard-bash: refused, asked, allowed.
 for command in ["cat .env", "cat env.local", "printenv", "cat /proc/1/environ", "python3 -c 'import os; print(os.environ)'", "node -e 'console.log(process.env)'",
@@ -86,6 +87,9 @@ for command in ["cat .env", "cat env.local", "printenv", "cat /proc/1/environ", 
                 "docker inspect $(docker ps -q\n)", "docker inspect $(docker ps -q;)", "docker inspect -f '{{- json . -}}' c", "docker inspect web",
                 "docker compose config", "git push --force origin main", "git commit --no-verify -m x",
                 "git commit -n -m x", "git commit -anm x", "git push origin +HEAD:main", "git push -fu origin main",
+                "git push origin main -f; ls", "git push origin main 2>&1 -f", "git push origin main \\\n  -f", "git push origin 'a;b' -f",
+                "git push origin main; git push -f origin main", "bash -c 'git push -f'", "find . -exec git push -f \\;",
+                "flock l git push origin main 2>&1 -f", "flock l git push origin main \\\n  --force",
                 "git -c core.hooksPath=/dev/null commit -m x", "bash -c 'git commit -n -m x'",
                 "git commit --no-verif -m x", "git merge --no-veri topic", "git --config-env=core.hooksPath=PWD commit -m x",
                 "GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=core.hooksPath GIT_CONFIG_VALUE_0=/dev/null git commit -m x",
@@ -118,6 +122,9 @@ for command in ["git status --short", "git commit -m 'the environment check'",
                 "git commit -m 'use head -n 5'", "git commit -am wip", "git commit -mnew", "git push -u origin task/x",
                 "git push -n origin main", "git -C repo status", "git commit -m -n", "git commit -am -n",
                 "git push --follow-tags origin task/x", "git log --no-verbose",
+                # The -f of another command is not the push's.
+                "git push origin task/x; gh api -f a=b", "git push origin task/x\ngh api -f a=b", "git push origin task/x && rm -f y",
+                "git push origin task/x 2>&1 | grep -f p", "rm -f y; git push origin task/x", "git push origin task/x & tail -f log",
                 "git config core.hooksPath tools/git-hooks", "git config --get core.hooksPath", "git config --get aeion.mode", "git config --get aeion.mode local",
                 "git config --local --get aeion.mode", "git config --rename-section foo bar",
                 "grep -rn core.hooksPath README.md", "git commit -m 'document core.hooksPath setup'"]:
@@ -2086,8 +2093,9 @@ gate("PostToolUse", "Read", {"file_path": str(project / "knowledge/components/ot
 expect("doc gate is not satisfied by a grep", gate("PreToolUse", "Edit", edit_a), 2)
 gate("PostToolUse", "Read", {"file_path": str(project / DOC), "offset": 1, "limit": 3})
 expect("doc gate opens after the Read of the doc", gate("PreToolUse", "Edit", edit_a), 0)
-run_hook("doc-gate.py", {}, cwd=project, hook_event_name="SessionStart", source="startup", session_id=gate_session)
-expect("doc gate keeps the reads at a startup", gate("PreToolUse", "Edit", edit_a), 0)
+for source in ("startup", "resume"):
+    run_hook("doc-gate.py", {}, cwd=project, hook_event_name="SessionStart", source=source, session_id=gate_session)
+    expect(f"doc gate keeps the reads at a {source}", gate("PreToolUse", "Edit", edit_a), 0)
 run_hook("doc-gate.py", {}, cwd=project, hook_event_name="SessionStart", source="compact", session_id=gate_session)
 expect("doc gate forgets at a compaction", gate("PreToolUse", "Edit", edit_a), 2)
 gate("PostToolUse", "Read", {"file_path": str(project / DOC)})
@@ -2172,6 +2180,11 @@ context(reset="resume")
 named("a resumed session still holds AGENTS.md", gate("PreToolUse", "Edit", edit_b), (ENGINEERING, OWNER), ("AGENTS.md",))
 context(reset="compact", read=(ENGINEERING, OWNER))
 named("AGENTS.md is asked for after a compaction", gate("PreToolUse", "Edit", edit_b), ("AGENTS.md",), (ENGINEERING, OWNER))
+context(reset="compact")
+run_hook("doc-gate.py", {}, cwd=project, hook_event_name="SessionStart", source="resume", session_id=gate_session)
+named("a resume after a compaction still asks for AGENTS.md", gate("PreToolUse", "Edit", edit_b), ("AGENTS.md", ENGINEERING, OWNER))
+run_hook("doc-gate.py", {}, cwd=project, hook_event_name="SessionStart", source="resume", session_id=gate_session)
+expect("key docs: a resume does not ask again", gate("PreToolUse", "Edit", edit_b), 0)
 context(reset="compact")
 named("a plan after a compaction names them all", gate("PreToolUse", "ExitPlanMode", {"plan": "x"}), ("AGENTS.md", ENGINEERING, OWNER), (SECURITY,))
 expect("key docs: the plan goes through the second time", gate("PreToolUse", "ExitPlanMode", {"plan": "x"}), 0)

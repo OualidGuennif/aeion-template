@@ -124,7 +124,7 @@ Requirements for a change, not claims about what production already satisfies.
 - The Bash guard refuses skipping Git hooks or force-pushing in its common spellings: `-n` in a
   commit cluster, any unambiguous prefix of `--no-verify`, a `core.hooksPath` override (`-c`,
   `--config-env`, `GIT_CONFIG_*`, or `git config` set to anything but `tools/git-hooks`; reading it
-  stays allowed), `-f`/`--force*`/`--mirror`/`+refspec` on push. It also refuses setting or
+  stays allowed), `-f`/`--force*`/`--mirror`/`+refspec` on push (its own flags: `git push && rm -f x` passes). It also refuses setting or
   unsetting `aeion.mode`, and renaming or removing the `aeion` section, also behind `env`: the mode turns
   the sign-off, the closure checkpoint and the push gate on or off, so the user switches it. It
   refuses setting a key whose value git runs as a program, through `git config`, `-c`,

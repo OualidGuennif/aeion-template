@@ -1140,9 +1140,11 @@ if refuses(docker_inspect_dump, command):
 if refuses(compose_config, command):
     deny("docker compose config prints the configuration with the secrets filled in.")
 
-# History and checks are not bypassed.
-if re.search(r"\bgit\s+push\b", command) and re.search(r"\s(-f|--force|--force-with-lease)(\s|=|$)", command):
-    deny("force-pushing rewrites shared history.")
+# History and checks are not bypassed. The flag counts inside the push's own command: a later rm -f is not a force push.
+for part in re.split(r"(?<!>)[;&|]|(?<!\\)\n", command):
+    push = re.search(r"\bgit\s+push\b", part)
+    if push and re.search(r"\s(-f|--force|--force-with-lease)(\s|=|$)", part[push.end():]):
+        deny("force-pushing rewrites shared history.")
 if re.search(r"\bgit\b", command) and "--no-verify" in tokens:
     deny("--no-verify skips the pre-commit checks.")
 bypass = refuses(git_bypass, command)

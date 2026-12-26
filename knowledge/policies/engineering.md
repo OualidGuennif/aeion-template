@@ -127,7 +127,7 @@ tests for what changed still run.
   changelog (if it stops on the way, the same command finishes it); a pull request `develop → main` is
   reviewed again and merged with a merge commit after a green CI; the merged commit is tagged `vX.Y.Z`.
   The GitHub release is named exactly `vX.Y.Z` — never a sentence, never a summary — and its body is what
-  `tools/release/release --notes X.Y.Z` prints, unedited.
+  `tools/release/release --notes X.Y.Z` prints, unedited, in the one shape `AGENTS.md` gives (How a task flows, Release note).
 - A new project starts with `tools/release/release --new-project`: `VERSION` 0.1.0, an
   empty `Unreleased`, and the "Adapt Æion Template to this project" entry first in the local `work/current.md`,
   dated today; `.aeion-template` records the template release copied
