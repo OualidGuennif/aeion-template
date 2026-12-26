@@ -316,6 +316,23 @@ if base:
             findings += [f"{path} is partly staged: the index holds another version than the checked working tree, "
                          "so a commit would take what was not checked. Stage it fully (git add -A) or unstage it "
                          "(git restore --staged)." for path in sorted(partly)]
+# The rules of the repository's own specification that this change touches, each with its proof, go in the receipt. A
+# repository without a lock, now and on the base, has none; with one, or when git cannot say, a check that cannot run is
+# a finding.
+if base:
+    try:
+        if aeion_settings.spec_locks(ROOT) or aeion_settings.spec_locks(ROOT, base):
+            done = subprocess.run([sys.executable, str(ROOT / "tools/framework/spec-signoff"), "--diff", base, "--worktree",
+                                   "--allow-planned", "--json"], cwd=ROOT, capture_output=True, text=True, check=False, timeout=60)
+            checked["spec"] = json.loads(done.stdout)
+            findings += checked["spec"]["findings"]
+            findings += [f"{rule['id']} ({rule['title']}): {test['path']} {test['symbol'] or ''} is {test['outcome']}; run it and write its "
+                         "JUnit report to .aeion/test-reports (knowledge/components/spec-signoff.md)."
+                         for spec in checked["spec"]["specs"] for rule in spec["touched"]
+                         for test in rule["tests"] or [{"path": "no test", "symbol": None, "outcome": "unknown"}]
+                         if test["outcome"].startswith("unknown")]
+    except (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError) as error:
+        findings.append(f"tools/framework/spec-signoff could not check the specification ({type(error).__name__}): run it directly.")
 # Factory: every changed file, however it was written (a shell edit reaches no edit hook). Human: this session's edits.
 examined = changed if is_factory else changed & edited
 code = sorted(p for p in examined if not p.startswith(DOC_PREFIXES) and not p.endswith(".md"))

@@ -3,7 +3,8 @@
 """Cut a SemVer release from CHANGELOG.md's Unreleased section; works with or without git.
 
     tools/release/release minor            bump VERSION, date the Unreleased lines, print the release PR body
-    tools/release/release --notes 1.3.0    print one version's section (the source of its GitHub note)
+    tools/release/release --notes 1.3.0    print one version's GitHub release notes, in the format of
+                                           knowledge/policies/release-notes.md; what they leave out goes to stderr
     tools/release/release --new-project    reset VERSION and CHANGELOG.md in a fresh copy, open the adapt task;
                                            record the template release in .aeion-template for template-update
 
@@ -22,8 +23,9 @@ import tempfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
-sys.path.insert(0, str(ROOT / ".claude/hooks"))
+sys.path[:0] = [str(ROOT / ".claude/hooks"), str(ROOT / "tools/release")]
 from handovers import TASK_HEADER  # noqa: E402 - the one text of an empty task list.
+import release_notes  # noqa: E402
 
 SEMVER = re.compile(r"(\d+)\.(\d+)\.(\d+)")
 UNRELEASED = "## [Unreleased]"
@@ -42,15 +44,40 @@ RELEASED = re.compile(r"## \[(\d+\.\d+\.\d+)\]")
 TEMPLATE_ORIGIN = re.compile(r"[/:]OualidGuennif/aeion-(template|factory)(\.git)?$")
 
 
-def template_clone(root):
-    """Whether root is Æion Template's own clone, whose history is the template's to keep."""
+def origin(root):
+    """The address of root's own origin, or ""."""
     def git(*args):
         done = subprocess.run(["git", "-C", str(root), *args], capture_output=True, text=True, timeout=10)
         return done.stdout.strip() if done.returncode == 0 else ""
     # A copy nested in another repository is a plain folder of its own.
     if Path(git("rev-parse", "--show-toplevel") or "/nonexistent").resolve() != root:
-        return False
-    return bool(TEMPLATE_ORIGIN.search(git("remote", "get-url", "origin")))
+        return ""
+    return git("remote", "get-url", "origin")
+
+
+def template_clone(root):
+    """Whether root is Æion Template's own clone, whose history is the template's to keep."""
+    return bool(TEMPLATE_ORIGIN.search(origin(root)))
+
+
+def github_notes(root, changelog, cut, version):
+    """One version's release notes in the one format; the tag before it is the next lower version in the changelog."""
+    part = next((part for name, part in cut if name == version), None)
+    if part is None:
+        raise ValueError(f"CHANGELOG.md has no section for {version}")
+    older = [name for name, _ in cut if number(name) < number(version)]
+    before = f"v{max(older, key=number)}" if older else None
+    # Without git, or without a GitHub origin, the notes carry no links.
+    try:
+        page = release_notes.github_page(origin(root))
+    except (OSError, subprocess.SubprocessError):
+        page = ""
+    text = release_notes.notes(page, f"v{version}", before, body(changelog, part),
+                               tell=lambda said: print(f"release notes: {said}", file=sys.stderr))
+    # Nothing leaves in another format.
+    if wrong := release_notes.problems(text, page, f"v{version}", before):
+        raise ValueError("; ".join(wrong))
+    return text
 
 
 def new_project(root, date):
@@ -154,6 +181,7 @@ def run(argv):
         return fail("VERSION and CHANGELOG.md must both exist at the project root")
     changelog = changelog_file.read_text(encoding="utf-8")
     parts = sections(changelog)
+    cut = [(match.group(1), part) for part in parts if (match := RELEASED.match(part[0]))]
 
     # A fresh copy of the template becomes a new project.
     if args.new_project:
@@ -161,10 +189,7 @@ def run(argv):
 
     # Release notes of a version already cut.
     if args.notes:
-        part = next((part for part in parts if part[0].startswith(f"## [{args.notes}]")), None)
-        if part is None:
-            return fail(f"CHANGELOG.md has no section for {args.notes}")
-        print(body(changelog, part))
+        print(github_notes(root, changelog, cut, args.notes), end="")
         return 0
     if not args.part:
         parser.error("name the part to bump (major, minor, patch) or pass --notes VERSION")
@@ -177,7 +202,6 @@ def run(argv):
     unreleased = only_section(changelog, UNRELEASED, "CHANGELOG.md")
     notes, heading = body(changelog, unreleased), f"## [{version}] - {args.date}"
     planned = bool(notes.strip())
-    cut = [(match.group(1), part) for part in parts if (match := RELEASED.match(part[0]))]
     if not planned and cut and cut[0][1][0] == heading:
         # What this same command leaves when it stops after CHANGELOG.md: only VERSION is missing.
         notes = body(changelog, cut[0][1])

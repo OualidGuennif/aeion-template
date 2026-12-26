@@ -8,34 +8,41 @@ dates them at release time. Spec: knowledge/policies/engineering.md
 
 ## [6.0.0] - 2026-12-26
 
-- Changed: Python 3.14 is now the minimum, as in aeion-framework (owner, 2026-12-26); it was 3.12.
-  The session start names an older one without stopping, and CI runs on 3.14, and on 3.15 in this repository.
-- Added: the docs that hold for any code are asked for at the moments they matter, in local and team mode (owner,
-  2026-12-25). `engineering.md` and `owner-preferences.md` before the first code edit or plan of a context, `AGENTS.md`
-  too after a compaction, `security.md` for a sensitive path, `ui-ux.md` for an interface file, and what is still
-  unread before the agent stops. Each is asked for once, then the agent goes on. `tools/aeion-settings doc-gate
-  warn|off` softens or silences it.
-- Added: `knowledge/operations/setups.md`, one page for every way to use the template: local, team, factory, and
-  with aeion-framework. The factory profile had no user guide before.
-- Added: `tools/framework/serve check|up|down` serves a project's own `spec/spec.json` with aeion-framework in Docker, on
-  this machine only. The tested framework release is now 1.1.11.
-- Changed: a shorter README with a demo; its reference tables moved to the setups, the architecture and `command.md`.
-- Fixed: an agent can look at a screenshot over 64 KiB, except in Droid, which resends it whole; the intake guard sized
-  pictures as if they were text.
-- Added: `tools/agents/tests/test_odd_events.py` sends every hook and every agent's adapter hundreds of odd events and
-  checks that each gets an answer, and that a forbidden call stays refused.
-- Fixed: what it found. Every hook answers an event it cannot read, and the adapter refuses the call when a session's
-  transcript or saved state is damaged, instead of crashing. A command naming an unknown `~user` no longer crashes the doc gate.
-- Fixed: the Bash guard answers a 128,000 character command in half a second; it took four, past its three-second limit.
+- New: `knowledge/operations/setups.md` explains every setup: local, team, factory, and with aeion-framework. The factory
+  profile had no user guide before.
+- New: `tools/framework/serve` runs aeion-framework in Docker on your own specification, on your machine only. Its actions
+  are `check`, `up` and `down`; the tested framework release is now 1.1.11.
+- New: The agent is asked once to read the key policies before its first code edit or plan, after a compaction and before it
+  says it is done. `engineering.md` and `owner-preferences.md` hold for any code, `AGENTS.md` comes back after a compaction,
+  `security.md` goes with a sensitive path and `ui-ux.md` with an interface file. Then the agent goes on.
+  `tools/aeion-settings doc-gate warn|off` softens or silences it (owner, 2026-12-25).
+- New: `tools/framework/spec-signoff` and `tools/framework/spec-change` name the rules a change touches and who may approve it.
+  A result they cannot read is unknown, never a pass; the network is asked only with `--instance`. A core rule, one whose risk
+  is critical, is the owner's, and so is a test of it that is gone, renamed or skipped. Recipe:
+  `knowledge/operations/write-an-axiomspec.md` (#110)
+- New: `tools/release/release --notes` writes every release note in one short format. What it leaves out or cuts is named on
+  the error output, and `CHANGELOG.md` keeps its lines. They now start with `- New: `, `- Improved: ` or `- Fixed: `, and their
+  first sentence, 140 characters at most, becomes the note; older lines still work (`knowledge/policies/release-notes.md`) (#110)
+- Improved: After the update, install Python 3.14, the new minimum, and put it first in your `PATH`. It was 3.12; aeion-framework
+  asks for the same (owner, 2026-12-26). The session start names an older one without stopping.
+- Improved: The README is shorter and opens with a demo, and the `docs/` folder is removed. The reference tables moved to the
+  setups, the architecture and `command.md`, the Superpowers license notice to `CREDITS.md`. An update leaves a project's own
+  `docs/` files alone.
+- Fixed: Hooks and agent adapters no longer crash on an event or a session file they cannot read. The adapter refuses the call
+  when a transcript or a saved state is damaged. A command naming an unknown `~user` no longer crashes the doc gate.
+- Fixed: The shell guard no longer takes a push followed by another command for a force push. `git push && rm -f x` passes (#111)
+- Fixed: A resumed session is not asked again for the docs it has read. Its transcript still holds them (#111)
+- Fixed: An agent can open a screenshot over 64 KiB, except in Droid, which resends it whole. The intake guard sized pictures as
+  if they were text.
+- Fixed: The shell guard checks a 128,000 character command in time. It took four seconds, past its three-second limit.
 - Fixed: `tools/knowledge/doc-links --for` a file outside the project names no doc instead of crashing.
-- Fixed: the Bash guard no longer takes a push followed by another command for a force push (`git push && rm -f x`).
-- Fixed: a resumed session is not asked again for the docs it has read; its transcript still holds them.
-- Added: a test that every command, action and section the public docs name exists.
-- Fixed: `command.md` named `tools/aeion-settings show`, which does not exist, and left out four skills.
-- Docs: `AGENTS.md` gives the one shape of a release note, the shape every published release has; the engineering
-  policy and the `ship` skill asked for the changelog section unedited instead (owner, 2026-12-26).
-- Removed: the `docs/` folder. Its slides described an older workflow; the Superpowers license notice it held is now in
-  `CREDITS.md`. An update leaves a project's own `docs/` files alone.
+- Improved: While the framework's service is down, the doc gate reads the rules of the pushed branch when their fingerprint is right (#110)
+- Docs: the rules of the template are written down in `knowledge/spec/spec.json`, each with the tests that check it (#110)
+- Docs: `AGENTS.md` gives the one shape of a release note, the shape every published release has (owner, 2026-12-26) (#111)
+- Docs: `command.md` named `tools/aeion-settings show`, which does not exist, and left out four skills.
+- Tests: `tools/agents/tests/test_odd_events.py` sends every hook and every agent's adapter hundreds of odd events and checks
+  that each gets an answer, and that a forbidden call stays refused. CI runs on Python 3.14, and on 3.15 in this repository.
+- Tests: every command, action and section the public docs name exists.
 
 ## [5.0.1] - 2026-12-25
 

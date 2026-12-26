@@ -50,8 +50,9 @@ under its heading: `- <preference> (<source>, YYYY-MM-DD)`.
   aeion-framework, is documented and works; the README makes people want to try it (chat, 2026-12-26)
 - Python 3.14 is the minimum of aeion-template and aeion-framework, a final decision: one version for everyone, the
   hosting servers included (chat, 2026-12-26)
-- GitHub release notes carry the changes only, with no "Generated with Claude Code" line (chat, 2026-11-04), always in the
-  shape `AGENTS.md` gives, the one every published release has (chat, 2026-12-26)
+- Every repository's GitHub release notes have one short format, the one in `AGENTS.md`, made from `CHANGELOG.md` lines that
+  start with `- New: `, `- Improved: ` or `- Fixed: `, first sentence 140 characters at most, `(#12)` at the end
+  ([release notes](release-notes.md)); no "Generated with Claude Code" line (chat, 2026-11-04 and 2026-12-26)
 
 ## Engineering
 

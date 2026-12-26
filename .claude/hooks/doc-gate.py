@@ -164,14 +164,33 @@ def brief(view):
     return " ".join(line.split())[:BRIEF_CHARS]
 
 
+def pushed_briefs(ids, snapshot):
+    """(lines, served IDs) from the specification of the pushed branch, while the service is down. Only when its
+    fingerprint matches its lock, and the pinned release when one is pinned; an ID it does not hold stays unserved."""
+    spec, sha256 = aeion_settings.pushed_spec(ROOT) or (None, None)
+    if spec is None or snapshot not in ("current", sha256):
+        return [], []
+    held = {node["id"]: node for node in spec["nodes"] if node["kind"] == "Requirement"}
+    lines, served = [], [rid for rid in ids if rid in held]
+    for rid in served:
+        links = [edge["to"] if edge["from"] == rid else edge["from"] for edge in spec["edges"] if rid in (edge["from"], edge["to"])]
+        lines.append(brief({**held[rid], "statement": aeion_settings.requirement_statement(held[rid]),
+                            "links": [{"id": link} for link in links], "links_total": len(links)}))
+    if served:
+        lines.append(f"The service is down: {', '.join(served)} from the specification {sha256[:16]} of the pushed branch. "
+                     "The impact on other projects is unknown.")
+    return lines, served
+
+
 def briefs(url, ids, snapshot="current", snapshot_problem=None):
     """(lines, served IDs, [(ID, why)] not served) inside BRIEF_DEADLINE. A definite node NOT_FOUND
     inside a resolved snapshot counts as served so a wrong annotation can be fixed; a refusal of the
-    snapshot itself fails closed so valid @req annotations are never stripped."""
+    snapshot itself fails closed so valid @req annotations are never stripped. A service that is down
+    (unreachable, or a 5xx) is replaced by the specification of the pushed branch."""
     if snapshot_problem or not snapshot:
         reason = snapshot_problem or "invalid framework snapshot"
         return [], [], [(rid, reason) for rid in ids]
-    lines, served, missing, start = [], [], [], time.monotonic()
+    lines, served, missing, down, start = [], [], [], [], time.monotonic()
     for index, rid in enumerate(ids):
         left = BRIEF_DEADLINE - (time.monotonic() - start)
         if left < 0.2:
@@ -185,6 +204,7 @@ def briefs(url, ids, snapshot="current", snapshot_problem=None):
             break
         except (OSError, ValueError) as error:
             missing += [(other, f"unreachable, {type(error).__name__}") for other in ids[index:]]
+            down += ids[index:]
             break
         code = " ".join(str(body.get("code", "")).split())[:40].upper() if isinstance(body, dict) else ""
         if status == 200 and isinstance(body, dict) and body.get("id") == rid:
@@ -199,6 +219,11 @@ def briefs(url, ids, snapshot="current", snapshot_problem=None):
             served.append(rid)
         else:
             missing.append((rid, f"{code or 'HTTP'} {status}"))
+            down += [rid] if status >= 500 else []
+    if down:
+        more, found = pushed_briefs(down, snapshot)
+        lines, served = lines + more, served + found
+        missing = [(rid, why) for rid, why in missing if rid not in found]
     return lines, served, missing
 
 

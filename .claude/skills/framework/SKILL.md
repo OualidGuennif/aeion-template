@@ -1,6 +1,6 @@
 ---
 name: framework
-description: Works with a project specified in aeion-framework's AxiomSpec when framework mode is on - reads what a requirement demands and what binds it through tools/framework/axiom-api before planning or changing behavior, keeps the @req annotations true, never edits requirements and writes disagreements to axiom-proposals.md. Use when session start says framework is on, or the code carries @req IDs.
+description: Works with a project specified in aeion-framework's AxiomSpec when framework mode is on - reads what a requirement demands and what binds it through tools/framework/axiom-api before planning or changing behavior, keeps the @req annotations true, never edits a core requirement and writes disagreements to axiom-proposals.md. Use when session start says framework is on, or the code carries @req IDs.
 ---
 
 # Framework
@@ -26,14 +26,16 @@ never connect it, or change the doc gate, yourself.
    IDs on one line; keep every annotation true to the code you leave.
 5. A requirement that looks wrong, or two that conflict: do not work around it. Write the problem,
    where you saw it and what you propose to `axiom-proposals.md` at the root, and stop that part.
-6. Before sign-off: `tools/framework/axiom-api gaps --phase implementation` names what lost its
+6. With the service down, the briefs come from the specification of the pushed branch when its fingerprint
+   matches `axiom.lock.json`; the read says so. The impact on other projects is then unknown.
+7. Before sign-off: `tools/framework/axiom-api gaps --phase implementation` names what lost its
    place in the code. Report it; it is advice, the specification's tests decide.
 
 ## Rationalizations
 | Excuse | Rebuttal |
 | --- | --- |
 | "The brief is enough for this change" | A brief says what one requirement demands; a behavior change needs the change scope, every page. |
-| "I can fix the requirement myself" | Requirements change through the framework's own review; the agent proposes. |
+| "I can fix the requirement myself" | An ordinary one, in a release of the specification of its own (`knowledge/operations/write-an-axiomspec.md`, step 7). A core one (risk critical) only the owner approves: propose it. |
 
 ## Red flags
 An edit refused for unloaded briefs and worked around through the shell; a `@req` that names an ID the

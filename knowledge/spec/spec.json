@@ -1,0 +1,1692 @@
+{
+  "format": "axiomspec/0.3",
+  "profile": "AX-CORE-0.3",
+  "release": {
+    "version": "1.0.0",
+    "previous": null,
+    "compatibility": []
+  },
+  "project": {
+    "id": "PROJECT-002",
+    "name": "Aeion Template",
+    "description": "A public template that gives coding agents the same rules, guards and checks in every repository that adopts it. A core rule (risk critical) changes only when the owner merges it with their one-time code (TOTP); agents may change the others. When two rules disagree, the core rule wins.",
+    "owner": "ACTOR-001",
+    "mode": "product",
+    "weight_minor_units": 1
+  },
+  "actors": [
+    {
+      "id": "ACTOR-001",
+      "name": "Owner",
+      "type": "human_role",
+      "binding_status": "asserted"
+    },
+    {
+      "id": "ACTOR-002",
+      "name": "Coding agent",
+      "type": "ai",
+      "binding_status": "asserted"
+    }
+  ],
+  "approval": {
+    "policy": {
+      "low": {
+        "approvers": 0,
+        "methods": []
+      },
+      "medium": {
+        "approvers": 0,
+        "methods": []
+      },
+      "high": {
+        "approvers": 0,
+        "methods": []
+      },
+      "critical": {
+        "approvers": 0,
+        "methods": []
+      }
+    },
+    "keys": []
+  },
+  "imports": [],
+  "exports": [
+    "REQ-001",
+    "REQ-002",
+    "REQ-003",
+    "REQ-004",
+    "REQ-005",
+    "REQ-006",
+    "REQ-007",
+    "REQ-008",
+    "REQ-009",
+    "REQ-010",
+    "REQ-011"
+  ],
+  "sources": [
+    {
+      "id": "SRC-001",
+      "type": "document",
+      "locator": "AGENTS.md",
+      "capture_sha256": null,
+      "review_state": "reviewed"
+    }
+  ],
+  "environments": [],
+  "flags": [],
+  "nodes": [
+    {
+      "id": "GOAL-001",
+      "kind": "Goal",
+      "revision": 1,
+      "status": "active",
+      "title": "Coding agents work under the owner's rules in every repository that adopts the template",
+      "owner": "ACTOR-001",
+      "created_by": "ACTOR-002",
+      "source_ids": [
+        "SRC-001"
+      ],
+      "data": {
+        "description": "The template's guards, hooks and tools help keep secrets closed and leave the owner's decisions to the owner.",
+        "success_measure": "Each rule below has a test that passes in CI on the released commit."
+      }
+    },
+    {
+      "id": "REQ-001",
+      "kind": "Requirement",
+      "revision": 1,
+      "status": "active",
+      "title": "The guard refuses an agent the secret files and the credential commands it knows",
+      "owner": "ACTOR-001",
+      "created_by": "ACTOR-002",
+      "source_ids": [
+        "SRC-001"
+      ],
+      "data": {
+        "category": "security",
+        "priority": "must",
+        "risk": "critical",
+        "verification_mode": "executable",
+        "pattern": "event",
+        "conditions": [],
+        "trigger": "an agent's tool call names a secret file the guard knows, or runs a command it knows to print a stored credential",
+        "feature": null,
+        "subject": "agent guard",
+        "response": "refuse the call before it runs",
+        "weight_minor": 95,
+        "flag_id": null
+      }
+    },
+    {
+      "id": "TEST-001",
+      "kind": "TestCase",
+      "revision": 1,
+      "status": "active",
+      "title": "Secret reads and credential dumps are refused, ordinary files stay readable",
+      "owner": "ACTOR-001",
+      "created_by": "ACTOR-002",
+      "source_ids": [
+        "SRC-001"
+      ],
+      "data": {
+        "level": "integration",
+        "oracle": "The hook suite runs the real guards on sample calls: secret file names, credential stores, environment dumps and commands that print a stored credential end with exit 2, and the ordinary look-alikes pass.",
+        "state": "implemented",
+        "runner": "python3",
+        "negative": true,
+        "witness_scenario_ids": [],
+        "flag_states": []
+      }
+    },
+    {
+      "id": "TEST-002",
+      "kind": "TestCase",
+      "revision": 1,
+      "status": "active",
+      "title": "The refusal reaches the other agents through the shared adapter",
+      "owner": "ACTOR-001",
+      "created_by": "ACTOR-002",
+      "source_ids": [
+        "SRC-001"
+      ],
+      "data": {
+        "level": "integration",
+        "oracle": "For each supported agent, a read of a credential store and a command that prints a stored credential raise the guard's refusal.",
+        "state": "implemented",
+        "runner": "unittest",
+        "negative": true,
+        "witness_scenario_ids": [],
+        "flag_states": []
+      }
+    },
+    {
+      "id": "REQ-002",
+      "kind": "Requirement",
+      "revision": 1,
+      "status": "active",
+      "title": "Code from a repository of another account asks a person first, until this exact version was checked",
+      "owner": "ACTOR-001",
+      "created_by": "ACTOR-002",
+      "source_ids": [
+        "SRC-001"
+      ],
+      "data": {
+        "category": "security",
+        "priority": "must",
+        "risk": "critical",
+        "verification_mode": "executable",
+        "pattern": "event",
+        "conditions": [],
+        "trigger": "a command the guard recognizes would run code from a repository whose recorded origin is another account, and that repository was not checked or has changed since its check",
+        "feature": null,
+        "subject": "agent guard",
+        "response": "ask a person before the command runs",
+        "weight_minor": 90,
+        "flag_id": null
+      }
+    },
+    {
+      "id": "TEST-003",
+      "kind": "TestCase",
+      "revision": 1,
+      "status": "active",
+      "title": "Unchecked foreign code asks, and a new commit asks again",
+      "owner": "ACTOR-001",
+      "created_by": "ACTOR-002",
+      "source_ids": [
+        "SRC-001"
+      ],
+      "data": {
+        "level": "integration",
+        "oracle": "Running, installing or building in a repository of another account asks; after a clean check of the commit it does not; after a new commit it asks again.",
+        "state": "implemented",
+        "runner": "unittest",
+        "negative": false,
+        "witness_scenario_ids": [],
+        "flag_states": []
+      }
+    },
+    {
+      "id": "TEST-004",
+      "kind": "TestCase",
+      "revision": 1,
+      "status": "active",
+      "title": "Any change after the check asks again",
+      "owner": "ACTOR-001",
+      "created_by": "ACTOR-002",
+      "source_ids": [
+        "SRC-001"
+      ],
+      "data": {
+        "level": "integration",
+        "oracle": "An edited, added or deleted file after a clean check makes the next run ask again. Files that an install or a run adds do not.",
+        "state": "implemented",
+        "runner": "unittest",
+        "negative": false,
+        "witness_scenario_ids": [],
+        "flag_states": []
+      }
+    },
+    {
+      "id": "TEST-005",
+      "kind": "TestCase",
+      "revision": 1,
+      "status": "active",
+      "title": "Code run straight from the network asks",
+      "owner": "ACTOR-001",
+      "created_by": "ACTOR-002",
+      "source_ids": [
+        "SRC-001"
+      ],
+      "data": {
+        "level": "integration",
+        "oracle": "A download piped into a shell, or an install straight from another account's repository, asks.",
+        "state": "implemented",
+        "runner": "unittest",
+        "negative": false,
+        "witness_scenario_ids": [],
+        "flag_states": []
+      }
+    },
+    {
+      "id": "REQ-003",
+      "kind": "Requirement",
+      "revision": 1,
+      "status": "active",
+      "title": "The guard refuses the ways it knows to skip the Git checks or force a push",
+      "owner": "ACTOR-001",
+      "created_by": "ACTOR-002",
+      "source_ids": [
+        "SRC-001"
+      ],
+      "data": {
+        "category": "security",
+        "priority": "must",
+        "risk": "critical",
+        "verification_mode": "executable",
+        "pattern": "event",
+        "conditions": [],
+        "trigger": "an agent's command uses a way the guard knows to skip a Git hook, redirect the hooks folder or force a push",
+        "feature": null,
+        "subject": "agent guard",
+        "response": "refuse the command",
+        "weight_minor": 85,
+        "flag_id": null
+      }
+    },
+    {
+      "id": "TEST-006",
+      "kind": "TestCase",
+      "revision": 1,
+      "status": "active",
+      "title": "Skipped hooks and forced pushes are refused",
+      "owner": "ACTOR-001",
+      "created_by": "ACTOR-002",
+      "source_ids": [
+        "SRC-001"
+      ],
+      "data": {
+        "level": "integration",
+        "oracle": "The hook suite sends the common spellings (no-verify and its short forms, another hooks path by option, variable or config, force, mirror and plus-prefixed pushes) and each ends with exit 2; ordinary commits and pushes pass.",
+        "state": "implemented",
+        "runner": "python3",
+        "negative": true,
+        "witness_scenario_ids": [],
+        "flag_states": []
+      }
+    },
+    {
+      "id": "REQ-004",
+      "kind": "Requirement",
+      "revision": 1,
+      "status": "active",
+      "title": "The guard refuses an agent the ways it knows to change the guard settings",
+      "owner": "ACTOR-001",
+      "created_by": "ACTOR-002",
+      "source_ids": [
+        "SRC-001"
+      ],
+      "data": {
+        "category": "security",
+        "priority": "must",
+        "risk": "critical",
+        "verification_mode": "executable",
+        "pattern": "event",
+        "conditions": [],
+        "trigger": "an agent uses a way the guard knows to change the doc gate, the profile, the framework address or the team mode",
+        "feature": null,
+        "subject": "agent guard",
+        "response": "refuse the change",
+        "weight_minor": 80,
+        "flag_id": null
+      }
+    },
+    {
+      "id": "TEST-007",
+      "kind": "TestCase",
+      "revision": 1,
+      "status": "active",
+      "title": "Every way the suite tries to write the settings is refused, reading them is not",
+      "owner": "ACTOR-001",
+      "created_by": "ACTOR-002",
+      "source_ids": [
+        "SRC-001"
+      ],
+      "data": {
+        "level": "integration",
+        "oracle": "The hook suite tries the settings command, redirections, copies, interpreters and the edit tools on the settings file, and the Git command for the team mode: each ends with exit 2; showing the settings passes.",
+        "state": "implemented",
+        "runner": "python3",
+        "negative": true,
+        "witness_scenario_ids": [],
+        "flag_states": []
+      }
+    },
+    {
+      "id": "REQ-005",
+      "kind": "Requirement",
+      "revision": 1,
+      "status": "active",
+      "title": "Only an issue written by a collaborator and approved by a person who can write here starts the automatic worker",
+      "owner": "ACTOR-001",
+      "created_by": "ACTOR-002",
+      "source_ids": [
+        "SRC-001"
+      ],
+      "data": {
+        "category": "security",
+        "priority": "must",
+        "risk": "critical",
+        "verification_mode": "executable",
+        "pattern": "composite",
+        "conditions": [
+          "the automatic loops are turned on"
+        ],
+        "trigger": "the worker is given an issue written by an outsider, or one whose approval label was not set by a person with write access",
+        "feature": null,
+        "subject": "loop orchestrator",
+        "response": "stop before any agent starts",
+        "weight_minor": 85,
+        "flag_id": null
+      }
+    },
+    {
+      "id": "TEST-008",
+      "kind": "TestCase",
+      "revision": 1,
+      "status": "active",
+      "title": "A label set by a bot or an outsider starts nothing",
+      "owner": "ACTOR-001",
+      "created_by": "ACTOR-002",
+      "source_ids": [
+        "SRC-001"
+      ],
+      "data": {
+        "level": "integration",
+        "oracle": "For a bot, a reader, a triager and an unknown labeler the worker exits 3 and no agent is launched; for a maintainer it runs.",
+        "state": "implemented",
+        "runner": "unittest",
+        "negative": true,
+        "witness_scenario_ids": [],
+        "flag_states": []
+      }
+    },
+    {
+      "id": "TEST-009",
+      "kind": "TestCase",
+      "revision": 1,
+      "status": "active",
+      "title": "An issue written from outside starts nothing",
+      "owner": "ACTOR-001",
+      "created_by": "ACTOR-002",
+      "source_ids": [
+        "SRC-001"
+      ],
+      "data": {
+        "level": "integration",
+        "oracle": "For each outside author status the worker exits 3 and no agent is launched; for a collaborator it runs.",
+        "state": "implemented",
+        "runner": "unittest",
+        "negative": true,
+        "witness_scenario_ids": [],
+        "flag_states": []
+      }
+    },
+    {
+      "id": "REQ-006",
+      "kind": "Requirement",
+      "revision": 1,
+      "status": "active",
+      "title": "The framework access token travels only encrypted, or inside this machine",
+      "owner": "ACTOR-001",
+      "created_by": "ACTOR-002",
+      "source_ids": [
+        "SRC-001"
+      ],
+      "data": {
+        "category": "security",
+        "priority": "must",
+        "risk": "critical",
+        "verification_mode": "executable",
+        "pattern": "event",
+        "conditions": [],
+        "trigger": "a request with the access token would leave this machine unencrypted, follow a redirect, or go through a proxy to reach this machine",
+        "feature": null,
+        "subject": "framework client",
+        "response": "not send the token that way",
+        "weight_minor": 85,
+        "flag_id": null
+      }
+    },
+    {
+      "id": "TEST-010",
+      "kind": "TestCase",
+      "revision": 1,
+      "status": "active",
+      "title": "No token over plain http to another machine",
+      "owner": "ACTOR-001",
+      "created_by": "ACTOR-002",
+      "source_ids": [
+        "SRC-001"
+      ],
+      "data": {
+        "level": "integration",
+        "oracle": "With a token set, a plain http address of another host is refused and nothing is sent; https and this machine are allowed.",
+        "state": "implemented",
+        "runner": "unittest",
+        "negative": true,
+        "witness_scenario_ids": [],
+        "flag_states": []
+      }
+    },
+    {
+      "id": "TEST-011",
+      "kind": "TestCase",
+      "revision": 1,
+      "status": "active",
+      "title": "A redirect is not followed",
+      "owner": "ACTOR-001",
+      "created_by": "ACTOR-002",
+      "source_ids": [
+        "SRC-001"
+      ],
+      "data": {
+        "level": "integration",
+        "oracle": "A redirect answer is reported as a refusal and its target receives no request.",
+        "state": "implemented",
+        "runner": "unittest",
+        "negative": true,
+        "witness_scenario_ids": [],
+        "flag_states": []
+      }
+    },
+    {
+      "id": "TEST-012",
+      "kind": "TestCase",
+      "revision": 1,
+      "status": "active",
+      "title": "A proxy never sees the token meant for this machine",
+      "owner": "ACTOR-001",
+      "created_by": "ACTOR-002",
+      "source_ids": [
+        "SRC-001"
+      ],
+      "data": {
+        "level": "integration",
+        "oracle": "With a proxy in the environment, the local service receives the token and the proxy receives nothing.",
+        "state": "implemented",
+        "runner": "unittest",
+        "negative": true,
+        "witness_scenario_ids": [],
+        "flag_states": []
+      }
+    },
+    {
+      "id": "REQ-007",
+      "kind": "Requirement",
+      "revision": 1,
+      "status": "active",
+      "title": "A factory merge recipe cannot leave out the tests, the sensitive-file check or the independent review",
+      "owner": "ACTOR-001",
+      "created_by": "ACTOR-002",
+      "source_ids": [
+        "SRC-001"
+      ],
+      "data": {
+        "category": "quality",
+        "priority": "must",
+        "risk": "critical",
+        "verification_mode": "executable",
+        "pattern": "event",
+        "conditions": [],
+        "trigger": "a merge recipe lets the merge start without green checks, the sensitive-file check or a read-only review before it",
+        "feature": null,
+        "subject": "pack loader",
+        "response": "refuse the whole pack",
+        "weight_minor": 80,
+        "flag_id": null
+      }
+    },
+    {
+      "id": "TEST-013",
+      "kind": "TestCase",
+      "revision": 1,
+      "status": "active",
+      "title": "A merge that bypasses a gate or a review is refused",
+      "owner": "ACTOR-001",
+      "created_by": "ACTOR-002",
+      "source_ids": [
+        "SRC-001"
+      ],
+      "data": {
+        "level": "integration",
+        "oracle": "Each weakened copy of the shipped recipes (merge before CI, a gate or a review beside the merge, a critical merge without its second review, a merge under another name) fails to load.",
+        "state": "implemented",
+        "runner": "unittest",
+        "negative": true,
+        "witness_scenario_ids": [],
+        "flag_states": []
+      }
+    },
+    {
+      "id": "TEST-014",
+      "kind": "TestCase",
+      "revision": 1,
+      "status": "active",
+      "title": "The review stays read-only and the author can never merge",
+      "owner": "ACTOR-001",
+      "created_by": "ACTOR-002",
+      "source_ids": [
+        "SRC-001"
+      ],
+      "data": {
+        "level": "integration",
+        "oracle": "A pack whose author may merge, or whose reviewer is not strictly read-only, fails to load.",
+        "state": "implemented",
+        "runner": "unittest",
+        "negative": true,
+        "witness_scenario_ids": [],
+        "flag_states": []
+      }
+    },
+    {
+      "id": "REQ-008",
+      "kind": "Requirement",
+      "revision": 1,
+      "status": "active",
+      "title": "The automatic loops start nothing until the owner turns them on",
+      "owner": "ACTOR-001",
+      "created_by": "ACTOR-002",
+      "source_ids": [
+        "SRC-001"
+      ],
+      "data": {
+        "category": "functional",
+        "priority": "must",
+        "risk": "critical",
+        "verification_mode": "executable",
+        "pattern": "composite",
+        "conditions": [
+          "the owner has not turned the loops on"
+        ],
+        "trigger": "any loop job is called",
+        "feature": null,
+        "subject": "loop orchestrator",
+        "response": "launch no agent",
+        "weight_minor": 90,
+        "flag_id": null
+      }
+    },
+    {
+      "id": "TEST-015",
+      "kind": "TestCase",
+      "revision": 1,
+      "status": "active",
+      "title": "Turned off, no job launches an agent",
+      "owner": "ACTOR-001",
+      "created_by": "ACTOR-002",
+      "source_ids": [
+        "SRC-001"
+      ],
+      "data": {
+        "level": "integration",
+        "oracle": "With the switch off, every job with each of its arguments exits without starting an agent and without leaving a work folder.",
+        "state": "implemented",
+        "runner": "unittest",
+        "negative": true,
+        "witness_scenario_ids": [],
+        "flag_states": []
+      }
+    },
+    {
+      "id": "TEST-016",
+      "kind": "TestCase",
+      "revision": 1,
+      "status": "active",
+      "title": "With no setting at all, nothing is launched",
+      "owner": "ACTOR-001",
+      "created_by": "ACTOR-002",
+      "source_ids": [
+        "SRC-001"
+      ],
+      "data": {
+        "level": "integration",
+        "oracle": "A fresh copy without a settings file, then a dry run, launch no agent.",
+        "state": "implemented",
+        "runner": "unittest",
+        "negative": true,
+        "witness_scenario_ids": [],
+        "flag_states": []
+      }
+    },
+    {
+      "id": "REQ-009",
+      "kind": "Requirement",
+      "revision": 1,
+      "status": "active",
+      "title": "In team mode, a push to the shared branch from this checkout needs a recorded review of that exact version",
+      "owner": "ACTOR-001",
+      "created_by": "ACTOR-002",
+      "source_ids": [
+        "SRC-001"
+      ],
+      "data": {
+        "category": "quality",
+        "priority": "must",
+        "risk": "high",
+        "verification_mode": "executable",
+        "pattern": "composite",
+        "conditions": [
+          "the team mode is on"
+        ],
+        "trigger": "a push to develop carries new work and has no approving review recorded for that exact commit",
+        "feature": null,
+        "subject": "push gate",
+        "response": "refuse the push",
+        "weight_minor": 70,
+        "flag_id": null
+      }
+    },
+    {
+      "id": "TEST-017",
+      "kind": "TestCase",
+      "revision": 1,
+      "status": "active",
+      "title": "No review, a negative review or an older review refuses the push",
+      "owner": "ACTOR-001",
+      "created_by": "ACTOR-002",
+      "source_ids": [
+        "SRC-001"
+      ],
+      "data": {
+        "level": "integration",
+        "oracle": "Without a review, with a NOT OK review, and with a review of the previous commit the push is refused; with an OK review of this commit it passes.",
+        "state": "implemented",
+        "runner": "unittest",
+        "negative": true,
+        "witness_scenario_ids": [],
+        "flag_states": []
+      }
+    },
+    {
+      "id": "REQ-010",
+      "kind": "Requirement",
+      "revision": 1,
+      "status": "active",
+      "title": "An update never overwrites a project's own instructions, version or edited documents",
+      "owner": "ACTOR-001",
+      "created_by": "ACTOR-002",
+      "source_ids": [
+        "SRC-001"
+      ],
+      "data": {
+        "category": "data",
+        "priority": "must",
+        "risk": "high",
+        "verification_mode": "executable",
+        "pattern": "event",
+        "conditions": [],
+        "trigger": "an update meets the project's instructions, its version number, or a document the project edited",
+        "feature": null,
+        "subject": "template updater",
+        "response": "keep the project's text and name what a person must merge",
+        "weight_minor": 70,
+        "flag_id": null
+      }
+    },
+    {
+      "id": "TEST-019",
+      "kind": "TestCase",
+      "revision": 1,
+      "status": "active",
+      "title": "Instructions, version and knowledge stay as the project wrote them",
+      "owner": "ACTOR-001",
+      "created_by": "ACTOR-002",
+      "source_ids": [
+        "SRC-001"
+      ],
+      "data": {
+        "level": "integration",
+        "oracle": "After an update the project's AGENTS.md, VERSION and own knowledge doc hold the same text, and the merge left to a person is named.",
+        "state": "implemented",
+        "runner": "unittest",
+        "negative": false,
+        "witness_scenario_ids": [],
+        "flag_states": []
+      }
+    },
+    {
+      "id": "TEST-020",
+      "kind": "TestCase",
+      "revision": 1,
+      "status": "active",
+      "title": "An edited knowledge doc is listed, never merged",
+      "owner": "ACTOR-001",
+      "created_by": "ACTOR-002",
+      "source_ids": [
+        "SRC-001"
+      ],
+      "data": {
+        "level": "integration",
+        "oracle": "A knowledge doc the project edited keeps its text and is listed for review.",
+        "state": "implemented",
+        "runner": "unittest",
+        "negative": false,
+        "witness_scenario_ids": [],
+        "flag_states": []
+      }
+    },
+    {
+      "id": "TEST-021",
+      "kind": "TestCase",
+      "revision": 1,
+      "status": "active",
+      "title": "A conflict keeps the project's text and writes a proposal beside it",
+      "owner": "ACTOR-001",
+      "created_by": "ACTOR-002",
+      "source_ids": [
+        "SRC-001"
+      ],
+      "data": {
+        "level": "integration",
+        "oracle": "The project's file is unchanged and the proposal, outside the tracked files, holds both versions.",
+        "state": "implemented",
+        "runner": "unittest",
+        "negative": false,
+        "witness_scenario_ids": [],
+        "flag_states": []
+      }
+    },
+    {
+      "id": "REQ-011",
+      "kind": "Requirement",
+      "revision": 1,
+      "status": "active",
+      "title": "An agent's edit tools change a covered file only after the agent read the documents that cover it",
+      "owner": "ACTOR-001",
+      "created_by": "ACTOR-002",
+      "source_ids": [
+        "SRC-001"
+      ],
+      "data": {
+        "category": "quality",
+        "priority": "must",
+        "risk": "high",
+        "verification_mode": "executable",
+        "pattern": "composite",
+        "conditions": [
+          "the doc gate is in its default mode"
+        ],
+        "trigger": "an agent uses its edit tools on a file that is neither a Markdown document nor in the knowledge or work folder, before it has read every document that covers it in this session",
+        "feature": null,
+        "subject": "doc gate",
+        "response": "refuse the edit and name the unread documents",
+        "weight_minor": 60,
+        "flag_id": null
+      }
+    },
+    {
+      "id": "TEST-022",
+      "kind": "TestCase",
+      "revision": 1,
+      "status": "active",
+      "title": "The edit is refused until the document was read",
+      "owner": "ACTOR-001",
+      "created_by": "ACTOR-002",
+      "source_ids": [
+        "SRC-001"
+      ],
+      "data": {
+        "level": "integration",
+        "oracle": "The hook suite edits a covered file before and after reading its doc: refused, then allowed; refused again after a compaction, with an unknown mode, and when the coverage cannot be listed.",
+        "state": "implemented",
+        "runner": "python3",
+        "negative": true,
+        "witness_scenario_ids": [],
+        "flag_states": []
+      }
+    },
+    {
+      "id": "TEST-023",
+      "kind": "TestCase",
+      "revision": 1,
+      "status": "active",
+      "title": "The gate works for the other agents too",
+      "owner": "ACTOR-001",
+      "created_by": "ACTOR-002",
+      "source_ids": [
+        "SRC-001"
+      ],
+      "data": {
+        "level": "integration",
+        "oracle": "Through the shared adapter, each agent tested is refused before it read the doc, allowed after, and refused again after a compaction.",
+        "state": "implemented",
+        "runner": "unittest",
+        "negative": false,
+        "witness_scenario_ids": [],
+        "flag_states": []
+      }
+    },
+    {
+      "id": "COMP-001",
+      "kind": "Component",
+      "revision": 1,
+      "status": "active",
+      "title": "Agent guard",
+      "owner": "ACTOR-001",
+      "created_by": "ACTOR-002",
+      "source_ids": [
+        "SRC-001"
+      ],
+      "data": {
+        "responsibility": "Judges each command, read and edit of an agent before it runs.",
+        "boundary": ".claude/hooks/guard-bash.py, .claude/hooks/guard-path.py, tools/agents/hook.py"
+      }
+    },
+    {
+      "id": "COMP-002",
+      "kind": "Component",
+      "revision": 1,
+      "status": "active",
+      "title": "Secret file names",
+      "owner": "ACTOR-001",
+      "created_by": "ACTOR-002",
+      "source_ids": [
+        "SRC-001"
+      ],
+      "data": {
+        "responsibility": "Holds the one list of secret file names and credential stores.",
+        "boundary": ".claude/hooks/secret_names.py"
+      }
+    },
+    {
+      "id": "COMP-003",
+      "kind": "Component",
+      "revision": 1,
+      "status": "active",
+      "title": "Foreign repository check",
+      "owner": "ACTOR-001",
+      "created_by": "ACTOR-002",
+      "source_ids": [
+        "SRC-001"
+      ],
+      "data": {
+        "responsibility": "Reads a repository of another account without running it, and remembers which version was clean.",
+        "boundary": ".claude/hooks/foreign_repo.py, tools/security/repo-check"
+      }
+    },
+    {
+      "id": "COMP-004",
+      "kind": "Component",
+      "revision": 1,
+      "status": "active",
+      "title": "Loops",
+      "owner": "ACTOR-001",
+      "created_by": "ACTOR-002",
+      "source_ids": [
+        "SRC-001"
+      ],
+      "data": {
+        "responsibility": "Selects and starts the optional headless jobs.",
+        "boundary": "loops/orchestrator.sh"
+      }
+    },
+    {
+      "id": "COMP-005",
+      "kind": "Component",
+      "revision": 1,
+      "status": "active",
+      "title": "Framework client",
+      "owner": "ACTOR-001",
+      "created_by": "ACTOR-002",
+      "source_ids": [
+        "SRC-001"
+      ],
+      "data": {
+        "responsibility": "Checks the framework service and sends the access token.",
+        "boundary": ".claude/hooks/aeion_settings.py, tools/framework/axiom-api"
+      }
+    },
+    {
+      "id": "COMP-006",
+      "kind": "Component",
+      "revision": 1,
+      "status": "active",
+      "title": "Pack loader",
+      "owner": "ACTOR-001",
+      "created_by": "ACTOR-002",
+      "source_ids": [
+        "SRC-001"
+      ],
+      "data": {
+        "responsibility": "Validates the factory packs and their merge recipes.",
+        "boundary": ".claude/hooks/aeion_packs.py"
+      }
+    },
+    {
+      "id": "COMP-007",
+      "kind": "Component",
+      "revision": 1,
+      "status": "active",
+      "title": "Push gate",
+      "owner": "ACTOR-001",
+      "created_by": "ACTOR-002",
+      "source_ids": [
+        "SRC-001"
+      ],
+      "data": {
+        "responsibility": "Checks a push before it leaves this machine.",
+        "boundary": "tools/git-hooks/pre-push"
+      }
+    },
+    {
+      "id": "COMP-008",
+      "kind": "Component",
+      "revision": 1,
+      "status": "active",
+      "title": "Template updater",
+      "owner": "ACTOR-001",
+      "created_by": "ACTOR-002",
+      "source_ids": [
+        "SRC-001"
+      ],
+      "data": {
+        "responsibility": "Moves an adopted project from one release to another.",
+        "boundary": "tools/agents/template-update"
+      }
+    },
+    {
+      "id": "COMP-009",
+      "kind": "Component",
+      "revision": 1,
+      "status": "active",
+      "title": "Doc gate",
+      "owner": "ACTOR-001",
+      "created_by": "ACTOR-002",
+      "source_ids": [
+        "SRC-001"
+      ],
+      "data": {
+        "responsibility": "Remembers which documents were read and refuses an edit without them.",
+        "boundary": ".claude/hooks/doc-gate.py, tools/knowledge/doc-links"
+      }
+    }
+  ],
+  "edges": [
+    {
+      "id": "EDGE-001",
+      "from": "REQ-001",
+      "relation": "satisfies",
+      "to": "GOAL-001",
+      "origin": "declared",
+      "rationale": "The rule is one part of the goal."
+    },
+    {
+      "id": "EDGE-002",
+      "from": "TEST-001",
+      "relation": "verifies",
+      "to": "REQ-001",
+      "origin": "declared",
+      "rationale": "The observation shows whether the rule holds."
+    },
+    {
+      "id": "EDGE-003",
+      "from": "TEST-002",
+      "relation": "verifies",
+      "to": "REQ-001",
+      "origin": "declared",
+      "rationale": "The observation shows whether the rule holds."
+    },
+    {
+      "id": "EDGE-004",
+      "from": "REQ-002",
+      "relation": "satisfies",
+      "to": "GOAL-001",
+      "origin": "declared",
+      "rationale": "The rule is one part of the goal."
+    },
+    {
+      "id": "EDGE-005",
+      "from": "TEST-003",
+      "relation": "verifies",
+      "to": "REQ-002",
+      "origin": "declared",
+      "rationale": "The observation shows whether the rule holds."
+    },
+    {
+      "id": "EDGE-006",
+      "from": "TEST-004",
+      "relation": "verifies",
+      "to": "REQ-002",
+      "origin": "declared",
+      "rationale": "The observation shows whether the rule holds."
+    },
+    {
+      "id": "EDGE-007",
+      "from": "TEST-005",
+      "relation": "verifies",
+      "to": "REQ-002",
+      "origin": "declared",
+      "rationale": "The observation shows whether the rule holds."
+    },
+    {
+      "id": "EDGE-008",
+      "from": "REQ-003",
+      "relation": "satisfies",
+      "to": "GOAL-001",
+      "origin": "declared",
+      "rationale": "The rule is one part of the goal."
+    },
+    {
+      "id": "EDGE-009",
+      "from": "TEST-006",
+      "relation": "verifies",
+      "to": "REQ-003",
+      "origin": "declared",
+      "rationale": "The observation shows whether the rule holds."
+    },
+    {
+      "id": "EDGE-010",
+      "from": "REQ-004",
+      "relation": "satisfies",
+      "to": "GOAL-001",
+      "origin": "declared",
+      "rationale": "The rule is one part of the goal."
+    },
+    {
+      "id": "EDGE-011",
+      "from": "TEST-007",
+      "relation": "verifies",
+      "to": "REQ-004",
+      "origin": "declared",
+      "rationale": "The observation shows whether the rule holds."
+    },
+    {
+      "id": "EDGE-012",
+      "from": "REQ-005",
+      "relation": "satisfies",
+      "to": "GOAL-001",
+      "origin": "declared",
+      "rationale": "The rule is one part of the goal."
+    },
+    {
+      "id": "EDGE-013",
+      "from": "TEST-008",
+      "relation": "verifies",
+      "to": "REQ-005",
+      "origin": "declared",
+      "rationale": "The observation shows whether the rule holds."
+    },
+    {
+      "id": "EDGE-014",
+      "from": "TEST-009",
+      "relation": "verifies",
+      "to": "REQ-005",
+      "origin": "declared",
+      "rationale": "The observation shows whether the rule holds."
+    },
+    {
+      "id": "EDGE-015",
+      "from": "REQ-006",
+      "relation": "satisfies",
+      "to": "GOAL-001",
+      "origin": "declared",
+      "rationale": "The rule is one part of the goal."
+    },
+    {
+      "id": "EDGE-016",
+      "from": "TEST-010",
+      "relation": "verifies",
+      "to": "REQ-006",
+      "origin": "declared",
+      "rationale": "The observation shows whether the rule holds."
+    },
+    {
+      "id": "EDGE-017",
+      "from": "TEST-011",
+      "relation": "verifies",
+      "to": "REQ-006",
+      "origin": "declared",
+      "rationale": "The observation shows whether the rule holds."
+    },
+    {
+      "id": "EDGE-018",
+      "from": "TEST-012",
+      "relation": "verifies",
+      "to": "REQ-006",
+      "origin": "declared",
+      "rationale": "The observation shows whether the rule holds."
+    },
+    {
+      "id": "EDGE-019",
+      "from": "REQ-007",
+      "relation": "satisfies",
+      "to": "GOAL-001",
+      "origin": "declared",
+      "rationale": "The rule is one part of the goal."
+    },
+    {
+      "id": "EDGE-020",
+      "from": "TEST-013",
+      "relation": "verifies",
+      "to": "REQ-007",
+      "origin": "declared",
+      "rationale": "The observation shows whether the rule holds."
+    },
+    {
+      "id": "EDGE-021",
+      "from": "TEST-014",
+      "relation": "verifies",
+      "to": "REQ-007",
+      "origin": "declared",
+      "rationale": "The observation shows whether the rule holds."
+    },
+    {
+      "id": "EDGE-022",
+      "from": "REQ-008",
+      "relation": "satisfies",
+      "to": "GOAL-001",
+      "origin": "declared",
+      "rationale": "The rule is one part of the goal."
+    },
+    {
+      "id": "EDGE-023",
+      "from": "TEST-015",
+      "relation": "verifies",
+      "to": "REQ-008",
+      "origin": "declared",
+      "rationale": "The observation shows whether the rule holds."
+    },
+    {
+      "id": "EDGE-024",
+      "from": "TEST-016",
+      "relation": "verifies",
+      "to": "REQ-008",
+      "origin": "declared",
+      "rationale": "The observation shows whether the rule holds."
+    },
+    {
+      "id": "EDGE-025",
+      "from": "REQ-009",
+      "relation": "satisfies",
+      "to": "GOAL-001",
+      "origin": "declared",
+      "rationale": "The rule is one part of the goal."
+    },
+    {
+      "id": "EDGE-026",
+      "from": "TEST-017",
+      "relation": "verifies",
+      "to": "REQ-009",
+      "origin": "declared",
+      "rationale": "The observation shows whether the rule holds."
+    },
+    {
+      "id": "EDGE-028",
+      "from": "REQ-010",
+      "relation": "satisfies",
+      "to": "GOAL-001",
+      "origin": "declared",
+      "rationale": "The rule is one part of the goal."
+    },
+    {
+      "id": "EDGE-029",
+      "from": "TEST-019",
+      "relation": "verifies",
+      "to": "REQ-010",
+      "origin": "declared",
+      "rationale": "The observation shows whether the rule holds."
+    },
+    {
+      "id": "EDGE-030",
+      "from": "TEST-020",
+      "relation": "verifies",
+      "to": "REQ-010",
+      "origin": "declared",
+      "rationale": "The observation shows whether the rule holds."
+    },
+    {
+      "id": "EDGE-031",
+      "from": "TEST-021",
+      "relation": "verifies",
+      "to": "REQ-010",
+      "origin": "declared",
+      "rationale": "The observation shows whether the rule holds."
+    },
+    {
+      "id": "EDGE-032",
+      "from": "REQ-011",
+      "relation": "satisfies",
+      "to": "GOAL-001",
+      "origin": "declared",
+      "rationale": "The rule is one part of the goal."
+    },
+    {
+      "id": "EDGE-033",
+      "from": "TEST-022",
+      "relation": "verifies",
+      "to": "REQ-011",
+      "origin": "declared",
+      "rationale": "The observation shows whether the rule holds."
+    },
+    {
+      "id": "EDGE-034",
+      "from": "TEST-023",
+      "relation": "verifies",
+      "to": "REQ-011",
+      "origin": "declared",
+      "rationale": "The observation shows whether the rule holds."
+    },
+    {
+      "id": "EDGE-035",
+      "from": "COMP-001",
+      "relation": "implements",
+      "to": "REQ-001",
+      "origin": "declared",
+      "rationale": "The files hold the behavior of the rule."
+    },
+    {
+      "id": "EDGE-036",
+      "from": "COMP-001",
+      "relation": "implements",
+      "to": "REQ-002",
+      "origin": "declared",
+      "rationale": "The files hold the behavior of the rule."
+    },
+    {
+      "id": "EDGE-037",
+      "from": "COMP-001",
+      "relation": "implements",
+      "to": "REQ-003",
+      "origin": "declared",
+      "rationale": "The files hold the behavior of the rule."
+    },
+    {
+      "id": "EDGE-038",
+      "from": "COMP-001",
+      "relation": "implements",
+      "to": "REQ-004",
+      "origin": "declared",
+      "rationale": "The files hold the behavior of the rule."
+    },
+    {
+      "id": "EDGE-039",
+      "from": "COMP-002",
+      "relation": "implements",
+      "to": "REQ-001",
+      "origin": "declared",
+      "rationale": "The files hold the behavior of the rule."
+    },
+    {
+      "id": "EDGE-040",
+      "from": "COMP-003",
+      "relation": "implements",
+      "to": "REQ-002",
+      "origin": "declared",
+      "rationale": "The files hold the behavior of the rule."
+    },
+    {
+      "id": "EDGE-041",
+      "from": "COMP-004",
+      "relation": "implements",
+      "to": "REQ-005",
+      "origin": "declared",
+      "rationale": "The files hold the behavior of the rule."
+    },
+    {
+      "id": "EDGE-042",
+      "from": "COMP-004",
+      "relation": "implements",
+      "to": "REQ-008",
+      "origin": "declared",
+      "rationale": "The files hold the behavior of the rule."
+    },
+    {
+      "id": "EDGE-043",
+      "from": "COMP-005",
+      "relation": "implements",
+      "to": "REQ-006",
+      "origin": "declared",
+      "rationale": "The files hold the behavior of the rule."
+    },
+    {
+      "id": "EDGE-044",
+      "from": "COMP-006",
+      "relation": "implements",
+      "to": "REQ-007",
+      "origin": "declared",
+      "rationale": "The files hold the behavior of the rule."
+    },
+    {
+      "id": "EDGE-045",
+      "from": "COMP-007",
+      "relation": "implements",
+      "to": "REQ-009",
+      "origin": "declared",
+      "rationale": "The files hold the behavior of the rule."
+    },
+    {
+      "id": "EDGE-046",
+      "from": "COMP-008",
+      "relation": "implements",
+      "to": "REQ-010",
+      "origin": "declared",
+      "rationale": "The files hold the behavior of the rule."
+    },
+    {
+      "id": "EDGE-047",
+      "from": "COMP-009",
+      "relation": "implements",
+      "to": "REQ-011",
+      "origin": "declared",
+      "rationale": "The files hold the behavior of the rule."
+    }
+  ],
+  "bindings": [
+    {
+      "id": "BIND-001",
+      "kind": "test",
+      "node_id": "TEST-001",
+      "path": ".claude/hooks/test_hooks.py",
+      "symbol": null,
+      "language": "python",
+      "expected_resolution": "must_resolve"
+    },
+    {
+      "id": "BIND-002",
+      "kind": "test",
+      "node_id": "TEST-002",
+      "path": "tools/agents/tests/test_hooks.py",
+      "symbol": "test_credential_stores_and_helpers_are_refused_on_every_harness",
+      "language": "python",
+      "expected_resolution": "must_resolve"
+    },
+    {
+      "id": "BIND-003",
+      "kind": "test",
+      "node_id": "TEST-003",
+      "path": "tools/security/tests/test_repo_check.py",
+      "symbol": "test_code_of_another_account_asks_until_this_commit_is_checked",
+      "language": "python",
+      "expected_resolution": "must_resolve"
+    },
+    {
+      "id": "BIND-004",
+      "kind": "test",
+      "node_id": "TEST-004",
+      "path": "tools/security/tests/test_repo_check.py",
+      "symbol": "test_any_change_after_the_check_asks_again",
+      "language": "python",
+      "expected_resolution": "must_resolve"
+    },
+    {
+      "id": "BIND-005",
+      "kind": "test",
+      "node_id": "TEST-005",
+      "path": "tools/security/tests/test_repo_check.py",
+      "symbol": "test_code_run_straight_from_the_network_asks",
+      "language": "python",
+      "expected_resolution": "must_resolve"
+    },
+    {
+      "id": "BIND-006",
+      "kind": "test",
+      "node_id": "TEST-006",
+      "path": ".claude/hooks/test_hooks.py",
+      "symbol": null,
+      "language": "python",
+      "expected_resolution": "must_resolve"
+    },
+    {
+      "id": "BIND-007",
+      "kind": "test",
+      "node_id": "TEST-007",
+      "path": ".claude/hooks/test_hooks.py",
+      "symbol": null,
+      "language": "python",
+      "expected_resolution": "must_resolve"
+    },
+    {
+      "id": "BIND-008",
+      "kind": "test",
+      "node_id": "TEST-008",
+      "path": "tools/loops/tests/test_loops.py",
+      "symbol": "test_inner_refuses_agent_ready_not_set_by_a_maintainer",
+      "language": "python",
+      "expected_resolution": "must_resolve"
+    },
+    {
+      "id": "BIND-009",
+      "kind": "test",
+      "node_id": "TEST-009",
+      "path": "tools/loops/tests/test_loops.py",
+      "symbol": "test_inner_refuses_an_issue_written_from_outside",
+      "language": "python",
+      "expected_resolution": "must_resolve"
+    },
+    {
+      "id": "BIND-010",
+      "kind": "test",
+      "node_id": "TEST-010",
+      "path": "tools/framework/tests/test_settings.py",
+      "symbol": "test_the_token_goes_only_over_https_or_to_this_machine",
+      "language": "python",
+      "expected_resolution": "must_resolve"
+    },
+    {
+      "id": "BIND-011",
+      "kind": "test",
+      "node_id": "TEST-011",
+      "path": "tools/framework/tests/test_settings.py",
+      "symbol": "test_a_redirect_is_never_followed",
+      "language": "python",
+      "expected_resolution": "must_resolve"
+    },
+    {
+      "id": "BIND-012",
+      "kind": "test",
+      "node_id": "TEST-012",
+      "path": "tools/framework/tests/test_settings.py",
+      "symbol": "test_this_machine_is_never_reached_through_a_proxy",
+      "language": "python",
+      "expected_resolution": "must_resolve"
+    },
+    {
+      "id": "BIND-013",
+      "kind": "test",
+      "node_id": "TEST-013",
+      "path": "tools/framework/tests/test_packs.py",
+      "symbol": "test_merge_depends_on_every_gate_and_review_and_tiers_match_their_key",
+      "language": "python",
+      "expected_resolution": "must_resolve"
+    },
+    {
+      "id": "BIND-014",
+      "kind": "test",
+      "node_id": "TEST-014",
+      "path": "tools/framework/tests/test_packs.py",
+      "symbol": "test_roles_are_tables_with_typed_guards",
+      "language": "python",
+      "expected_resolution": "must_resolve"
+    },
+    {
+      "id": "BIND-015",
+      "kind": "test",
+      "node_id": "TEST-015",
+      "path": "tools/loops/tests/test_loops.py",
+      "symbol": "test_kill_switch_runs_nothing_for_every_job_and_argument",
+      "language": "python",
+      "expected_resolution": "must_resolve"
+    },
+    {
+      "id": "BIND-016",
+      "kind": "test",
+      "node_id": "TEST-016",
+      "path": "tools/loops/tests/test_loops.py",
+      "symbol": "test_disabled_and_dry_runs_never_launch_agent",
+      "language": "python",
+      "expected_resolution": "must_resolve"
+    },
+    {
+      "id": "BIND-017",
+      "kind": "test",
+      "node_id": "TEST-017",
+      "path": "tools/git-hooks/tests/test_pre_push.py",
+      "symbol": "test_develop_needs_an_ok_review_of_the_exact_commit",
+      "language": "python",
+      "expected_resolution": "must_resolve"
+    },
+    {
+      "id": "BIND-019",
+      "kind": "test",
+      "node_id": "TEST-019",
+      "path": "tools/agents/tests/test_template_update.py",
+      "symbol": "test_writes_the_reference_and_keeps_the_project_text",
+      "language": "python",
+      "expected_resolution": "must_resolve"
+    },
+    {
+      "id": "BIND-020",
+      "kind": "test",
+      "node_id": "TEST-020",
+      "path": "tools/agents/tests/test_template_update.py",
+      "symbol": "test_edited_knowledge_is_listed_never_merged",
+      "language": "python",
+      "expected_resolution": "must_resolve"
+    },
+    {
+      "id": "BIND-021",
+      "kind": "test",
+      "node_id": "TEST-021",
+      "path": "tools/agents/tests/test_template_update.py",
+      "symbol": "test_a_conflicting_edit_is_kept_with_a_proposal",
+      "language": "python",
+      "expected_resolution": "must_resolve"
+    },
+    {
+      "id": "BIND-022",
+      "kind": "test",
+      "node_id": "TEST-022",
+      "path": ".claude/hooks/test_hooks.py",
+      "symbol": null,
+      "language": "python",
+      "expected_resolution": "must_resolve"
+    },
+    {
+      "id": "BIND-023",
+      "kind": "test",
+      "node_id": "TEST-023",
+      "path": "tools/agents/tests/test_hooks.py",
+      "symbol": "test_the_doc_gate_reaches_every_harness_through_its_read_tool_or_its_shell",
+      "language": "python",
+      "expected_resolution": "must_resolve"
+    },
+    {
+      "id": "BIND-024",
+      "kind": "code",
+      "node_id": "COMP-001",
+      "path": ".claude/hooks/guard-bash.py",
+      "symbol": null,
+      "language": "python",
+      "expected_resolution": "must_resolve"
+    },
+    {
+      "id": "BIND-025",
+      "kind": "code",
+      "node_id": "COMP-001",
+      "path": ".claude/hooks/guard-path.py",
+      "symbol": null,
+      "language": "python",
+      "expected_resolution": "must_resolve"
+    },
+    {
+      "id": "BIND-026",
+      "kind": "code",
+      "node_id": "COMP-001",
+      "path": "tools/agents/hook.py",
+      "symbol": null,
+      "language": "python",
+      "expected_resolution": "must_resolve"
+    },
+    {
+      "id": "BIND-027",
+      "kind": "code",
+      "node_id": "COMP-002",
+      "path": ".claude/hooks/secret_names.py",
+      "symbol": null,
+      "language": "python",
+      "expected_resolution": "must_resolve"
+    },
+    {
+      "id": "BIND-028",
+      "kind": "code",
+      "node_id": "COMP-003",
+      "path": ".claude/hooks/foreign_repo.py",
+      "symbol": null,
+      "language": "python",
+      "expected_resolution": "must_resolve"
+    },
+    {
+      "id": "BIND-029",
+      "kind": "code",
+      "node_id": "COMP-003",
+      "path": "tools/security/repo-check",
+      "symbol": null,
+      "language": "generic",
+      "expected_resolution": "must_resolve"
+    },
+    {
+      "id": "BIND-030",
+      "kind": "code",
+      "node_id": "COMP-004",
+      "path": "loops/orchestrator.sh",
+      "symbol": null,
+      "language": "generic",
+      "expected_resolution": "must_resolve"
+    },
+    {
+      "id": "BIND-031",
+      "kind": "code",
+      "node_id": "COMP-005",
+      "path": ".claude/hooks/aeion_settings.py",
+      "symbol": null,
+      "language": "python",
+      "expected_resolution": "must_resolve"
+    },
+    {
+      "id": "BIND-032",
+      "kind": "code",
+      "node_id": "COMP-005",
+      "path": "tools/framework/axiom-api",
+      "symbol": null,
+      "language": "generic",
+      "expected_resolution": "must_resolve"
+    },
+    {
+      "id": "BIND-033",
+      "kind": "code",
+      "node_id": "COMP-006",
+      "path": ".claude/hooks/aeion_packs.py",
+      "symbol": null,
+      "language": "python",
+      "expected_resolution": "must_resolve"
+    },
+    {
+      "id": "BIND-034",
+      "kind": "code",
+      "node_id": "COMP-007",
+      "path": "tools/git-hooks/pre-push",
+      "symbol": null,
+      "language": "generic",
+      "expected_resolution": "must_resolve"
+    },
+    {
+      "id": "BIND-035",
+      "kind": "code",
+      "node_id": "COMP-008",
+      "path": "tools/agents/template-update",
+      "symbol": null,
+      "language": "generic",
+      "expected_resolution": "must_resolve"
+    },
+    {
+      "id": "BIND-036",
+      "kind": "code",
+      "node_id": "COMP-009",
+      "path": ".claude/hooks/doc-gate.py",
+      "symbol": null,
+      "language": "python",
+      "expected_resolution": "must_resolve"
+    },
+    {
+      "id": "BIND-037",
+      "kind": "code",
+      "node_id": "COMP-009",
+      "path": "tools/knowledge/doc-links",
+      "symbol": null,
+      "language": "generic",
+      "expected_resolution": "must_resolve"
+    }
+  ],
+  "context_assets": []
+}

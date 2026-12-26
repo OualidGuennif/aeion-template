@@ -162,7 +162,8 @@ In the `factory` execution profile (`tools/aeion-settings --profile factory` or 
 the Stop sign-off hook runs headlessly on any active git branch without requiring `aeion.mode team`,
 skips human-only `work/current.md`, `CHANGELOG.md` and interactive browser prompts, still enforces
 stale-handover, `doc-links` and new top-level folder checks, and writes each session's own
-machine-readable JSON receipt to `.aeion/sign-off/<session>.json` (including `session`,
+machine-readable JSON receipt to `.aeion/sign-off/<session>.json` (including `spec`, the rules a change touches when the
+repository has a [specification](../components/spec-signoff.md), `session`,
 `ui_files_changed`, `status`, `checked_at`, UTC, for humans only, `run`, the id of the run that
 wrote it, and every input of its verdict,
 from `aeion_settings.sign_off_inputs()`: `head`, the commit `git rev-parse HEAD` named; `state`,

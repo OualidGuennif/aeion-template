@@ -43,6 +43,7 @@ asks for the reading before it, when the doc can still shape the change.
 | `<tmp>/claude-doc-read-<session>` | the docs this session read or wrote | this hook | each event |
 | `<tmp>/claude-doc-{asked,closing,reset,started}-<session>` | the key docs asked for, the stop's question asked, a context that was reset, when the session started | this hook and `sign-off.py` | each event |
 | `.aeion/settings.json` `doc_gate` | `enforce` (default), `warn` or `off` ([framework mode](framework-mode.md)) | the owner | each event |
+| `axiom.lock.json` and the specification it names, where HEAD left `origin/develop` or `origin/main` | the same briefs, only while the service is down (unreachable, or a 5xx) and only when the fingerprint matches the lock and any pinned release | whoever may push that branch, or rewrite this clone's copy of it | each read that finds the service down |
 | the file's `@req` IDs, framework mode only | the requirements whose briefs must have loaded (`axiom:<ID>` in the read set), from `AEION_FRAMEWORK_SNAPSHOT`, `framework_snapshot`, or `current` | the code; the aeion-framework service | each gated edit; each native or shell read of the file loads them |
 
 ## Inputs
@@ -72,7 +73,8 @@ asks for the reading before it, when the doc can still shape the change.
 - `enforce`: exit 2 before the edit, naming each unread doc, how to read it, and the owner's switch:
   `tools/aeion-settings doc-gate warn|off`. The edit goes through once every covering doc is read.
   In framework mode it also names the `@req` IDs whose briefs have not loaded, and asks for the file
-  to be read again: that read loads them ([framework mode](framework-mode.md)).
+  to be read again: that read loads them ([framework mode](framework-mode.md)). A brief taken from the
+  pushed specification says so.
 - `warn`: the edit goes through; after it, one line of context per file and session names the unread
   docs.
 - `off`: silent.
@@ -101,6 +103,9 @@ asks for the reading before it, when the doc can still shape the change.
 5. Every harness can satisfy the gate: each reports its read tool or its shell to the adapter.
 6. A key doc is asked for once per context: it never holds an edit or a plan twice, nor a stop in local mode. The
    team flow's list repeats what is still true after new work, as it does for its other findings.
+7. Neither the working tree nor a local commit answers for the service: only the one specification of the pushed branch
+   does, when its lock names its exact fingerprint. Without a remote the file stays closed. A service that answers and
+   refuses is not down, and an ID the specification lacks stays closed.
 
 | Invariant | Test |
 | --- | --- |
@@ -108,6 +113,7 @@ asks for the reading before it, when the doc can still shape the change.
 | 2 | `.claude/hooks/test_hooks.py` (`doc gate forgets at a compaction`, `doc gate keeps the reads at a resume`) |
 | 5 | `tools/agents/tests/test_hooks.py` (the gate through the adapter: Read, shell read, apply_patch; `test_droid_reads_open_the_doc_gate_without_a_post_tool_use`) |
 | 6 | `.claude/hooks/test_hooks.py` (`key docs`, `sign-off: local mode` and `session-start names the key docs` cases); `tools/agents/tests/test_hooks.py` (`test_the_key_docs_are_asked_once_through_the_adapter_and_at_a_local_stop`) |
+| 7 | `tools/framework/tests/test_axiom_api.py` (`test_the_pushed_specification_answers_for_a_service_that_is_down`, `test_a_local_commit_never_answers_for_the_service`, `test_nothing_else_answers_for_the_service`) |
 | 5, framework mode | `tools/framework/tests/test_axiom_api.py` (`test_shell_reads_load_briefs_before_an_edit`, `test_shell_reads_keep_unserved_requirements_closed`, `test_a_shell_read_shares_the_brief_budget_across_files`, `test_a_read_recorded_before_it_runs_loads_no_brief`, `test_org_mode_current_refusal_keeps_the_file_closed`, `test_pinned_snapshot_loads_briefs_and_opens_the_gate`) |
 
 ## Determinism

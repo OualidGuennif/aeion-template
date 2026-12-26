@@ -69,7 +69,7 @@ lists the code that uses the algorithm in its `sources` (the check below reads t
   RSA public key as the secret passes as RS256.
 - **A shared HMAC key never signs what another party only verifies.** A JWT one service issues
   and another verifies is signed (Ed25519 or ES256): with HS256 the verifier holds the key and can
-  mint the issuer's tokens. A payment or webhook provider's HMAC (Adyen, Stripe) is that provider's
+  mint the issuer's tokens. A payment or webhook provider's HMAC (Stripe's, for example) is that provider's
   protocol, not a choice: verify it in constant time, with the key in the secret store
   ([security](security.md)).
 

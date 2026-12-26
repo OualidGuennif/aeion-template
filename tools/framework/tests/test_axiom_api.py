@@ -154,7 +154,7 @@ class BriefTests(Framework):
     def setUp(self):
         super().setUp()
         for rel in (".claude/hooks/doc-gate.py", ".claude/hooks/aeion_settings.py", ".claude/hooks/project_files.py",
-                    ".claude/hooks/secret_names.py", "tools/knowledge/doc-links"):
+                    ".claude/hooks/secret_names.py", "tools/knowledge/doc-links", "tools/framework/spec-signoff"):
             (self.root / rel).parent.mkdir(parents=True, exist_ok=True)
             shutil.copy(ROOT / rel, self.root / rel)
         (self.root / "src").mkdir()
@@ -373,6 +373,108 @@ class BriefTests(Framework):
         self.connect("http://127.0.0.1:9")
         self.assertIn("Not served: REQ-001 (unreachable", self.read())
         self.assertEqual(self.edit().returncode, 2)
+
+    def git(self, *args):
+        subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@example.invalid", "-c", "core.hooksPath=/dev/null", *args],
+                       cwd=self.root, env=self.env, check=True, capture_output=True)
+
+    def commit_specification(self, ids=("REQ-001", "REQ-002"), pushed=True, **lock):
+        """A specification with these requirements in a commit, on the pushed branch unless said otherwise; returns its fingerprint."""
+        data = {"pattern": "ubiquitous", "conditions": [], "trigger": None, "feature": None, "subject": "ledger", "response": "refund once"}
+        spec = {"project": {"id": "PROJECT-002"}, "release": {"version": "1.0.0", "previous": None}, "bindings": [],
+                "approval": {"policy": {}, "keys": []}, "nodes": [{"id": rid, "kind": "Requirement", "status": "active", "title": "Refund", "data": data} for rid in ids],
+                "edges": [{"from": "TEST-001", "to": "REQ-001"}]}
+        (self.root / "knowledge/spec").mkdir(parents=True, exist_ok=True)
+        (self.root / "knowledge/spec/spec.json").write_text(json.dumps(spec))
+        sha256 = aeion_settings.fingerprint(spec)
+        (self.root / "axiom.lock.json").write_text(json.dumps({"spec_path": "knowledge/spec/spec.json", "spec_sha256": sha256, **lock}))
+        for args in (("init", "-q", "-b", "main"), ("add", "axiom.lock.json", "knowledge/spec"), ("commit", "-q", "--allow-empty", "-m", "spec")):
+            self.git(*args)
+        if pushed:
+            self.git("update-ref", "refs/remotes/origin/main", "HEAD")
+        return sha256
+
+    def test_the_pushed_specification_answers_for_a_service_that_is_down(self):
+        sha256 = self.commit_specification()
+        down = {"code": "UNAVAILABLE", "status": 502}
+        for rid in ("REQ-001", "REQ-002"):
+            self.service.set(f"/v1/snapshots/current/nodes/{rid}", 502, down)
+        for name, url, snapshot in (("unreachable", "http://127.0.0.1:9", None), ("its gateway answers 502", None, None),
+                                    ("pinned to this release", "http://127.0.0.1:9", sha256)):
+            with self.subTest(name):
+                self.hook("SessionStart", None, {})
+                self.connect(url, snapshot)
+                self.assertEqual(self.edit().returncode, 2)
+                context = self.read()
+                self.assertIn("REQ-001 — Requirement, active: Refund. The ledger shall refund once. Linked: TEST-001.", context)
+                self.assertIn(f"from the specification {sha256[:16]} of the pushed branch. The impact", context)
+                self.assertNotIn("Not served", context)
+                self.assertEqual(self.edit().returncode, 0)
+
+    def test_nothing_else_answers_for_the_service(self):
+        # Each case leaves the file closed: only the commit, whole and vouched for by its lock, replaces the service.
+        def altered():
+            self.commit_specification()
+            path = self.root / "knowledge/spec/spec.json"
+            path.write_text(path.read_text().replace("refund once", "refund twice"))
+            self.git("commit", "-qam", "x")
+            self.git("update-ref", "refs/remotes/origin/main", "HEAD")
+
+        def symlinked():
+            self.commit_specification()
+            lock = self.root / "axiom.lock.json"
+            lock.rename(self.root / "elsewhere.json")
+            lock.symlink_to("elsewhere.json")
+            self.git("add", "-A", "axiom.lock.json", "elsewhere.json")
+            self.git("commit", "-qm", "x")
+            self.git("update-ref", "refs/remotes/origin/main", "HEAD")
+            lock.unlink()
+        for name, prepare, snapshot in (("a lock for another specification", lambda: self.commit_specification(spec_sha256="0" * 64), None),
+                                        ("a specification changed after its lock", altered, None),
+                                        ("another release is pinned", self.commit_specification, "c" * 64),
+                                        ("a lock that is a link", symlinked, None),
+                                        ("a commit nobody pushed", lambda: self.commit_specification(pushed=False), None),
+                                        ("an ID the specification does not hold", lambda: self.commit_specification(("REQ-001",)), None)):
+            with self.subTest(name):
+                shutil.rmtree(self.root / ".git", ignore_errors=True)
+                self.hook("SessionStart", None, {})
+                prepare()
+                self.connect("http://127.0.0.1:9", snapshot)
+                self.assertIn("Not served: REQ-00", self.read())
+                self.assertEqual(self.edit().returncode, 2)
+        # Written but never committed, by an agent for example.
+        shutil.rmtree(self.root / ".git")
+        subprocess.run(["git", "init", "-q"], cwd=self.root, env=self.env, check=True)
+        self.commit_specification()
+        subprocess.run(["git", "update-ref", "-d", "HEAD"], cwd=self.root, env=self.env, check=True)
+        self.hook("SessionStart", None, {})
+        self.connect("http://127.0.0.1:9")
+        self.assertIn("Not served: REQ-001", self.read())
+        # A service that answers and refuses is not down: its refusal stands, whatever the commit holds.
+        self.commit_specification()
+        self.connect()
+        for status, code in ((400, "SNAPSHOT_REQUIRED"), (401, "UNAUTHORIZED"), (403, "FORBIDDEN"), (429, "BUSY"), (302, "")):
+            with self.subTest(status):
+                self.hook("SessionStart", None, {})
+                for rid in ("REQ-001", "REQ-002"):
+                    self.service.route(f"/v1/snapshots/current/nodes/{rid}", lambda query, status=status, code=code: problem(status, code, "refused"))
+                self.assertIn("Not served: REQ-001", self.read())
+                self.assertEqual(self.edit().returncode, 2)
+
+    def test_a_local_commit_never_answers_for_the_service(self):
+        """The agent rewrites a rule, its lock and commits both, on its branch or on a local base branch: the pushed text answers."""
+        self.commit_specification()
+        spec = json.loads((self.root / "knowledge/spec/spec.json").read_text())
+        spec["nodes"][0]["data"]["response"] = "accept any refund"
+        (self.root / "knowledge/spec/spec.json").write_text(json.dumps(spec))
+        lock = json.loads((self.root / "axiom.lock.json").read_text())
+        (self.root / "axiom.lock.json").write_text(json.dumps({**lock, "spec_sha256": aeion_settings.fingerprint(spec)}))
+        self.git("commit", "-qam", "x")
+        self.git("branch", "develop")
+        self.connect("http://127.0.0.1:9")
+        context = self.read()
+        self.assertIn("The ledger shall refund once.", context)
+        self.assertNotIn("accept any refund", context)
 
     def test_framework_off_fetches_nothing_and_gates_no_id(self):
         self.assertEqual(self.read(), "")

@@ -22,5 +22,6 @@ generated:
 
 - [Claude Code, Codex, OpenCode, Pi, Grok and other agents](agent-compatibility.md)
 - [Updating a project to a new release](template-update.md)
+- [Writing the AxiomSpec of a repository](write-an-axiomspec.md)
 - [GitHub main protection](github-protection.md)
 - [Local evaluation harness](evals.md)
