@@ -6,6 +6,7 @@ import os
 import re
 from pathlib import Path
 import signal
+import shutil
 import subprocess
 import sys
 import time
@@ -180,9 +181,10 @@ def codex_unapproved():
     except (OSError, ValueError):
         return None  # Codex reads its own settings; it says what is wrong with them.
     folders = [root]
-    done = subprocess.run(['git', 'rev-parse', '--path-format=absolute', '--git-common-dir'], cwd=root, capture_output=True, text=True)
-    if done.returncode == 0:
-        folders.append(Path(done.stdout.strip()).parent)  # a worktree is trusted with its main checkout
+    if shutil.which('git'):
+        done = subprocess.run(['git', 'rev-parse', '--path-format=absolute', '--git-common-dir'], cwd=root, capture_output=True, text=True)
+        if done.returncode == 0:
+            folders.append(Path(done.stdout.strip()).parent)  # a worktree is trusted with its main checkout
     projects, state = held.get('projects') or {}, (held.get('hooks') or {}).get('state') or {}
     if not any((projects.get(str(folder)) or {}).get('trust_level') == 'trusted' for folder in folders):
         return 'this project is not trusted'
@@ -281,7 +283,7 @@ if provider == 'dsh':
     patch = ['--patch', str(root / '.dsh/template.patch.yml')]
     launch(['dsh', '--profile', profile, *patch, *rest])
 if provider == 'codex':
-    missing = codex_unapproved()
+    missing = shutil.which('codex') and codex_unapproved()
     if missing and '--dangerously-bypass-hook-trust' not in arguments:
         print(f'Æion Template: Codex runs without the hooks: {missing}. Nothing refuses .env or asks for a doc first. Once, on this '
               'machine: run `tools/agents/run codex`, trust the project, approve the hooks in /hooks, then restart.', file=sys.stderr)
