@@ -933,7 +933,7 @@ def handle(root, provider, event):
                     or (state['state'] == 'HANDOVER_REQUIRED' and budget.ready(root, session, state))):
                 measured['aeion'] = {'compact': True}
     if name == 'SessionStart':
-        # The doc gate forgets what was read: a compacted or resumed context no longer holds it.
+        # The doc gate forgets what was read when the context no longer holds it.
         script(root, 'doc-gate.py', normalized)
         result = script(root, 'session-start.py', normalized)
         pointer = 'Handover' if handover.is_file() else 'Handover (created at the first refused compaction)'
