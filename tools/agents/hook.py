@@ -17,6 +17,7 @@ sys.path.insert(0, str(ROOT / 'tools/context'))
 sys.path.insert(0, str(ROOT / '.claude/hooks'))
 import aeion_settings
 import budget
+from project_files import IMAGE_SUFFIXES
 
 # Devin names its native tools in lowercase; the shared guards use Claude's names.
 DEVIN_TOOLS = {'exec': 'Bash', 'bash': 'Bash', 'shell': 'Bash', 'read': 'Read', 'grep': 'Grep',
@@ -29,8 +30,7 @@ DROID_KNOWN = {*DROID_TOOLS, 'Bash', 'Read', 'Edit', 'MultiEdit', 'Write', 'Grep
 DROID_CLOSURE_SAFE = {'Script', 'WaitForScript', 'TodoWrite'}
 # Droid's Read re-encodes an image, often larger than the file, and resends it with every later call, so the file-size
 # intake check never bounds it: one context epoch admits this many image reads (live 2026-11-24).
-DROID_IMAGE_BUDGET = 4
-IMAGE_SUFFIXES = {'.png', '.jpg', '.jpeg', '.gif', '.webp'}
+DROID_IMAGE_BUDGET, DROID_IMAGE_BYTES = 4, 65536
 # Grok Build names its tools in snake_case. read_file's path is target_file; list_dir's is target_directory.
 GROK_TOOLS = {'run_terminal_command': 'Bash', 'read_file': 'Read', 'search_replace': 'Edit',
               'write': 'Write', 'grep': 'Grep', 'list_dir': 'Glob'}
@@ -261,6 +261,11 @@ def droid_image_refusal(root, session, event, paths):
     """Spend one of the epoch's image reads, or say why none is left; the count follows the epoch, not the session."""
     if event.get('tool_name') != 'Read' or not any(Path(str(path)).suffix.lower() in IMAGE_SUFFIXES for path in paths):
         return None
+    # The other harnesses scale a picture down; Droid's copy grows with the file, so its size still counts.
+    images = [absolute(root, path) for path in paths]
+    if any(image.is_file() and image.stat().st_size > DROID_IMAGE_BYTES for image in images):
+        return (f'Æion Template bounded intake: an image over {DROID_IMAGE_BYTES // 1024} KiB is resent with every call here. Save a '
+                'smaller one, such as a JPEG or a crop (knowledge/policies/bounded-intake.md).')
     with budget.locked(root, session) as file:
         state = json.loads(file.read_text()) if file.exists() else {'epoch': 0, 'state': 'RUNNING', 'profile': 'droid'}
         spent = state.get('images') or {}
@@ -1056,7 +1061,7 @@ def main():
             result = {'decision': 'allow'}
     except GuardRefusal as error:
         result = fail(provider, event.get('hook_event_name'), str(error))
-    except (ValueError, KeyError, IndexError, TypeError, OSError, RecursionError, subprocess.SubprocessError):
+    except (ValueError, KeyError, IndexError, TypeError, AttributeError, OSError, RecursionError, subprocess.SubprocessError):
         name = event.get('hook_event_name') if isinstance(event, dict) else None
         result = fail(provider, name, 'Æion Template adapter verification unavailable; resolve the hook/check error before continuing.')
     print(json.dumps(result))

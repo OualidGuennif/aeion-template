@@ -26,7 +26,7 @@ import urllib.request
 from pathlib import Path
 from urllib.parse import urlsplit
 
-from project_files import git_active, project_files
+from project_files import INTERFACE_SUFFIXES, git_active, project_files
 
 SETTINGS = ".aeion/settings.json"
 HEALTH_CACHE = ".aeion/framework-health.json"
@@ -49,7 +49,7 @@ FACTORY_ONLY_SKILLS = ("factory-run", "goldfish-spec")
 # The aeion-framework releases this template is written against: from 1.1 up to, not including, 2.0.
 # The tech-watch moves both values once a newer release is read and tested.
 SUPPORTED = ((1, 1), (2, 0))
-TESTED = "1.1.9"
+TESTED = "1.1.11"
 HEALTH_SECONDS = 600
 # aeion-framework's code annotation: a comment holding "@req", then the IDs of the requirements the code
 # implements on the same line, separated by spaces or commas; "@req:" and "@req(" open it too.
@@ -79,6 +79,17 @@ def req_ids(text):
 def unbound_session(session):
     """Whether session is the per-clone key shared by sessions without a native id or nonce (tools/agents/hook.py)."""
     return isinstance(session, str) and UNBOUND_SESSION.fullmatch(session) is not None
+
+
+def usable_session(session):
+    """Whether a session id can be part of the name of a file in the temporary folder: no separator, and short
+    enough that the longest name built on it still fits the 255 bytes a file system allows."""
+    if not isinstance(session, str) or any(char in session for char in "/\\\0"):
+        return False
+    try:
+        return 0 < len(session.encode("utf-8")) <= 200
+    except UnicodeEncodeError:
+        return False
 
 
 def sign_off_report(session):
@@ -161,6 +172,41 @@ def work_state(root):
             return None
         digest.update(b"untracked\0" + kind + b"\0" + name + b"\0" + content.digest())
     return digest.hexdigest()
+
+
+# What holds for any code, whatever file is edited, small enough to read whole in every context.
+KEY_DOCS = ("knowledge/policies/engineering.md", "knowledge/policies/owner-preferences.md")
+SECURITY_DOC = "knowledge/policies/security.md"
+UI_DOC = "knowledge/policies/ui-ux.md"
+# Names that suggest a boundary. A wrong guess costs one question, since key docs are asked for once.
+SENSITIVE = re.compile(r"auth(?!or(?!i[sz]))|login|passw|secret|token|crypt|permission|payment|webhook|upload|jwt|csrf", re.I)
+
+
+def doc_log(session, kind):
+    """This session's doc-gate memory, one path per line: the docs read, warned about or asked for, a reset context."""
+    return Path(tempfile.gettempdir()) / f"claude-doc-{kind}-{session}"
+
+
+def doc_lines(session, kind):
+    try:
+        return set(doc_log(session, kind).read_text(encoding="utf-8").splitlines())
+    except OSError:
+        return set()
+
+
+def key_docs_owed(root, session, paths):
+    """The key docs this context has not read, for work on paths; none with the gate off. Every harness loads AGENTS.md
+    when a session starts, so it is owed only once a compaction or a clear dropped it; security.md is for a sensitive
+    name and ui-ux.md for an interface file."""
+    if doc_gate(root)[0] == "off":
+        return []
+    wanted = (["AGENTS.md"] if doc_lines(session, "reset") else []) + list(KEY_DOCS)
+    if any(SENSITIVE.search(path) for path in paths):
+        wanted.append(SECURITY_DOC)
+    if any(path.lower().endswith(INTERFACE_SUFFIXES) for path in paths):
+        wanted.append(UI_DOC)
+    read = doc_lines(session, "read")
+    return [doc for doc in wanted if doc not in read and (root / doc).is_file()]
 
 
 def edited_log(session):

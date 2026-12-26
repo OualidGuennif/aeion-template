@@ -57,6 +57,8 @@ CI action revisions are pinned to upstream commit SHAs; review upstream changes 
 | Knowledge freshness | `tools/knowledge/stale`: a `review_after` date that has passed | the root |
 | Knowledge reachability | `tools/knowledge/orphans`: a document nothing links | the root |
 | Docs and code links | `tools/knowledge/doc-links` (`--diff origin/develop` before a push) | the root |
+| Public docs: every tool path, action and `#section` they name exists | `tools/knowledge/tests/test_public_docs.py` | the root |
+| Odd events: every hook and every agent's adapter answers them, and a forbidden call stays refused | `tools/agents/tests/test_odd_events.py` | the root |
 | Comments, file size, caps | `tools/repo-health/repo-health` | the root |
 | Cryptography in a change | `tools/security/crypto-check --diff BASE`: a forbidden algorithm, or a compatibility-only one without its ADR ([crypto policy](../policies/crypto.md); skill `security-scan`) | the root, in git |
 | A repository from another account | `tools/security/repo-check FOLDER`, before any of its code runs ([untrusted repositories](../policies/untrusted-repositories.md)) | the root |
@@ -82,7 +84,15 @@ The pre-push and loops suites set `core.hooksPath` to `/dev/null` in their dispo
 host's global git hooks cannot refuse their pushes; `tools/git-hooks/tests/test_host_hooks.py` runs both
 under a global pre-push that refuses every push.
 
-The session start also names the doc gate's mode and framework mode, and, when the code carries
+`tools/agents/tests/test_odd_events.py` draws its events from a fixed seed, so a failure repeats, and keeps the
+events that once crashed a hook. A new hook joins its `HOOKS` list; a wider search changes `SEED` and `EVENTS`
+in a copy, never in CI.
+
+CI runs every check on Python 3.14, the minimum. In Æion Template's own repository a second job runs the
+suites on 3.15; a project made from the template does not pay for it.
+
+The session start names a Python older than 3.14 and goes on: the guards still work there, and refusing to
+start would turn them off. It also names the doc gate's mode and framework mode, and, when the code carries
 `@req` IDs but no framework address is set, how the owner connects it
 ([framework mode](../components/framework-mode.md)).
 
@@ -142,8 +152,8 @@ handover is behind ([context safety](context-safety.md)); the Stop sign-off says
 
 The flow mode is a per-clone Git setting, read from the repository's local config only
 (`git config --local`; includes and the global config do not count). Local mode is the default
-(unset, or any value but `team`): commits stay local, the Stop sign-off reminder is silent in the
-default `human` profile, pre-push lets the user's push through, and the safety guards (secrets, Git
+(unset, or any value but `team`): commits stay local, the Stop sign-off asks at most one question per context in
+the default `human` profile ([key docs](../components/doc-gate.md), changelog line), pre-push lets the user's push through, and the safety guards (secrets, Git
 hook and force-push bypasses, large dumps) stay on. `git config aeion.mode team` turns on the team
 flow: it works on `develop`, records a review before each push of it and reaches `main` only through
 a reviewed release pull request with green CI. `git config --unset aeion.mode` returns to local mode.
@@ -244,7 +254,7 @@ type error reported then cleared, and the same after a fresh session. Roll back 
 `claude plugin uninstall native-lsp@aeion-local --scope project`.
 
 Agent-specific setup and qualification: [compatibility](agent-compatibility.md). Integration pins
-require Python 3.12+ excluding 3.14.1. `knowledge-check` also validates public root/setup docs.
+require Python 3.14+ excluding 3.14.1. `knowledge-check` also validates public root/setup docs.
 
 ## Passive pool checks
 

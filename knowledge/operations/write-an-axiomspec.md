@@ -75,6 +75,8 @@ $PY $FW/AxiomSpec/axiom.py markdown knowledge/spec/spec.json      # read it once
 tools/framework/spec-change --base - --head knowledge/spec/spec.json --lock axiom.lock.json
 ```
 
+With Docker and no checkout, `tools/framework/serve check --spec knowledge/spec/spec.json` does the first check ([setups](setups.md)).
+
 - The last command answers `invalid` and gives the fingerprint to write in the lock, then `core`: a first version.
 - `approval.policy` asks for no approver in the four bands (`"approvers": 0, "methods": []`), and `approval.keys` is empty.
   The proof that the owner approved is the merge with their code. `project.description` ends with: "A core rule (risk

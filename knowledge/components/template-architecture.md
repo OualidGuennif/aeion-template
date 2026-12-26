@@ -42,7 +42,7 @@ cannot refuse compaction). Grok's hooks live in `.grok/`. During closure, plain 
 the like, without operators, globs or secret files; an operator inside quotes is text) are closure tools, because Codex reads only
 through its shell. Droid owns `.factory/`, so
 Æion Template's local state lives in the ignored `.aeion/`. A per-clone flow mode selects local mode, the default
-(local commits, no sign-off reminder), or the team flow (`aeion.mode team`: develop, review, release PR);
+(local commits, one closing question at most), or the team flow (`aeion.mode team`: develop, review, release PR);
 the safety guards run in both.
 Their native token/compaction interfaces differ; compatibility is not a claim of identical
 enforcement. See [agent compatibility](../operations/agent-compatibility.md).
@@ -105,6 +105,26 @@ Unavailable child usage stops that child's profile without contaminating the par
 | Optional loops | Select prompt/model/tools and run a managed headless task | Off unless enabled; outer loop reads production only through its configured read path; `AEION_LOOP` keeps file tools in the project and bounds git and gh (`loop_rules.py`); writing jobs run in their own worktree with exact commands; the retro only proposes; the orchestrator publishes the watch; inner needs a maintainer-written issue that a person with write access marked `agent-ready` |
 | GitHub workflows | PR and branch checks | Read-only checkout/job permissions; no generated-source push |
 | Native language servers | Editor diagnostics for their registered language | Local processes; explicit plugin enablement |
+
+### Hooks
+
+Claude Code reads `.claude/settings.json`; the other agents get the same guards through their adapter, within the limits
+[agent compatibility](../operations/agent-compatibility.md) lists.
+
+| Hook | Runs | What it does |
+| --- | --- | --- |
+| `session-start` | Session start, resume, compaction | Creates `work/current.md` when it is missing; shows the mode, the doc gate and framework mode, branch, git status, last commits, open tasks and repo health; after a compaction, names the docs to read again |
+| `doc-gate` | Before each edit; after each read | Refuses editing a file until the docs that cover it were read in the session (again after a compaction); in framework mode, also the briefs of its `@req` requirements; asks once per context for the [key docs](doc-gate.md) |
+| `guard-bash` | Before every shell command | Refuses secret reads (also through globs, and through recursive searches, links included), force-push, skipping git hooks, switching the flow mode or the owner's settings, writing `.git/config`, unbounded dumps |
+| `guard-path` | Before Read, Edit, Write, Grep | Refuses secret files (a link judged by its target), writing `.git/config` or `.aeion/settings.json`, oversized reads |
+| `after-edit` | After each edit | Runs the fast checks for the edited file and names the doc that covers it |
+| `context-budget` | Every event | At 450k tokens: a verified handover, then compaction; at 500k, both are forced. Devin and Antigravity have no compaction checkpoint, and Grok cannot refuse a compaction |
+| `prompt-defense` | After web, MCP and network commands | Flags text that tries to steer the agent (advisory) |
+| `token-feedback` | After tools, at stop | Flags tokens spent for nothing (advisory) |
+| `sign-off` | When the agent stops | Local mode: one question per context, when a key doc is unread or the changelog has no line. Team flow: the covering docs, the changelog and `work/current.md`. Factory: a receipt |
+
+Once enabled, the git hooks add two checks: `pre-commit` runs the knowledge, link and repo-health checks, and `pre-push`
+(team flow) refuses `develop` without a recorded review and any direct push to `main`.
 
 Normal task: read -> approved plan -> spec change (the component doc) -> thin changes/tests -> current
 task update -> fresh review -> authorized PR merge -> closure/release.
@@ -291,7 +311,7 @@ work in a Template-only checkout. `tools/skills/pool.py` manages materialization
 only a refresh needs the four allowed source copies. The optional external lifecycle folder
 contains the human/LLM maintenance brief only and is never a runtime dependency.
 
-The 16 native task skills remain under `.claude/skills`; `skill-route` is the single added
+The native task skills remain under `.claude/skills`; `skill-route` is the single added
 native selector, shared through `.agents/skills`. Native rules take precedence over pooled
 methods. Profile files never launch agents or choose models by themselves. See
 [skill selection](../operations/skill-selection.md) for authority and licensing boundaries.

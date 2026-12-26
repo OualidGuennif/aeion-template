@@ -228,7 +228,8 @@ def main(argv):
     # The docs covering one file, for the edit hook. A folder source covers what it holds: an adopter listed
     # `../../app` and edited every file under it without the gate naming the doc.
     if args.for_file:
-        rel = Path(args.for_file).resolve().relative_to(ROOT).as_posix() if Path(args.for_file).is_absolute() else args.for_file
+        # A file outside the project becomes a ../ path, which no doc covers.
+        rel = os.path.relpath(Path(args.for_file).resolve(), ROOT) if Path(args.for_file).is_absolute() else args.for_file
         docs = set(coverage.get(rel, ()))
         for folder, named in folders.items():
             if rel.startswith(folder + "/"):

@@ -15,6 +15,7 @@ generated:
 
 | Concept | Status | Notes |
 | --- | --- | --- |
+| [Setups](setups.md) | stable | local, team, factory, framework: which switches to turn on, and aeion-framework with Docker |
 | [Getting started](getting-started.md) | stable | first-run setup, adoption and dsh troubleshooting |
 | [Build and test](build-and-test.md) | stable | every gate, and the language servers |
 | [The loops](loops.md) | stable | inner, middle, outer: jobs, schedules, safety |

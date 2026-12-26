@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Framework mode against a local stand-in for aeion-framework 1.1.9: the axiom-api client, and the
+"""Framework mode against a local stand-in for aeion-framework: the axiom-api client, and the
 @req briefs the doc gate loads on a Read and waits for before an edit."""
 import json
 import os
@@ -12,7 +12,8 @@ import unittest
 
 ROOT = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from fake_service import Service, aeion_settings, problem  # noqa: E402
+from fake_service import Service, problem  # noqa: E402
+import aeion_settings  # noqa: E402
 
 CLI = ROOT / "tools/framework/axiom-api"
 # Built by concatenation so the template's own code never carries an annotation.
@@ -65,7 +66,7 @@ class ClientTests(Framework):
     def test_ready_and_a_node_brief_or_full(self):
         self.connect()
         self.service.set("/v1/snapshots/current/nodes/REQ-001", 200, view("REQ-001"))
-        self.assertEqual(json.loads(self.api("ready").stdout)["version"], "1.1.9")
+        self.assertEqual(json.loads(self.api("ready").stdout)["version"], aeion_settings.TESTED)
         result = self.api("node", "REQ-001")
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(json.loads(result.stdout)["title"], "Refunds are idempotent")

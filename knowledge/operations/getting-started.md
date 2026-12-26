@@ -14,12 +14,16 @@ generated:
 [Back to the overview](../../README.md) · [Agent compatibility and limits](agent-compatibility.md)
 
 The launcher installs nothing. Install and connect your chosen agent separately, then trust the
-project and approve its hooks as required below. The optional team git flow, framework mode, doc
-gate mode, plugins and loops are described in [the overview](../../README.md#enable-optional-tools).
+project and approve its hooks as required below. The team git flow, the factory profile and framework mode
+are described in [setups](setups.md), plugins and loops in the [command reference](../../command.md).
 
 ## Prepare your agent
 
-Git and **Python 3.12+** for the checks and hooks. Shell tools support macOS, Linux and WSL.
+Git and **Python 3.14+** for the checks and hooks, the same minimum as aeion-framework. The hooks run the
+`python3` your agent finds first in its `PATH`; check it with `python3 --version`. Many systems ship an older
+one: install 3.14 beside it from [python.org](https://www.python.org/downloads/) or your package manager, never in its
+place, and put it first in `PATH`. The session start names a version that is too old.
+Shell tools support macOS, Linux and WSL.
 Install `gh` for the GitHub PR workflow and your chosen agent separately:
 
 - [Claude Code](https://code.claude.com/docs/en/setup)
@@ -69,7 +73,7 @@ in step 3. A present configuration file alone does not prove the hooks are activ
    > Knowledge and skills. Report anything that still needs configuration. Wait for approval before
    > implementing application features.
 
-5. Turn on the team git flow when the project has a remote and reviews (see [optional tools](../../README.md#enable-optional-tools)).
+5. Turn on the team git flow when the project has a remote and reviews (see [setups](setups.md#team-git-flow)).
 6. From then on, start work with the managed launcher (`tools/agents/run <harness>`, below). Configure
    [GitHub main protection](github-protection.md) in the new repository;
    GitHub settings are not copied by templates.

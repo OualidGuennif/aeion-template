@@ -25,7 +25,7 @@ tools/knowledge/knowledge-check && tools/knowledge/doc-links && tools/repo-healt
 tools/template-tests
 ```
 
-They need Python 3.12+; the three JavaScript adapter suites also need Node. CI runs the same checks and scans
+They need Python 3.14+; the three JavaScript adapter suites also need Node. CI runs the same checks and scans
 for secrets, vulnerable dependencies and risky code.
 
 ## With a coding agent
