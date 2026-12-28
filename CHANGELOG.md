@@ -8,8 +8,8 @@ dates them at release time. Spec: knowledge/policies/engineering.md
 
 - New: The dependency scan now fails when it scans nothing, or when it cannot read a dependency file. Each CI log first
   shows that it refuses an empty scan. Run it yourself with `tools/osv/osv-scan` (#122)
-- New: A vulnerability without a fix yet can be accepted in `osv-scanner.toml`, with a reason and an end date. The scan
-  prints each one, and fails again from that date (#122)
+- New: A vulnerability without a fix yet can be accepted in `osv-scanner.toml`, for one named file, with a reason and an
+  end date at most six months away. The scan prints each one, and fails again from that date (#122)
 - Improved: The code scan installs Semgrep 1.189.0 from PyPI, each package checked by its hash. It needs no container image
   any more (#122)
 - Improved: After the update, commit a lockfile for each file the dependency scan names. The security policy says what to do
