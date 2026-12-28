@@ -516,7 +516,6 @@ for loop_name in ("middle", "outer", "docs", "security", "watch", "review"):
            run_loop_path("Glob", {"pattern": ".github/**/*.yml"}, loop_name), 0)
 expect("path allow: Glob without a path outside a loop", run_hook("guard-path.py", {"pattern": "**/*.md"}, tool_name="Glob"), 0)
 expect("path allow: inner globs local state", run_loop_path("Glob", {"pattern": ".aeion/**"}, "inner"), 0)
-shutil.rmtree(looped)
 # F39 without the .gitignore entry: a project that never merged it still refuses the eval results by name.
 with tempfile.TemporaryDirectory() as bare_tmp:
     bare = Path(bare_tmp).resolve()
@@ -603,10 +602,11 @@ if not any("guard-path.py" in json.dumps(entry) and "Glob" in entry["matcher"].s
            for entry in json.loads((ROOT / ".claude/settings.json").read_text())["hooks"]["PreToolUse"]):
     failures.append("settings: guard-path.py does not run on Glob")
 expect("path allow: the CI review reads the diff it is given",
-       run_loop_path("Read", {"file_path": str(ROOT / ".aeion/tmp/pr.diff")}, "review"), 0)
+       run_loop_path("Read", {"file_path": str(looped / ".aeion/tmp/pr.diff")}, "review"), 0)
 expect("path deny: the CI review reads other scratch files",
-       run_loop_path("Read", {"file_path": str(ROOT / ".aeion/tmp/notes.md")}, "review"), 2)
-expect("path allow: inner reads local state", run_loop_path("Read", {"file_path": str(ROOT / ".aeion/x.md")}, "inner"), 0)
+       run_loop_path("Read", {"file_path": str(looped / ".aeion/tmp/notes.md")}, "review"), 2)
+expect("path allow: inner reads local state", run_loop_path("Read", {"file_path": str(looped / ".aeion/x.md")}, "inner"), 0)
+shutil.rmtree(looped)
 expect("path allow: outside the project when no loop runs",
        run_hook("guard-path.py", {"file_path": "/etc/hosts"}, tool_name="Read"), 0)
 for pattern in [".env", ".e*", "**/.env*", ".{e,x}nv", "*.pem"]:
