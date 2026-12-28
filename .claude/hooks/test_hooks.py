@@ -750,9 +750,9 @@ for command in ["echo '[aeion] mode = local' >> .git/config", "printf x > ./.git
                 "cd .git/worktrees/wt && echo x > config.worktree"]:
     expect(f"bash deny config write: {command}", run_hook("guard-bash.py", {"command": command, "workdir": str(glob_dir)}), 2)
 for command in ["cat .git/config", "grep -n hooksPath .git/config", "git config --local --get aeion.mode", "diff .git/config f",
-                "find . -type f -not -path './.git/*'", "zip -r o.zip . -x '.git/*'", "echo 'see .git/config'",
+                "find . -type f -not -path './.git/*'", "echo 'see .git/config'",
                 "gh pr create --title 'Refuse writes to .git/config'", "rsync -a --exclude .git src/ dst/", "cp -r .git ../backup/",
-                "du -sh *", "chmod +x *", "touch *", "mv * ../dest/", "npx prettier --check */*", "tar czf x.tgz .[!.]*",
+                "du -sh *", "chmod +x *", "touch *", "mv * ../dest/", "npx prettier --check */*",
                 'git commit -m "Refuse echo x > .git/config and friends"',
                 "gh pr create --title 'Guard' --body 'a > .git/config is refused'",
                 "cat > notes.md <<'EOF'\necho x > .git/config\nEOF",
@@ -760,6 +760,13 @@ for command in ["cat .git/config", "grep -n hooksPath .git/config", "git config 
                 "grep -E '(GET|POST|PUT|DELETE|PATCH|HEAD|OPTIONS)/(api|v1|v2)/(users|orders|items|carts)/(200|201|404|500)' a.log",
                 "node -e 'f((a|b) + (c|d) + (e|f) + (g|h) + (i|j) + (k|l) + (m|n) + (o|p) + (q|r))'"]:
     expect(f"bash allow config read: {command}", run_hook("guard-bash.py", {"command": command, "workdir": str(glob_dir)}), 0)
+# The same archives pass from a folder without a secret, and copy one from this folder: the guard judges what they take.
+(glob_dir / "plain/.gitignore").write_text("x\n")
+for command in ["zip -r o.zip . -x '.git/*'", "tar czf x.tgz .[!.]*"]:
+    expect(f"bash allow an archive without a secret: {command}",
+           run_hook("guard-bash.py", {"command": command, "workdir": str(glob_dir / "plain")}), 0)
+    expect(f"bash deny an archive with a secret: {command}",
+           run_hook("guard-bash.py", {"command": command, "workdir": str(glob_dir)}), 2, stderr_has=".env")
 for tool in ["Edit", "Write", "MultiEdit"]:
     expect(f"path deny: {tool} on .git/config", run_hook("guard-path.py", {"file_path": "/repo/.git/config"}, tool_name=tool), 2)
 for path in ["/repo/.git//config", "/repo/.git/./config", "/repo/.GIT/Config"]:
@@ -966,7 +973,7 @@ with tempfile.TemporaryDirectory() as intake_dir:
                     f"cat '{many}' | tail -n +1", f"cat '{many}' | head -n 999999", f"cat '{many}' | echo head",
                     f"cat '{many}' 1>&2 | head -n 80", f"cat < '{many}'", "find . -type f -exec cat {} \\;",
                     "cat *.log", "cat $LOG_FILE"):
-        expect("intake rejects an ineffective limiter", run_hook("guard-bash.py", {"command": command}), 2, stderr_has="bounded-intake.md")
+        expect("intake rejects an ineffective limiter", run_hook("guard-bash.py", {"command": command, "workdir": intake_dir}), 2, stderr_has="bounded-intake.md")
     expect("intake allows small cat", run_hook("guard-bash.py", {"command": f"cat '{small}'"}), 0)
     boundary = intake / "boundary.txt"
     for data in ("line\n" * 400, "x" * 65536):

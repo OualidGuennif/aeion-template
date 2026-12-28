@@ -1,9 +1,12 @@
 # Spec: knowledge/policies/security.md
 """The one list of secret file names that the guards, checks and analyses never open."""
 import fnmatch
+import functools
 import os
 import posixpath
 import re
+import subprocess
+import time
 from pathlib import Path
 
 TEMPLATES = {".env.example", ".env.sample", ".env.template", ".env.dist", "env.example.local"}
@@ -19,7 +22,15 @@ CODE_ENV = re.compile(r".*(process|meta|this|self|ctx|context|deno|bun)\.env")
 # Credential stores whose own name is ordinary (hosts.yml, config.json, config): the folders above it make each one
 # a secret, so it is matched as the end of a path, and an Ansible inventory/hosts.yml or a project's config.json is not.
 STORES = (".config/gh/hosts.yml", ".docker/config.json", ".kube/config")
-BRACES = re.compile(r"\{[^{}]*(,|\.\.)[^{}]*\}")
+# Folders of the home folder that hold secrets whatever their files are called.
+HOME_FOLDERS = (".ssh", ".aws", ".kube", ".gnupg")
+# Files of the home folder that decide what runs at the next login, or who may log in.
+ACCOUNT_FILES = (".bashrc", ".bash_profile", ".bash_login", ".profile", ".zshrc", ".zshenv", ".zprofile", ".zlogin",
+                 ".config/fish/config.fish", ".ssh/authorized_keys", ".ssh/config", ".gitconfig", ".config/git/config")
+# Installed code: it holds sample certificates by the dozen, and no secret of the project.
+INSTALLED = {"node_modules", "site-packages"}
+# One pass: the first comma or .. decides, and only what follows it is read on to the closing brace.
+BRACES = re.compile(r"\{[^{},.]*(?:\.(?!\.)[^{},.]*)*(?:,|\.\.)[^{}]*\}")
 WALK_LIMIT = 10000
 
 
@@ -70,25 +81,52 @@ def joined_stores(words):
     return found
 
 
-def secret_under(directory, follow=False, hidden=True, keep=None):
+def secret_name(path):
+    """The secret a path names by its last part or as a credential store, or ""."""
+    name = posixpath.basename(path.rstrip("/"))
+    return name if is_secret(name) else secret_store(path)
+
+
+real_folder = functools.lru_cache(maxsize=None)(os.path.realpath)
+
+
+def real_path(path):
+    """os.path.realpath, which looks at each folder once however many files it holds."""
+    folder, name = os.path.split(path)
+    path = os.path.join(real_folder(folder), name)
+    return os.path.realpath(path) if name in ("", ".", "..") or os.path.islink(path) else path
+
+
+@functools.lru_cache(maxsize=None)
+def account_paths(home):
+    return {os.path.join(base, name): name for name in ACCOUNT_FILES for base in (home, os.path.realpath(home))}
+
+
+def account_file(path):
+    """The file of the home folder a path names that opens the account, or "". A link in the home folder to a file of a
+    dotfiles project does not make that file one."""
+    names = account_paths(os.path.expanduser("~"))
+    return names.get(os.path.normpath(path)) or names.get(real_path(path), "")
+
+
+def secret_under(directory, follow=False, hidden=True, keep=None, skipped=frozenset(), until=None):
     """The first secret file name under directory, a link judged by its target too, "" when there is none,
     None when it is too large to check. follow walks linked folders, as grep -R does; hidden=False skips
-    dot files and folders, as plain rg does; keep, when given, says which file names are read at all."""
+    dot files and folders, as plain rg does; keep, when given, says which files count, by their path from directory;
+    skipped names the folders that are not entered, and until is the time.monotonic() at which it gives up."""
     seen = 0
     for top, folders, files in os.walk(directory, followlinks=follow):
-        folders[:] = [f for f in folders if f != ".git" and (hidden or not f.startswith("."))]
-        files = [f for f in files if (hidden or not f.startswith(".")) and (keep is None or keep(f))]
+        folders[:] = [f for f in folders if f != ".git" and f not in skipped and (hidden or not f.startswith("."))]
+        files = [f for f in files if hidden or not f.startswith(".")]
         seen += len(folders) + len(files)
-        if seen > WALK_LIMIT:
+        if seen > WALK_LIMIT or until and time.monotonic() > until:
             return None
         for name in files:
             path = os.path.join(top, name)
-            target = os.path.basename(os.path.realpath(path)) if os.path.islink(path) else name
-            if is_secret(name) or is_secret(target):
-                return target
-            store = secret_store(path) or secret_store(os.path.realpath(path))
-            if store:
-                return store
+            target = os.path.realpath(path) if os.path.islink(path) else path
+            found = secret_name(target) or secret_name(path)
+            if found and (keep is None or keep(os.path.relpath(path, directory))):
+                return found
     return ""
 
 
@@ -191,6 +229,96 @@ def glob_may_match(name, pattern):
     Folding narrows a bracket ([!R] to [!r], [B-a] to an empty range), so there every bracket widens to ? first."""
     return fnmatch.fnmatchcase(name, pattern) or fnmatch.fnmatchcase(
         name.casefold(), BRACKET.sub("?", pattern).casefold())
+
+
+def grep_globs(glob):
+    """The globs a Grep glob may reach ripgrep as: whole, split on whitespace, each word split on commas."""
+    words = glob.split()
+    return list(dict.fromkeys(piece for piece in (glob, *words, *(part for word in words for part in word.split(","))) if piece))
+
+
+def rg_patterns(glob):
+    """A ripgrep glob as patterns: a backslash escape is dropped, so \\* is read as * (a wider match); only a leading
+    / or ./ goes, since a leading **/ keeps its meaning, at any depth; a trailing / is read as any entry."""
+    return sorted({re.sub(r"^(\.?/)+", "", shell_pattern(variant).replace("\\", "")).rstrip("/")
+                   for variant in rg_glob_variants(glob)})
+
+
+def parts_match(globs, parts):
+    """Whether glob components match path components; ** takes zero or more."""
+    if not globs:
+        return not parts
+    if globs[0] == "**":
+        return any(parts_match(globs[1:], parts[k:]) for k in range(len(parts) + 1))
+    return bool(parts) and glob_may_match(parts[0], globs[0]) and parts_match(globs[1:], parts[1:])
+
+
+def pattern_reaches(pattern, parts, depth):
+    """Whether a pattern may match a path: one without / the name, one with / the path from the root of the project or
+    from any folder down to the searched one, which is depth folders below it."""
+    if "/" not in pattern:
+        return not pattern or glob_may_match(parts[-1], pattern)
+    globs = [part for part in pattern.split("/") if part]
+    return any(parts_match(globs, parts[k:]) for k in range(depth + 1))
+
+
+def glob_secret(folder, globs, hidden=True, follow=False, until=None, everything=False):
+    """The secret file ripgrep reads under folder because of its globs, "" when there is none, None when it cannot be told.
+
+    A glob goes before .gitignore and before the rule on hidden files, so an ignored .env that one matches is read. The
+    last glob that matches a path decides, and one that starts with ! leaves the path out. Outside a git work tree, or with
+    everything (-u), ripgrep honours no .gitignore."""
+    try:
+        rules = [(glob.startswith("!"), rg_patterns(glob.removeprefix("!"))) for glob in globs]
+    except ValueError:
+        return None
+    wanted = [pattern for out, patterns in rules if not out for pattern in patterns]
+
+    def leaves_out(pattern, name):
+        # An exclusion is trusted only as ripgrep reads it: a name at any depth, in its own case.
+        pattern = pattern.removeprefix("**/")
+        return "/" not in pattern and fnmatch.fnmatchcase(name, pattern)
+
+    def read(parts, depth):
+        for out, patterns in reversed(rules):
+            if any(leaves_out(p, parts[-1]) if out else pattern_reaches(p, parts, depth) for p in patterns):
+                return not out
+        return not wanted
+
+    def under(directory, above, depth):
+        return secret_under(directory, follow, hidden or bool(wanted),
+                            lambda path: read((*above, *path.split("/")), depth), INSTALLED, until)
+
+    home = Path(folder).resolve()
+    top = next((p for p in (home, *home.parents) if (p / ".git").exists()), None)
+    if top is None or everything:
+        return under(folder, (), 0)
+    if not wanted:
+        return ""
+    try:
+        done = subprocess.run(["git", "--no-optional-locks", "-C", str(folder), "-c", "core.fsmonitor=false", "status",
+                               "--porcelain=v1", "-z", "--ignored=matching", "--untracked-files=all", "--no-renames", "--", "."],
+                              capture_output=True, timeout=1)
+    except (OSError, subprocess.SubprocessError):
+        done = None
+    if done is None or done.returncode:
+        # Without git's answer, only a glob that matches no secret name is let through.
+        return None if any(glob_may_match(name, p.rsplit("/", 1)[-1]) for name in EXAMPLES for p in wanted) else ""
+    depth = len(home.relative_to(top).parts)
+    for line in done.stdout.split(b"\0"):
+        path = os.fsdecode(line[3:])
+        parts = tuple(path.rstrip("/").split("/"))
+        # Neither ignored nor hidden: ripgrep reads it with or without the glob.
+        if not (line.startswith(b"!! ") or line.startswith(b"?? ") and any(part.startswith(".") for part in parts)):
+            continue
+        if not path.endswith("/"):
+            if secret_name(path) and read(parts, depth):
+                return secret_name(path)
+        elif parts[-1] not in INSTALLED and read(parts, depth):
+            found = under(top / path, parts, depth)
+            if found != "":
+                return found
+    return ""
 
 
 def named_secrets(pattern):

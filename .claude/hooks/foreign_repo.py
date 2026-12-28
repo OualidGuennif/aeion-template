@@ -15,8 +15,8 @@ from pathlib import Path, PurePosixPath
 from project_files import SKIPPED
 
 MAX_FILES = 50_000
-# Under the guard's own three seconds: a guard that is cut off lets the command run.
-GIT_SECONDS = 2
+# Under the guard's own two seconds, so that it can still answer.
+GIT_SECONDS = 1
 # Names without their version: called() drops it.
 RUNNERS = {"python", "ipython", "node", "npm", "npx", "pnpm", "pnpx", "yarn", "bun", "bunx", "deno", "tsx", "ts-node",
            "pip", "pipx", "uv", "uvx", "poetry", "pdm", "hatch", "pytest", "tox", "nox", "make", "just", "cmake", "cargo",

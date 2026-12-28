@@ -31,6 +31,8 @@ run python3 tools/skills/tests/test_lint.py
 # The hook suite and the adapter suite (tools/agents/tests/test_hooks.py) start as an agent runner starts them,
 # with the factory profile exported: each must clear it itself, so its human-profile cases still pass.
 run env AEION_PROFILE=factory python3 .claude/hooks/test_hooks.py
+# The inverse mirror of the guard: every line of its table, each way to write a command, and what the programs really do.
+run python3 .claude/hooks/test_command_effects.py
 run python3 .claude/hooks/test_token_feedback.py
 run python3 tools/repo-health/tests/test_repo_health.py
 run python3 tools/git-hooks/tests/test_pre_push.py

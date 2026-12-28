@@ -39,6 +39,8 @@ sources:
     title: "tsc-lsp, which names this doc as its spec"
   - resource: ../../tools/isolated_git.py
     title: "isolated_git.py, which names this doc as its spec"
+  - resource: ../../.claude/hooks/test_command_effects.py
+    title: "test_command_effects.py, the inverse mirror of the guard's table"
   - resource: ../../tools/template-tests
     title: "template-tests, which names this doc as its spec"
   - resource: ../../tools/git-hooks/pre-commit
@@ -61,6 +63,7 @@ CI action revisions are pinned to upstream commit SHAs; review upstream changes 
 | Docs and code links | `tools/knowledge/doc-links` (`--diff origin/develop` before a push) | the root |
 | Public docs: every tool path, action and `#section` they name exists | `tools/knowledge/tests/test_public_docs.py` | the root |
 | Odd events: every hook and every agent's adapter answers them, and a forbidden call stays refused | `tools/agents/tests/test_odd_events.py` | the root |
+| What a command does to a secret file: the guard's table against commands a person wrote, every spelling, and the programs themselves | `.claude/hooks/test_command_effects.py` | the root |
 | Comments, file size, caps | `tools/repo-health/repo-health` | the root |
 | Cryptography in a change | `tools/security/crypto-check --diff BASE`: a forbidden algorithm, or a compatibility-only one without its ADR ([crypto policy](../policies/crypto.md); skill `security-scan`) | the root, in git |
 | A repository from another account | `tools/security/repo-check FOLDER`, before any of its code runs ([untrusted repositories](../policies/untrusted-repositories.md)) | the root |
@@ -90,6 +93,16 @@ creates its own, and what needs the template's own clone is skipped where `.aeio
 The pre-push and loops suites set `core.hooksPath` to `/dev/null` in their disposable repositories, so a
 host's global git hooks cannot refuse their pushes; `tools/git-hooks/tests/test_host_hooks.py` runs both
 under a global pre-push that refuses every push.
+
+`.claude/hooks/test_command_effects.py` is the inverse mirror of the
+[guard's table](../policies/security.md#what-a-command-does-to-a-secret-file). It holds commands a person wrote with the
+verdict each must have, and never reads the table for those. It then writes each line of the table in every spelling,
+for each kind of secret, with a harmless twin, and gives a sample to the real hook and to every adapter. Last, it runs
+each installed program on a fake secret in a throwaway folder and compares what happened with what the line says. It is
+red when a dangerous command passes, a harmless one is stopped, a line has no case, or a line disagrees with its
+program. It uses no network and no real home folder, and prints which programs it could not run and why: on Linux the
+macOS ones, for instance. In a project that adopted the template (`.aeion-template` exists), a line that disagrees with
+a program of that machine is printed and does not fail, since only the template can correct its table.
 
 `tools/agents/tests/test_odd_events.py` draws its events from a fixed seed, so a failure repeats, and keeps the
 events that once crashed a hook. A new hook joins its `HOOKS` list; a wider search changes `SEED` and `EVENTS`
