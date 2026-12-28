@@ -64,6 +64,21 @@ def origin(folder):
     return account(git(folder, "config", "--local", "--get", "remote.origin.url") + "/")
 
 
+def shown(name):
+    """An account as the reason prints it: escaped and cut, since the other side chose the text."""
+    return ascii(name)[1:-1][:80]
+
+
+def own_side(root, own):
+    """What this project is compared as, in words: its account, or why it has none."""
+    if own:
+        return f"this project's own account is {shown(own)}"
+    if not toplevel(root):
+        return "this project is a plain folder without git, so it has no account"
+    return ("this project's origin names no account" if git(root, "config", "--local", "--get", "remote.origin.url")
+            else "this project has no origin")
+
+
 def receipt(root, top):
     return Path(root) / ".aeion/repo-check" / (hashlib.sha256(str(top).encode()).hexdigest() + ".json")
 
@@ -140,7 +155,12 @@ def refusal(command, commands, bases, root):
     """Why a person must agree first, or None. `commands` are the simple commands, `bases` the folders they run in."""
     if PIPED.search(command):
         return "it downloads a script and runs it unread; save it to a file and read it first"
-    own, cloned = origin(root), False
+    try:
+        own = origin(root)
+    except FileNotFoundError:
+        # No git on this machine: the project has no account to compare, and another repository still asks below.
+        own = ""
+    cloned = False
     for words in commands:
         name = called(words)
         if name in MANAGERS and any(REMOTE.match(word) and account(word) != own for word in words[1:]):
@@ -152,8 +172,9 @@ def refusal(command, commands, bases, root):
                 return "it clones a repository and runs it in one go; clone, run tools/security/repo-check on it, then run it"
             for top in repositories(words, bases):
                 if top != Path(root).resolve() and origin(top) not in ("", own) and not cleared(root, top):
-                    return (f"it runs code from a repository of {ascii(origin(top))[1:-1][:80]} that was not checked, or "
-                            "changed since; run tools/security/repo-check on its folder first")
+                    return (f"it runs code from a repository of {shown(origin(top))} that was not checked, or changed since, "
+                            f"and {own_side(root, own)}; run tools/security/repo-check on its folder first. After a STOP, a "
+                            "person reads the files it names and runs the command themselves, in their own terminal")
     return None
 
 

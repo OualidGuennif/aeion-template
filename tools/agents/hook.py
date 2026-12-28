@@ -55,6 +55,10 @@ PATCH_HEADER = re.compile(r'\*\*\*\s*(add file|update file|delete file|move to)\
 PATCH_OTHER_HEADER = re.compile(r'\*\*\*\s*[a-z][a-z ]*:', re.I)
 
 
+# How much of a guard's own reason reaches the harness.
+REASON_LENGTH = 1500
+
+
 class GuardRefusal(ValueError):
     """A known guard verdict, safe to return without echoing the input payload."""
 
@@ -173,7 +177,7 @@ def script(root, name, event):
     result = subprocess.run([sys.executable, str(root / '.claude/hooks' / name)], cwd=root,
                             input=json.dumps(event), capture_output=True, text=True, timeout=4)
     if result.returncode == 2:
-        raise GuardRefusal((result.stderr or 'Æion Template check refused this action')[:1500])
+        raise GuardRefusal((result.stderr or 'Æion Template check refused this action')[:REASON_LENGTH])
     if result.returncode:
         raise ValueError('Æion Template checker failed')
     if name == 'session-start.py':
@@ -972,8 +976,13 @@ def handle(root, provider, event):
             if not isinstance(data, dict) or not isinstance(data.get('command'), str) or not data['command'].strip():
                 raise ValueError('the native Bash tool requires a nonempty command string')
             result = script(root, 'guard-bash.py', normalized)
-            if result.get('hookSpecificOutput', {}).get('permissionDecision') == 'ask':
-                return fail(provider, name, 'This command requires an explicit human decision; the adapter does not auto-approve it.')
+            decision = result.get('hookSpecificOutput', {})
+            if decision.get('permissionDecision') == 'ask':
+                refusal = 'This command requires an explicit human decision; the adapter does not auto-approve it.'
+                reason = decision.get('permissionDecisionReason')
+                if isinstance(reason, str) and reason.strip():
+                    refusal += ' ' + reason[:REASON_LENGTH]
+                return fail(provider, name, refusal)
             # An unknown tool routed here may also name a file; that path still meets the path guard.
             for path in edit_paths(event, provider):
                 script(root, 'guard-path.py', {'tool_name': 'Edit', 'tool_input': {**data, 'file_path': path}})

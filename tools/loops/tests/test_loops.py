@@ -10,6 +10,9 @@ import tempfile
 import unittest
 import time
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "tools"))
+import isolated_git  # noqa: E402, F401
+
 ROOT=Path(__file__).resolve().parents[3]
 
 # The read-only allowlist every non-writing job starts from, exactly as loops/orchestrator.sh spells it.

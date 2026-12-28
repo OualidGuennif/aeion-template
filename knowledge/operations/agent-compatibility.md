@@ -56,8 +56,8 @@ sources:
   - resource: ../../.opencode/README.md
     title: "OpenCode integration and its live note"
 generated:
-  by: aeion-template/1.6
-  at: 2026-12-20
+  by: claude-code/opus-5.6
+  at: 2026-12-28
 verified:
   - at: 2026-12-20
     what: "tools/template-tests PASS (97 adapter tests); Codex 500k context window verified live on codex-cli 0.179.0 (475k on gpt-6.3-astra, native clamp elsewhere); Antigravity adaptive 340k/390k (CLI hard gate, Desktop/IDE advisory) and AEI-24 verified"
@@ -174,6 +174,7 @@ with one line naming a missing agent binary and the setup link, exit 1.
   each string at any depth under `include`, `glob`, `globPattern`, `filePattern` or `includePattern`
   (any case, `_`/`-` ignored, plurals too; never `pattern`, the search regex) meets the Grep `glob`
   check ([security](../policies/security.md)); OpenCode's grep filter is `include`.
+- A guard's question to a person cannot pass through the adapter: it is refused, with the guard's own reason (1,500 characters at most).
 - Both adapters enforce supported Bash/path refusals, edit feedback and a verified handover past 450k,
   and an OpenCode or native Pi compaction the checkpoint did not verify still runs and owes that closure after it
   instead of trapping the session at its window; the first compaction without a receipt creates the skeleton to fill.

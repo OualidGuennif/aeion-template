@@ -10,6 +10,16 @@ run() {
   "$@"
 }
 
+# Every suite starts as under a runner that points core.hooksPath at a folder of its own for each git command. The
+# hooks there refuse everything, so a suite that lets the setting reach its throwaway repositories fails.
+hooks=$(mktemp -d)
+trap 'rm -rf "$hooks"' EXIT
+for hook in pre-commit commit-msg pre-push; do
+  printf '#!/bin/sh\necho "the %s hook of the caller reached a fixture" >&2\nexit 1\n' "$hook" >"$hooks/$hook"
+  chmod +x "$hooks/$hook"
+done
+export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=core.hooksPath GIT_CONFIG_VALUE_0="$hooks"
+
 run python3 tools/knowledge/tests/test_doc_links.py
 run python3 tools/knowledge/tests/test_knowledge_check.py
 run python3 tools/knowledge/tests/test_stale.py

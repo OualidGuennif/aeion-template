@@ -12,6 +12,9 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[3] / 'tools'))
+import isolated_git  # noqa: E402, F401
+
 ROOT = Path(__file__).resolve().parents[3]
 loader = importlib.machinery.SourceFileLoader('aeion_adapter_check', str(ROOT / 'tools/agents/adapter-check'))
 spec = importlib.util.spec_from_loader('aeion_adapter_check', loader)

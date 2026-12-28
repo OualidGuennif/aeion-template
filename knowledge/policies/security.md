@@ -4,8 +4,8 @@ title: "Security"
 description: "Secrets, untrusted input, SQL and commands, access boundaries, leaked secrets, production reads, scans and reviews."
 status: stable
 generated:
-  by: aeion-template/1.0
-  at: 2026-10-20T00:00:00Z
+  by: claude-code/opus-5.6
+  at: 2026-12-28
 sources:
   - id: owasp
     resource: https://cheatsheetseries.owasp.org/cheatsheets/Secrets_Management_Cheat_Sheet.html
@@ -80,9 +80,13 @@ Requirements for a change, not claims about what production already satisfies.
   certificate name and is refused. The refusal names the word at fault and the secrets it can reach,
   so a long command needs no guessing.
   A search pattern is text: the pattern of a bare `grep`, `egrep`, `fgrep`, `rg` or `git grep` (its
-  first operand, or each `-e` value) may name a secret when the shell passes it as typed (no glob,
-  `$`, backtick, brace, tilde or backslash, unless quotes surely stay quotes). A file operand, a `-f`
-  pattern file or any other mention is still judged. A recursive search reads every file under its
+  first operand, or each `-e` value) may name a secret when the shell passes it as typed: no glob,
+  `$`, backtick, brace, tilde or backslash outside quotes. Quotes hold them as text when nothing can
+  reopen a quote and every program is a reader as above, a `cd`, or a plain git read (`ls-files`,
+  `ls-tree`, `log`, `diff`, `show`, `status`, and `grep` without `-O`). A backslash is then text between
+  single quotes, and between double quotes unless `$`, a backtick, `"`, a backslash or a newline follows
+  it, so `rg "\.env" docs` passes. A file operand, a `-f` pattern file, a second mention or any other one
+  is still judged. A recursive search reads every file under its
   folders, hidden and gitignored ones too: `grep -r`/`-R`/`-d recurse` (or a unique prefix such as
   `--recur`), `rg` with `-u`, `--no-ignore*` or a ripgrep config, and `ack`/`ag` are refused when a
   folder they search holds a secret file (a link judged by its target; linked folders walked for

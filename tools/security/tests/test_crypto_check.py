@@ -6,9 +6,13 @@ Run with: python3 tools/security/tests/test_crypto_check.py
 """
 import shutil
 import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "tools"))
+import isolated_git  # noqa: E402, F401
 
 TOOL = Path(__file__).resolve().parents[1] / "crypto-check"
 GIT = ("git", "-c", "user.name=t", "-c", "user.email=t@example.invalid")

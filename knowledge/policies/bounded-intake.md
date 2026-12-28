@@ -4,8 +4,8 @@ title: "Bounded tool intake"
 description: "Refuse obvious large dumps before execution; use targeted reads and summary commands."
 status: stable
 generated:
-  by: aeion-template/1.6.2
-  at: 2026-10-29
+  by: claude-code/opus-5.6
+  at: 2026-12-28
 sources:
   - resource: ../../.claude/hooks/guard-path.py
   - resource: ../../.claude/hooks/guard-bash.py
@@ -56,11 +56,17 @@ rendered screens.
 An oversized full read/dump exits 2 with a short alternative. Edit/Write/patch operations retain
 their existing secret guards; editing a large file is not a full read. Known large `cat`, `less`
 and `more` calls, dynamic/glob dumps and `find -exec cat` are refused without a bounded terminal
-pipeline. Use `head -n 80`, `head -c 65536`, `tail -n 80` or a summary such as `wc -l`.
-Keep the bounded pipeline separate from unrelated shell commands. Use `cp` for file copies. The
-refusal names its cause: the file over the limit, a variable or glob path, or a `cat` of a relative path
-after a `cd` (an absolute path is sized whatever the directory; a `cat` of a small literal heredoc names
-no path, so `cd <dir> && cat > file <<'EOF'` is allowed as it is without the `cd`).
+pipeline. Use `head -n 80` (or `-80`, `-n80`), `head -c 65536`, `tail -n 80` or a summary such as `wc -l`.
+Keep the bounded pipeline separate from unrelated shell commands; only one `cd <folder> &&` with a literal
+folder may stand before it, since it prints nothing. Use `cp` for file copies. The refusal names its
+cause: the file over the limit, a variable or glob path, or a `cat` of a relative path after a `cd` or `pushd`
+that may lead anywhere (a relative, variable, `~`, `-`, missing or unreadable target, or over eight folders). After
+a `cd` to a literal absolute folder that exists, a relative path is sized in each folder the shell may be in,
+the earlier ones included, and refused when one of these files is too large. An absolute path is sized whatever
+the directory; a `cat` of a small literal heredoc names no path, so `cd <dir> && cat > file <<'EOF'` is allowed
+as it is without the `cd`. A `cat`, `less` or `more` that a pipe feeds, with no path and no redirected input,
+prints what the command before it prints, and that command is judged by itself (`git diff --stat | cat`);
+behind `xargs`, or alone, it is refused.
 Tests remain runnable; quiet/fail-fast flags and error summaries are guidance in this version.
 The fifth image Read in one Droid epoch is refused with the reason: the budget is spent, each image
 is resent with every call, so check pages with a script that prints the numbers and leave the visual

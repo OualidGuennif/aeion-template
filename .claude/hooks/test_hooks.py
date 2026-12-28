@@ -5,6 +5,7 @@ Run with: python3 .claude/hooks/test_hooks.py
 """
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -18,7 +19,8 @@ for name in [name for name in os.environ if name.startswith("AEION_")]:
     del os.environ[name]
 HOOKS = Path(__file__).resolve().parent
 ROOT = HOOKS.parents[1]
-sys.path.insert(0, str(HOOKS))
+sys.path[:0] = [str(HOOKS), str(ROOT / "tools")]
+import isolated_git  # noqa: E402, F401
 import aeion_settings  # noqa: E402
 RUN = str(abs(hash(tempfile.mkdtemp())))
 failures, passes = [], 0
@@ -48,7 +50,8 @@ for name, event, code in (("guard-bash.py", {}, 2), ("guard-path.py", {}, 2), ("
         failures.append(f"{name} crashed on an odd event: {result.stderr!r}")
 
 # A long command is answered within the three seconds .claude/settings.json gives the guard; past them it is refused.
-for label, command in (("harmless", "echo " + "QUJD" * 32_000 + " | base64 -d > x.bin"), ("push", "git push " * 14_000)):
+for label, command in (("harmless", "echo " + "QUJD" * 32_000 + " | base64 -d > x.bin"), ("push", "git push " * 14_000),
+                       ("quoted", "rg 'x' " + "'\\.a' " * 20_000), ("cd", "cd /usr && " * 6_000 + "ls"), ("piped", "echo x | cat;" * 5_000)):
     start = time.monotonic()
     result = subprocess.run([sys.executable, str(HOOKS / "guard-bash.py")], capture_output=True, text=True, cwd=ROOT,
                             input=json.dumps({"tool_input": {"command": command}}))
@@ -796,6 +799,33 @@ for command in ["grep -r x .", "grep -rn API_KEY .", "grep -R KEY sub", "grep -d
            run_hook("guard-bash.py", {"command": command, "workdir": str(glob_dir)}), 2, stderr_has="git grep")
 expect("bash deny: a search pattern for an environment word points to grep -f",
        run_hook("guard-bash.py", {"command": "grep -rn environ plain", "workdir": str(glob_dir)}), 2, stderr_has="grep -f")
+# A quoted pattern keeps its backslash, so an escaped dot is text too; so is a pattern beside a cd or a plain git read.
+# The last ones need the quoted separator read as text: outside quotes it would end the search command.
+for command in [r'rg -n "\.env" plain', r"rg -n '\.env' plain", r'git ls-files | rg -i "\.env|token"', r'grep -rnE "\.env(\.local)?" plain',
+                r'rg -n "id_rsa|\.pem|\.env" plain', 'rg -n ".env" plain', 'git ls-files | rg -i ".env|token"',
+                'rg -n "id_rsa|.pem|.env" plain', r"git grep -n '\.env' | head -5", r"cd /usr && rg -n '\.env' share/none",
+                r"grep -rn '\.env\|token' plain", r"git -C plain ls-files | grep '\.env'", r"rg -n '(\.env)$|x' plain",
+                r"rg -e '\.env' -e 'a;b|\.pem' plain"]:
+    expect(f"bash allow quoted search pattern: {command}", run_hook("guard-bash.py", {"command": command, "workdir": str(glob_dir)}), 0)
+    if "ask" in run_hook("guard-bash.py", {"command": command, "workdir": str(glob_dir)}).stdout:
+        failures.append(f"guard-bash asks about a search pattern: {command}")
+for command in ["cat .env", r"cat \.env", "rg token .env", "rg -f .env x", r'rg "\.env" .env', r'rg "\.env" plain; cat .env',
+                r'rg "\.env" plain "$(cat .env)"', r'grep x "\.env"', r"rg --pre 'cat' '\.env' x", r"""sh -c 'rg "\.env" .env'""",
+                r"git grep -Ocat '\.env'", r"git grep -nOcat '\.env'", r"git grep --open-files-in-pager=cat '\.env' | head",
+                r'rg "a\"\.env" x', r'rg "a\\" \.env "\.env"', r'rg "\$\.env" x', r'rg "$X\.env" x', r'rg "\.env" x | sh', r'rg \.env x',
+                r"""rg "\.env' x""", r"RIPGREP_CONFIG_PATH=c rg '\.env' x", r"git -c a.b=c ls-files | rg '\.env'", "cat '|' rg .env",
+                r"rg .e* '.e*' sub", r"rg $'\.env' x", r"cd plain && cat ../.env | rg '\.env'"]:
+    expect(f"bash deny a secret that is not only a pattern: {command}",
+           run_hook("guard-bash.py", {"command": command, "workdir": str(glob_dir)}), 2, stderr_has="secret")
+expect("bash ask: a path-qualified search may be any script",
+       run_hook("guard-bash.py", {"command": r'./grep "\.env" x', "workdir": str(glob_dir)}), 0, '"ask"')
+# The refusal's own advice goes through, with the name as a person would type it.
+advice = re.search(r"grep -rn \S*<name>\S* <folder>", run_hook("guard-bash.py", {"command": "cat .env", "workdir": str(glob_dir)}).stderr)
+if not advice:
+    failures.append("guard-bash recommends no search for a secret's name")
+for name in (".env", r"\.env", "id_rsa", ".env*", r"\.env(\.local)?") if advice else ():
+    command = advice[0].replace("<name>", name).replace("<folder>", "plain")
+    expect(f"bash allow the advice of the refusal: {command}", run_hook("guard-bash.py", {"command": command, "workdir": str(glob_dir)}), 0)
 # A link with an ordinary name is judged by its target; grep -R also walks linked folders.
 with tempfile.TemporaryDirectory() as tree:
     tree = Path(tree)
@@ -908,8 +938,18 @@ with tempfile.TemporaryDirectory() as intake_dir:
     expect("intake denies unbounded large-file Grep", run_hook("guard-path.py", {"path": str(many), "pattern": ".", "output_mode": "content"}, tool_name="Grep"), 2)
     for fields in ({"head_limit": 80}, {"limit": 80}, {"output_mode": "count"}, {"output_mode": "files_with_matches"}):
         expect("intake keeps targeted Grep", run_hook("guard-path.py", {"path": str(many), "pattern": "line", **fields}, tool_name="Grep"), 0)
-    for suffix in ("head -n 80", "head -c 65536", "tail -n 80", "wc -l"):
-        expect("intake allows terminal limiter", run_hook("guard-bash.py", {"command": f"cat '{many}' | {suffix}"}), 0)
+    for suffix in ("head -n 80", "head -c 65536", "tail -n 80", "wc -l", "head -80", "tail -400", "head -n80", "tail -c80", "head -c65536"):
+        expect(f"intake allows terminal limiter {suffix}", run_hook("guard-bash.py", {"command": f"cat '{many}' | {suffix}"}), 0)
+        for folder in (intake, "sub"):
+            expect(f"intake allows a limiter {suffix} after one cd",
+                   run_hook("guard-bash.py", {"command": f"cd '{folder}' && cat '{many}' | {suffix}", "workdir": intake_dir}), 0)
+    for suffix in ("tail -n +1", "tail +1", "head -999999", "head -401", "head -0", "head -n -5", "head -n-5", "head -c65537", "head -80 -", "head - 80"):
+        for prefix in ("", f"cd '{intake}' && "):
+            expect(f"intake rejects the limiter {prefix}{suffix}",
+                   run_hook("guard-bash.py", {"command": f"{prefix}cat '{many}' | {suffix}"}), 2, stderr_has="many.log")
+    for prefix in ("cd $D &&", "cd - &&", "cd /usr;", "cd /usr ||", "cd /usr /bin &&", "cd /usr && cd /bin &&", "cd `x` &&"):
+        expect(f"intake counts a limiter only after one literal cd: {prefix}",
+               run_hook("guard-bash.py", {"command": f"{prefix} cat '{many}' | head -n 80"}), 2, stderr_has="many.log")
     for command in (f"head -n 80 '{small}'; cat '{many}'", f"cat '{many}'; head -n 80 '{small}'",
                     f"cat '{many}' | tail -n +1", f"cat '{many}' | head -n 999999", f"cat '{many}' | echo head",
                     f"cat '{many}' 1>&2 | head -n 80", f"cat < '{many}'", "find . -type f -exec cat {} \\;",
@@ -922,12 +962,42 @@ with tempfile.TemporaryDirectory() as intake_dir:
         expect("intake allows exact threshold Read", run_hook("guard-path.py", {"path": str(boundary)}, tool_name="Read"), 0)
         expect("intake allows exact threshold cat", run_hook("guard-bash.py", {"command": f"cat '{boundary}'"}), 0)
     expect("intake respects native Bash workdir", run_hook("guard-bash.py", {"command": "cat many.log", "workdir": intake_dir}), 2)
-    expect("intake refuses unknown cwd after cd", run_hook("guard-bash.py", {"command": f"cd '{intake}'; cat many.log"}), 2, stderr_has="after a cd")
+    expect("intake refuses unknown cwd after cd", run_hook("guard-bash.py", {"command": f"cd '{intake}'; cat many.log"}), 2, stderr_has="over 400 lines")
+    # After a cd to a literal folder that exists, a relative path is sized in each folder the shell may still be in.
+    expect("intake sizes a relative cat after cd", run_hook("guard-bash.py", {"command": f"cd '{intake}' && cat small.txt"}), 0)
+    (intake / "sub").mkdir()
+    (intake / "sub/many.log").write_text("few\n")
+    (intake / "linked").symlink_to("/usr/share")
+    for command, reason in ((f"cd '{intake}/sub' && cat many.log", f"{intake}/many.log\" is over 400 lines"),
+                            (f"(cd '{intake}/sub'); cat many.log", f"{intake}/many.log\" is over 400 lines"),
+                            (f"cd '{intake}/sub' | cat many.log", "over 400 lines"), (f"cd '{intake}/sub' || cat many.log", "over 400 lines"),
+                            (f"cd /usr && cd '{intake}' && cat many.log", "over 400 lines"),
+                            (f"cd '{intake}/linked/..' && cat many.log", "over 400 lines"),
+                            (f"pushd '{intake}' && cat many.log", "over 400 lines"), ("pushd sub && cat small.txt", "after a cd"),
+                            ("cd /usr && pushd sub && cat small.txt", "after a cd"),
+                            ("cd sub && cat many.log", "after a cd"), ("cd $D && cat small.txt", "after a cd"),
+                            ("cd ~ && cat small.txt", "after a cd"), ("cd - && cat small.txt", "after a cd"), ("cd && cat small.txt", "after a cd"),
+                            ("cd /usr /bin && cat small.txt", "after a cd"), (f"cd '{intake}/none' && cat small.txt", "after a cd"),
+                            (f"cd '{small}' && cat small.txt", "after a cd"), (f"cd '{intake}/su'* && cat small.txt", "after a cd"),
+                            (f"cd /usr && cd sub && cat '{small}' small.txt", "after a cd"),
+                            (" && ".join(f"cd /usr/share/../../{name}" for name in os.listdir("/") if os.access(f"/{name}", os.X_OK))
+                             + " && cd - && cat small.txt", "after a cd")):
+        expect(f"intake refuses after cd: {command}", run_hook("guard-bash.py", {"command": command, "workdir": intake_dir}), 2, stderr_has=reason)
+    # A cat a pipe feeds prints what the command before it prints, and that one is judged by itself.
+    for command in ("git diff --stat | cat", "echo x | cat -n", "git log -3 | less", "ls | more", "echo x |& cat", "echo x | cat | cat",
+                    f"cd '{intake}' && ls | cat", "wc -l < small.txt | cat"):
+        expect(f"intake allows a cat fed by a pipe: {command}", run_hook("guard-bash.py", {"command": command, "workdir": intake_dir}), 0)
+    for name in ("cat", "less", "more"):
+        for command in (name, f"{name} < many.log", f"echo x | {name} < many.log", f"echo x | {name} 0<many.log", f"echo x | <many.log {name}",
+                        f"cat many.log | {name}", f"cat < many.log | {name}", f"cat many.log; echo x | {name}", f"echo x || {name}",
+                        f"echo x; {name}", f"echo many.log | xargs {name}", f"echo x | {{ {name}; }} < many.log",
+                        f"echo x | ({name}) < many.log", f"{{ echo x | {name}; {name}; }} < many.log", f"echo $(echo x | {name}) $({name})"):
+            expect(f"intake refuses: {command}", run_hook("guard-bash.py", {"command": command, "workdir": intake_dir}), 2, stderr_has="bounded-intake.md")
     # An absolute path is sized whatever the directory (OpenCode FB-002), captured or not.
     expect("intake sizes an absolute cat after cd", run_hook("guard-bash.py", {"command": f"cd /tmp && cat '{small}'"}), 0)
     expect("intake sizes a captured absolute cat after cd", run_hook("guard-bash.py", {"command": f"cd /tmp && x=$(cat '{small}') && echo $x"}), 0)
     expect("intake refuses a large absolute cat after cd", run_hook("guard-bash.py", {"command": f"cd /tmp && cat '{many}'"}), 2, stderr_has="over 400 lines")
-    expect("intake refuses a mixed relative cat after cd", run_hook("guard-bash.py", {"command": f"cd /tmp && cat '{small}' many.log"}), 2, stderr_has="after a cd")
+    expect("intake refuses a mixed relative cat after cd", run_hook("guard-bash.py", {"command": f"cd '{intake}' && cat '{small}' many.log"}), 2, stderr_has="over 400 lines")
     # A cat that writes a small literal heredoc names no path, so a cd before it changes nothing (Droid, 2026-11-24).
     expect("intake allows a heredoc written by cat after cd", run_hook("guard-bash.py", {"command": f"cd '{intake}' && mkdir -p tmp && cat > tmp/payload.json <<'EOF'\n{{\"a\": 1}}\nEOF"}), 0)
     expect("intake still refuses cat's own standard input after cd", run_hook("guard-bash.py", {"command": f"cd '{intake}' && cat"}), 2, stderr_has="standard input")
@@ -1872,7 +1942,7 @@ shutil.rmtree(parent)
 # session-start: at most 25 lines, and it names the flow mode.
 # The mode is read from the repository's local config, so each run gets a throwaway repository.
 def session_start(mode, global_mode=None, git=True, tasks=1, hooks_path=None, files=None, env=None, after=None, event=None,
-                  version=None):
+                  version=None, start_env=None):
     repo = Path(tempfile.mkdtemp())
     for rel in (".claude/hooks/session-start.py", ".claude/hooks/project_files.py", ".claude/hooks/aeion_settings.py",
                 ".claude/hooks/handovers.py", "tools/repo-health/repo-health"):
@@ -1899,7 +1969,7 @@ def session_start(mode, global_mode=None, git=True, tasks=1, hooks_path=None, fi
     # With a version, the hook believes it runs on that Python, whichever one runs this suite.
     pretend = ["-c", f"import runpy, sys; sys.version_info = {version}; runpy.run_path(sys.argv[1], run_name='__main__')"]
     result = subprocess.run([sys.executable, *(pretend if version else []), str(repo / ".claude/hooks/session-start.py")],
-                            capture_output=True, text=True, cwd=repo, env=git_env, input=json.dumps(event or {}))
+                            capture_output=True, text=True, cwd=repo, env={**git_env, **(start_env or {})}, input=json.dumps(event or {}))
     if after:
         after(repo)
     shutil.rmtree(repo)
@@ -2010,6 +2080,32 @@ expect("session-start names git hooks that are off", session_start("team"), 0,
        "git hooks: off; enable with git config core.hooksPath tools/git-hooks")
 if "git hooks: off" in session_start("team", hooks_path="tools/git-hooks").stdout:
     failures.append("session-start called the repository's own git hooks off")
+# A runner (Droid-Shield) points core.hooksPath at a folder of its own for each command and calls the repository's hooks
+# from it. The start judges what the repository is configured with, in the three ways a command carries the override.
+with tempfile.TemporaryDirectory() as runner:
+    real_git, wrapper, old = shutil.which("git"), Path(runner) / "bin/git", Path(runner) / "old/git"
+    # A git from before --show-scope: the start keeps what it did, and reads the value in force.
+    for script, body in ((wrapper, f'exec "{real_git}" -c core.hooksPath="{runner}" "$@"'),
+                         (old, f'for word; do [ "$word" = --show-scope ] && exit 129; done\nexec "{real_git}" "$@"')):
+        script.parent.mkdir()
+        script.write_text(f"#!/bin/sh\n{body}\n")
+        script.chmod(0o755)
+    counted = {"GIT_CONFIG_COUNT": "1", "GIT_CONFIG_KEY_0": "core.hooksPath", "GIT_CONFIG_VALUE_0": runner}
+    first = {script: {"PATH": f"{script.parent}{os.pathsep}{os.environ['PATH']}"} for script in (wrapper, old)}
+    for label, override in (("no override", {}), ("GIT_CONFIG_COUNT", counted), ("a git wrapper", first[wrapper]), ("an old git", first[old]),
+                            ("GIT_CONFIG_PARAMETERS", {"GIT_CONFIG_PARAMETERS": f"'core.hooksPath'='{runner}'"})):
+        result = session_start("team", hooks_path="tools/git-hooks", start_env=override)
+        expect(f"session-start runs under {label}", result, 0, "Æion Template mode: team")
+        if "git hooks: off" in result.stdout:
+            failures.append(f"session-start called the repository's own git hooks off under {label}")
+        for configured in (None, "/dev/null"):
+            expect(f"session-start names hooks that are off ({configured}) under {label}",
+                   session_start("team", hooks_path=configured, start_env=override), 0, "git hooks: off;")
+    # An override that names the right folder does not make up for hooks the repository never configured.
+    expect("session-start takes no override for the repository's configuration",
+           session_start("team", start_env={**counted, "GIT_CONFIG_VALUE_0": "tools/git-hooks"}), 0, "git hooks: off;")
+    expect("session-start on an old git reads the value in force",
+           session_start("team", hooks_path="tools/git-hooks", start_env={**counted, **first[old]}), 0, "git hooks: off;")
 # The global config cannot switch the mode: only the repository's own config does.
 expect("session-start ignores a global aeion.mode", session_start(None, "team"), 0, "Æion Template mode: local")
 # The owner's settings line: the gate enforces by default, framework mode is off without an address.

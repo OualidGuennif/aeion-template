@@ -5,8 +5,8 @@ description: "tools/agents/template-update: moves an adopted project's template 
 status: stable
 review_after: 2027-01-29
 generated:
-  by: aeion-template/4.0
-  at: 2026-11-12
+  by: claude-code/opus-5.6
+  at: 2026-12-28
 verified:
   - at: 2026-11-12
     what: "tools/agents/tests/test_template_update.py: 41 passed; links and regular-file ancestors refuse before any write, including proposal paths"
@@ -67,6 +67,11 @@ tools/agents/template-update --from-ref v1.8.5 --ref main --root ../app
   `.aeion-template` marker: run it from the template clone. That refusal comes before `--root` is
   checked, since a relative `--root` typed inside a project names a folder that does not exist.
 - `--check` writes nothing; `--force` permits moving to an older template release.
+
+The tool, and `adapter-check` run from the template clone, are that clone's code. When the project's `origin` is another
+account than the template's, or the project has none, the Bash guard asks a person before an agent runs them, and
+`repo-check` cannot clear the clone ([untrusted repositories](../policies/untrusted-repositories.md)). Where the
+harness turns the question into a refusal, the owner runs the command in their own terminal.
 
 ## Outputs
 

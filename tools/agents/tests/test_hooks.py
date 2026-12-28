@@ -13,6 +13,9 @@ import time
 import unittest
 from unittest.mock import patch
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[3] / 'tools'))
+import isolated_git  # noqa: E402, F401
+
 # No AEION_ setting of the caller reaches a hook under test: an agent runner exports AEION_PROFILE=factory to its
 # workers, and the human-profile cases would run as factory. Each test sets the profile it covers.
 for name in [name for name in os.environ if name.startswith('AEION_')]:
@@ -1395,6 +1398,33 @@ class HookTests(unittest.TestCase):
         decision=json.loads(result.stdout)['hookSpecificOutput']
         self.assertEqual(decision['permissionDecision'],'deny')
         self.assertIn('secret',decision['permissionDecisionReason'])
+
+    def test_an_ask_is_refused_with_the_guard_s_reason_on_every_harness(self):
+        # No adapter can put the guard's question to a person, so it refuses; the reason says what a person can do.
+        sentence='This command requires an explicit human decision; the adapter does not auto-approve it.'
+        providers=('devin','antigravity','codex','opencode','pi','dsh','droid','grok')
+
+        def refused(provider,command):
+            event={**self.event,'session_id':f'ask-{provider}','tool_input':{'command':command}}
+            if provider=='antigravity':
+                event={'conversationId':'ask','hook_event_name':'PreToolUse','toolCall':{'name':'run_command','args':{'CommandLine':command}}}
+            answer=hook.handle(self.root,provider,event)
+            if provider in ('devin','antigravity'):
+                self.assertEqual(answer['decision'],'block' if provider=='devin' else 'deny')
+                return answer['reason']
+            self.assertEqual(answer['hookSpecificOutput']['permissionDecision'],'deny',provider)
+            return answer['hookSpecificOutput']['permissionDecisionReason']
+        for provider in providers:
+            self.assertEqual(refused(provider,'ls .env'),sentence+' The command mentions a secret file (.env).',provider)
+        long='word '*2000
+        for given,shown in (({},''),({'permissionDecisionReason':''},''),({'permissionDecisionReason':' \n'},''),
+                            ({'permissionDecisionReason':None},''),({'permissionDecisionReason':['a']},''),
+                            ({'permissionDecisionReason':{'a':1}},''),({'permissionDecisionReason':7},''),
+                            ({'permissionDecisionReason':long},' '+long[:hook.REASON_LENGTH])):
+            answer={'hookSpecificOutput':{'hookEventName':'PreToolUse','permissionDecision':'ask',**given}}
+            (self.root/'.claude/hooks/guard-bash.py').write_text(f'print({json.dumps(answer)!r})\n')
+            for provider in providers:
+                self.assertEqual(refused(provider,'ls'),sentence+shown,(provider,given))
 
     def test_droid_created_files_are_recorded_for_feedback_and_sign_off(self):
         key=hook.key('droid',self.event)

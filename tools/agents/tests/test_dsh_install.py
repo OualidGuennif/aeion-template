@@ -12,6 +12,9 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[3] / 'tools'))
+import isolated_git  # noqa: E402, F401
+
 ROOT = Path(__file__).resolve().parents[3]
 loader = importlib.machinery.SourceFileLoader('aeion_dsh_install', str(ROOT / 'tools/agents/dsh-install'))
 spec = importlib.util.spec_from_loader('aeion_dsh_install', loader)

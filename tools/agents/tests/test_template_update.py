@@ -12,6 +12,9 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[3] / 'tools'))
+import isolated_git  # noqa: E402, F401
+
 ROOT = Path(__file__).resolve().parents[3]
 loader = importlib.machinery.SourceFileLoader('aeion_template_update', str(ROOT / 'tools/agents/template-update'))
 spec = importlib.util.spec_from_loader('aeion_template_update', loader)
@@ -566,6 +569,8 @@ def template_has(ref):
                           capture_output=True).returncode == 0
 
 
+@unittest.skipIf((ROOT / '.aeion-template').exists(), 'this repository adopted the template (.aeion-template), and '
+                 'template-update runs only from the clone of the template')
 @unittest.skipUnless(template_has('v2.1.1') and template_has('HEAD'), 'needs the template history with tag v2.1.1')
 class ReleaseUpdateTests(unittest.TestCase):
     """A project adopted at an earlier release, untouched, updated to this commit: it must commit again
@@ -638,6 +643,24 @@ class ReleaseUpdateTests(unittest.TestCase):
             self.assertTrue((project / 'work/current.md').is_file())
             hook = subprocess.run(['tools/git-hooks/pre-commit'], cwd=project, capture_output=True, text=True)
             self.assertEqual(hook.returncode, 0, hook.stdout + hook.stderr)
+
+
+class AdoptedProjectTests(unittest.TestCase):
+    @unittest.skipUnless(template_has('v2.1.1') and template_has('HEAD'), 'needs the template history with tag v2.1.1')
+    def test_the_release_updates_are_skipped_in_a_project_that_adopted_the_template(self):
+        with tempfile.TemporaryDirectory() as folder:
+            # A clone with its tags: without v2.1.1 the class would be skipped for another reason.
+            clone = Path(folder) / 'project'
+            subprocess.run(['git', 'clone', '-q', '--shared', str(ROOT), str(clone)], check=True, capture_output=True)
+            subprocess.run(['git', 'rev-parse', '--verify', 'v2.1.1^{commit}'], cwd=clone, check=True, capture_output=True)
+            for path in ('tools/isolated_git.py', 'tools/agents/template-update', 'tools/agents/tests/test_template_update.py'):
+                shutil.copyfile(ROOT / path, clone / path)
+            (clone / '.aeion-template').write_text('v2.1.1\n')
+            done = subprocess.run([sys.executable, str(clone / 'tools/agents/tests/test_template_update.py'), '-v', 'ReleaseUpdateTests'],
+                                  capture_output=True, text=True)
+            self.assertEqual(done.returncode, 0, done.stderr)
+            self.assertIn('OK (skipped=2)', done.stderr)
+            self.assertEqual(done.stderr.count('this repository adopted the template (.aeion-template)'), 2, done.stderr)
 
 
 if __name__ == '__main__':
