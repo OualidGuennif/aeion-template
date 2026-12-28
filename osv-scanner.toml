@@ -1,0 +1,38 @@
+# The advisories the dependency scan accepts, each until a date and with its reason; tools/osv/osv-scan refuses an entry
+# without them, and an entry past its date. Today's come from Semgrep, a tool of the CI job sast-scan.
+# Spec: knowledge/policies/security.md
+
+[[IgnoredVulns]]
+id = "GHSA-qx49-fqc8-xw99"
+effectiveUntil = 2027-03-31
+reason = "CI only: semgrep scan starts no MCP server or client. Semgrep pins the version."
+
+[[IgnoredVulns]]
+id = "GHSA-5h93-6whr-6q8j"
+effectiveUntil = 2027-03-31
+reason = "CI only: semgrep scan starts no MCP server or client. Semgrep pins the version."
+
+[[IgnoredVulns]]
+id = "GHSA-84m7-p3x7-pcfv"
+effectiveUntil = 2027-03-31
+reason = "CI only: semgrep scan starts no MCP server or client. Semgrep pins the version."
+
+[[IgnoredVulns]]
+id = "GHSA-rwrf-2pqf-9j8j"
+effectiveUntil = 2027-03-31
+reason = "CI only: semgrep scan starts no MCP server or client. Semgrep pins the version."
+
+[[IgnoredVulns]]
+id = "GHSA-w4fh-qvv9-3v23"
+effectiveUntil = 2027-03-31
+reason = "CI only: semgrep scan starts no MCP server or client. Semgrep pins the version."
+
+[[IgnoredVulns]]
+id = "GHSA-53pm-wgxf-c6qf"
+effectiveUntil = 2027-03-31
+reason = "CI only: a long path can only slow the scan job. Semgrep pins the version."
+
+[[IgnoredVulns]]
+id = "GHSA-5fhc-4v76-7q52"
+effectiveUntil = 2027-03-31
+reason = "CI only: a long path can only slow the scan job. Semgrep pins the version."

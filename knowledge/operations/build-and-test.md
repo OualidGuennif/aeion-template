@@ -43,6 +43,8 @@ sources:
     title: "test_command_effects.py, the inverse mirror of the guard's table"
   - resource: ../../tools/template-tests
     title: "template-tests, which names this doc as its spec"
+  - resource: ../../tools/semgrep/requirements.in
+    title: "requirements.in, which names this doc as its spec"
   - resource: ../../tools/git-hooks/pre-commit
     title: "pre-commit, which names this doc as its spec"
   - resource: ../../tools/knowledge/orphans
@@ -67,7 +69,9 @@ CI action revisions are pinned to upstream commit SHAs; review upstream changes 
 | Comments, file size, caps | `tools/repo-health/repo-health` | the root |
 | Cryptography in a change | `tools/security/crypto-check --diff BASE`: a forbidden algorithm, or a compatibility-only one without its ADR ([crypto policy](../policies/crypto.md); skill `security-scan`) | the root, in git |
 | A repository from another account | `tools/security/repo-check FOLDER`, before any of its code runs ([untrusted repositories](../policies/untrusted-repositories.md)) | the root |
-| The template's own test suites (hooks, tools, evals, push gate, release, context, the crypto and repository checks, the owner's settings, packs, adapters including the OpenCode, Pi and dsh plugins and the Pi RPC bridge, connector drift, the tag-pinned desktop install, loops) | `tools/template-tests` (each suite also runs alone; the script lists them) | root; Node 18+ for the three JavaScript adapter suites, reported NOT RUN without it |
+| The template's own test suites (hooks, tools, evals, push gate, release, context, the crypto and repository checks, the dependency scan's decisions, the owner's settings, packs, adapters including the OpenCode, Pi and dsh plugins and the Pi RPC bridge, connector drift, the tag-pinned desktop install, loops) | `tools/template-tests` (each suite also runs alone; the script lists them) | root; Node 18+ for the three JavaScript adapter suites, reported NOT RUN without it |
+| Known vulnerabilities in the tracked dependency files | `tools/osv/osv-scan`, and `--self-test` for the proof that it refuses an empty scan ([what makes it red](../policies/security.md#scans-and-reviews)) | the root, in git; Linux x86-64 and network |
+| Unsafe code patterns (OWASP Top Ten) | Semgrep, installed as [below](#the-two-scans-on-your-machine) | the root; network |
 | Connector copies | `tools/agents/adapter-check` (`--root` for a project that adopted the template) | the root |
 | Your code | add your build, lint and test commands here, copied from CI | |
 
@@ -77,8 +81,9 @@ A valid knowledge directory with no dated documents still passes `stale`.
 
 The pre-commit (`git config core.hooksPath tools/git-hooks`) runs `knowledge-check`, `doc-links`,
 and `repo-health`. The pre-push refuses a push of `develop` without a recorded `Review: OK`
-and any direct push to `main`. CI runs those three checks, `template-tests` and security scans on pushes to `main` or `develop` and pull requests targeting either; the
-Semgrep container is pinned by digest like the actions.
+and any direct push to `main`. CI runs those three checks, `template-tests` and security scans on pushes to `main` or `develop` and pull requests targeting either.
+OSV-Scanner is pinned by its checksum in `tools/osv/osv-scan`, and Semgrep with all its packages by their hashes in
+`tools/semgrep/requirements.txt`; no scan runs a container image.
 `stale` and `orphans` remain manual checks; CI exercises their fixtures through `template-tests`.
 The suites do not depend on the caller's environment. The hook suite and the adapter suite
 (`tools/agents/tests/test_hooks.py`) clear every `AEION_` variable they inherit, and a test that needs a
@@ -259,6 +264,27 @@ allow it. In the human profile it refuses with exit 2 and one line, and writes n
 itself exits 0 on an `on_demand` event outside the factory, checking and marking nothing. `factory-run`
 and `goldfish-spec` run it, fix its findings until it exits 0, put its output in the report, then
 stop; the Stop hook re-checks at the stop.
+
+## The two scans on your machine
+
+CI runs the same commands. The dependency scan judges what git tracks, staged changes included:
+
+```bash
+tools/osv/osv-scan
+```
+
+Semgrep goes in a throwaway environment outside the project, with Python 3.14:
+
+```bash
+venv=$(mktemp -d)
+python3 -m venv "$venv"
+"$venv/bin/python" -m pip install --require-hashes --no-deps --only-binary :all: -r tools/semgrep/requirements.txt
+PATH="$venv/bin:$PATH" semgrep scan --config p/owasp-top-ten --error
+```
+
+To update Semgrep, change its version in `tools/semgrep/requirements.in`, then run the command at the head of
+`requirements.txt` with `--upgrade` and a date at least 14 days ago. Run the dependency scan next: an entry of
+`osv-scanner.toml` that the new version no longer needs is listed as unused, and goes away.
 
 ## Language servers
 

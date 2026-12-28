@@ -6,6 +6,16 @@ dates them at release time. Spec: knowledge/policies/engineering.md
 
 ## [Unreleased]
 
+- New: The dependency scan now fails when it scans nothing, or when it cannot read a dependency file. Each CI log first
+  shows that it refuses an empty scan. Run it yourself with `tools/osv/osv-scan` (#122)
+- New: A vulnerability without a fix yet can be accepted in `osv-scanner.toml`, with a reason and an end date. The scan
+  prints each one, and fails again from that date (#122)
+- Improved: The code scan installs Semgrep 1.189.0 from PyPI, each package checked by its hash. It needs no container image
+  any more (#122)
+- Improved: After the update, commit a lockfile for each file the dependency scan names. The security policy says what to do
+  when the scanner cannot read yours (#122)
+- Improved: The optional outer loop uses claude-code-action 1.0.298 (#122)
+
 ## [6.3.0] - 2026-12-28
 
 - New: The guard judges what a command does to a secret file, not only its name. A copy or a search of a whole folder that
