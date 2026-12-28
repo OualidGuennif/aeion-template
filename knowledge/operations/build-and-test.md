@@ -101,7 +101,8 @@ for each kind of secret, with a harmless twin, and gives a sample to the real ho
 each installed program on a fake secret in a throwaway folder and compares what happened with what the line says. It is
 red when a dangerous command passes, a harmless one is stopped, a line has no case, or a line disagrees with its
 program. It uses no network and no real home folder, and prints which programs it could not run and why: on Linux the
-macOS ones, for instance.
+macOS ones, for instance. In a project that adopted the template (`.aeion-template` exists), a line that disagrees with
+a program of that machine is printed and does not fail, since only the template can correct its table.
 
 `tools/agents/tests/test_odd_events.py` draws its events from a fixed seed, so a failure repeats, and keeps the
 events that once crashed a hook. A new hook joins its `HOOKS` list; a wider search changes `SEED` and `EVENTS`

@@ -1641,9 +1641,9 @@ RUNS = {
     "csplit": "{p} .env 1", "wc": READ_IT, "grep": ["{p} . .env", "{p} -r . vault", "{p} .env notes.txt"], "ack": "{p} . .env",
     "rg": ["{p} . .env", "{p} -uu . vault", "{p} .env notes.txt"], "jq": ["{p} -R . .env", "{p} .env package.json"], "sed": "{p} p .env",
     "sed -i": "{p} -i.old s/a/b/ .env", "awk": "{p} 1 .env", "perl": "{p} -ne print .env", "perl -i": "{p} -pi -e 1 .env", "python": "{p} .env",
-    "source": ". ./.env", "sh": "{p} .env", "openssl": "{p} enc -base64 -in .env", "gzip": "{p} .env", "gzip -c": "{p} -c .env",
+    "source": ". ./.env", "sh": "{p} ./.env", "openssl": "{p} enc -base64 -in .env", "gzip": "{p} .env", "gzip -c": "{p} -c .env",
     "zstd": "{p} -q -c .env", "tar -c": ["{p} -c -f - .env", "{p} -c -f x.tar vault"], "zip": ["{p} -q x.zip .env", "{p} -q -r x.zip vault"],
-    "7z a": "{p} a x.7z .env", "jar -c": "{p} -c -f x.jar .env", "fd": "{p} .env", "pax -w": "{p} -w -f x.pax .env", "pax -r -w": "{p} -r -w .env safe",
+    "7z a": "{p} a x.7z .env", "jar -c": "{p} -c -0 -M -f x.jar .env", "fd": "{p} .env", "pax -w": "{p} -w -f x.pax .env", "pax -r -w": "{p} -r -w .env safe",
     "python -m=zipfile -c": "{p} -m zipfile -c x.zip .env", "cp": ["{p} .env x.txt", "{p} notes.txt .env", "{p} -R vault copy"], "install": ["{p} .env x.txt", "{p} notes.txt .env"],
     "ln": ["{p} .env x.txt", "{p} -s .env x.txt"], "mv": ["{p} .env x.txt", "{p} notes.txt .env"],
     "rsync": ["{p} .env x.txt", "{p} --ignore-times notes.txt .env", "{p} -a vault copy"], "rsync --delete": "{p} -a --delete safe/ vault",
@@ -1660,7 +1660,8 @@ RUNS = {
 }
 # A program that needs words of its own to show what its line says.
 OWN = {"cmp": "{p} -l .env notes.txt", "join": "{p} .env .env", "diff3": "{p} .env notes.txt notes.txt", "basenc": "{p} --base64 .env",
-       "fgrep": ["{p} KEY .env", "{p} -r KEY vault"], "zgrep": "{p} KEY .env", "zcat": "{p} -f .env", "xzcat": "{p} -f .env", "unlink": READ_IT}
+       "fgrep": ["{p} KEY .env", "{p} -r KEY vault"], "zgrep": "{p} KEY .env", "zcat": "{p} -f .env", "xzcat": "{p} -f .env", "bzcat": "{p} -f .env", "strings": READ_IT, "ag": "{p} -u . .env", "chflags": ["{p} nodump .env", "{p} -R nodump vault"],
+       "unlink": READ_IT}
 NEEDS_MAC = "macOS only"
 NEEDS_NET = "it sends over the network"
 NEEDS_TERMINAL = "an editor, or a program that opens a window: it waits for a person"
@@ -1679,6 +1680,8 @@ UNRUN = {
 # A program of a line that runs which does not run itself, and why.
 LEFT_OUT = {**dict.fromkeys(("look", "most", "zless", "osascript", "swift", "code"), NEEDS_TERMINAL), **dict.fromkeys(("deno", "bun", "tsx", "ts-node"), NEEDS_NET),
             **dict.fromkeys(("yq", "gojq", "compress", "trash", "trash-put", "rmtrash"), "programs of this name differ"),
+            **dict.fromkeys((":", "[[", "cd", "pushd", "popd", "exit", "set", "wait", "type"), "a word of the shell, not a program"),
+            "print": "a word of zsh; a program of this name sends a file to a printer",
             **dict.fromkeys(("gunzip", "bunzip2", "unxz"), "it takes a compressed file"), **dict.fromkeys(("chown", "chgrp"), "it needs another account")}
 
 
@@ -1717,22 +1720,27 @@ def observed(command, marker, base):
             (folder / "tree/.env").write_text(marker + "\n")
         if "checkout" in command:
             (folder / ".env").write_text(marker + " edited\n")
-    for path in folder.rglob("*"):
-        if path.is_file() and ".git" not in path.parts:
-            os.utime(path, (1_600_000_000, 1_600_000_000))
+
+    def dated():
+        # An archive keeps the dates of files and folders, and looking at one changes when it was read.
+        for path in sorted(folder.rglob("*"), reverse=True):
+            if ".git" not in path.parts:
+                os.utime(path, (1_600_000_000, 1_600_000_000))
+    dated()
     secret = folder / ("tree/.env" if "worktree" in command else "vault/.env" if "vault" in command else ".env")
 
     def state():
         if not secret.exists():
             return None
         seen = secret.stat()
-        return secret.read_bytes(), seen.st_mode, seen.st_uid, seen.st_mtime_ns
+        return secret.read_bytes(), seen.st_mode, seen.st_uid, seen.st_mtime_ns, getattr(seen, "st_flags", 0)
 
     def files():
         # git's index holds the dates of the files.
         return {(str(path.relative_to(folder)), path.read_bytes()) for path in folder.rglob("*")
                 if path.is_file() and path != secret and path.name != "index"}
     was, before = state(), files()
+    dated()
     words = shlex.split(command)
     done = run("sh", "-c", command) if words[0] == "." else run(*words)
     now = state()
@@ -1743,7 +1751,8 @@ def observed(command, marker, base):
 
 def really(command, base):
     """The effects seen on the secret, from three runs: two markers of one length, then the second again. What differs
-    between the first two came from the content, unless it differs between the last two as well: a date, or an inode."""
+    between the first two came from the content, unless it differs between the last two as well: a date, or an inode. Then only
+    the marker itself tells, and "unsteady" says that it was not seen: the content may be there, compressed."""
     first, second = ("KEY" + "".join(random.choices("abcdefghijkl", k=12)) for _ in range(2))
     seen = []
     for index, marker in enumerate((first, second, second)):
@@ -1751,7 +1760,7 @@ def really(command, base):
         seen.append(observed(command, marker, base / str(index)))
     (one, fate), (two, _), (again, _) = [((shown.replace(f"/{i}/p".encode(), b""), made), fate) for i, ((shown, made), fate) in enumerate(seen)]
     read = one != two if two == again else second in repr(two)
-    return {effect for effect in ("read" if read else "", fate) if effect}
+    return {effect for effect in ("read" if read else "unsteady" if two != again else "", fate) if effect}
 
 
 EXPECTED = {"read": {"read"}, "run": {"read"}, "write": {"written"}, "into": {"written"}, "delete": {"deleted"}, "move": {"read", "deleted"},
@@ -1862,9 +1871,15 @@ class CommandEffects(unittest.TestCase):
                 return line, command, {"timeout"}
         with ThreadPoolExecutor(WORKERS) as pool:
             rows = list(pool.map(check, todo))
-        wrong = [f"{command!r}: the line says {sorted(said(command) or [])}, the program did {sorted(seen)}" for line, command, seen in rows if said(command) != seen]
+        wrong = [f"{command!r}: the line says {sorted(said(command) or [])}, the program did {sorted(seen)}" for line, command, seen in rows
+                 if said(command) != seen - ({"unsteady"} if "read" not in (said(command) or ()) else set())]
         print(f"reality: {len(rows)} runs of {len({command.split()[0] for _, command in todo})} programs; not run: {'; '.join(sorted(set(skipped)))}")
         self.assertGreater(len(rows), 40)
+        if (ROOT / ".aeion-template").exists():
+            # A project that adopted the template cannot mend a line for the programs of its own machine.
+            for line in wrong:
+                print(f"reality differs on this machine: {line}")
+            return
         self.assertEqual(wrong, [], "\n" + "\n".join(wrong))
 
     def test_the_native_tools_judge_a_glob_and_ask_before_the_files_that_open_the_account(self):
