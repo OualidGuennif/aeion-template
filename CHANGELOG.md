@@ -6,6 +6,8 @@ dates them at release time. Spec: knowledge/policies/engineering.md
 
 ## [Unreleased]
 
+## [6.3.0] - 2026-12-28
+
 - New: The guard judges what a command does to a secret file, not only its name. A copy or a search of a whole folder that
   holds one is refused, and the reason names the file and how to leave it out (#120)
 - New: A command that would change, move or delete a secret file asks a person first, also when it takes the whole folder.
