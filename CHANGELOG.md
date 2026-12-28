@@ -6,6 +6,8 @@ dates them at release time. Spec: knowledge/policies/engineering.md
 
 ## [Unreleased]
 
+## [6.3.1] - 2026-12-28
+
 - New: The dependency scan now fails when it scans nothing, or when it cannot read a dependency file. Each CI log first
   shows that it refuses an empty scan. Run it yourself with `tools/osv/osv-scan` (#122)
 - New: A vulnerability without a fix yet can be accepted in `osv-scanner.toml`, for one named file, with a reason and an
