@@ -6,6 +6,8 @@ dates them at release time. Spec: knowledge/policies/engineering.md
 
 ## [Unreleased]
 
+## [6.2.2] - 2026-12-28
+
 - Fixed: An agent can search for a secret file's name with an escaped dot, such as `rg "\.env" docs`. The guard refused it
   as a read of the file. The file itself stays closed, also in the same command (#118)
 - Fixed: `cd /project && cat README.md`, `git diff --stat | cat` and `head -80` are no longer refused as unbounded output. After
