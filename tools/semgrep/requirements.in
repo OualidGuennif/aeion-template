@@ -1,0 +1,4 @@
+# Semgrep for the CI job sast-scan. The command that compiles this file is at the head of requirements.txt: to update,
+# change the version here and the date there (at least 14 days ago), then check what the dependency scan says.
+# Spec: knowledge/operations/build-and-test.md
+semgrep==1.189.0

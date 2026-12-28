@@ -28,6 +28,10 @@ sources:
     title: "prompt-defense.py, which names this doc as its spec"
   - resource: ../../.gitleaksignore
     title: ".gitleaksignore, which names this doc as its spec"
+  - resource: ../../tools/osv/osv-scan
+    title: "osv-scan, which names this doc as its spec"
+  - resource: ../../osv-scanner.toml
+    title: "osv-scanner.toml, which names this doc as its spec"
 ---
 
 # Security
@@ -297,6 +301,20 @@ credentials. Loops never deploy, restart, migrate data or change a setting.
 - CI runs gitleaks, OSV-Scanner and Semgrep (and Trivy when there are images); a skipped job is
   not a pass; a real finding is never suppressed to get a green run. A verified false positive goes in
   `.gitleaksignore` by its exact fingerprint, with a comment saying what the value is.
+- `tools/osv/osv-scan` reads the dependency files git tracks. It is red when there is none, when OSV-Scanner reads no
+  package in one of them (an empty or broken lockfile, or a kind it does not know, such as `deno.lock`), when a manifest
+  such as `package.json` has no lockfile that covers it, when a line of a requirements file gives no exact version, when a
+  package has a known vulnerability, and when the scanner, its checksum or its answer is not as expected. A kind of file
+  missing from the tables at the head of the program is not seen. CI first runs its `--self-test`, which shows in each log
+  that an empty scan is refused, and that an accepted vulnerability counts for its own file only.
+- When the scan names a file that the scanner does not read, a project commits the same dependencies in a format it reads,
+  or, when its tool offers none, scans that file with that tool in CI and takes the name out of the program's tables.
+- A vulnerability that cannot be fixed yet goes in `osv-scanner.toml` at the root, the only such file: its `id`, the one
+  `file` it is accepted in (the path from the root, as git tracks it), an `effectiveUntil` date at most six months (184 days)
+  away and a `reason`. The same vulnerability in another file stays red: it needs its own entry, with a reason that is true
+  there. The scan prints each entry, names one that matches nothing any more, and is red again from its date. In an adopted
+  project, a new advisory in Semgrep's own packages (`tools/semgrep/requirements.txt`) means: update the template, or add a
+  dated entry with its reason.
 - A pull request touching authentication, infrastructure, CI or secret handling gets
   `/claude-security` on its changes (skill `security-scan`); the outer loop scans the codebase
   weekly.

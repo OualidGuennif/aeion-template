@@ -1,0 +1,286 @@
+#!/usr/bin/env python3
+"""Fixture tests for tools/osv/osv-scan, without network: all it decides around the scanner.
+
+What needs the scanner itself is `tools/osv/osv-scan --self-test`, which CI runs before each scan.
+Run with: python3 tools/osv/tests/test_osv_scan.py
+"""
+import contextlib
+import io
+import json
+import os
+import subprocess
+import sys
+import tempfile
+import unittest
+from datetime import date, timedelta
+from importlib.machinery import SourceFileLoader
+from importlib.util import module_from_spec, spec_from_loader
+from pathlib import Path
+from unittest import mock
+
+ROOT = Path(__file__).resolve().parents[3]
+sys.path.insert(0, str(ROOT / "tools"))
+import isolated_git  # noqa: E402, F401
+
+sys.dont_write_bytecode = True
+LOADER = SourceFileLoader("osv_scan", str(ROOT / "tools/osv/osv-scan"))
+osv = module_from_spec(spec_from_loader("osv_scan", LOADER))
+LOADER.exec_module(osv)
+TODAY = date(2027, 1, 10)
+FLAW = {"ids": ["GHSA-x"], "aliases": ["CVE-1", "GHSA-x"], "max_severity": "7.5"}
+
+
+class Fixture(unittest.TestCase):
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.tree = Path(folder.name).resolve()
+
+    def write(self, files):
+        for path, text in files.items():
+            (self.tree / path).parent.mkdir(parents=True, exist_ok=True)
+            (self.tree / path).write_text(text, encoding="utf-8")
+        return list(files)
+
+    def inventory(self, files):
+        return osv.inventory(self.tree, self.write(files))
+
+    def refusal(self, call, *args):
+        with self.assertRaises(osv.Refusal) as caught:
+            call(*args)
+        return str(caught.exception)
+
+
+class Inventory(Fixture):
+    def test_nothing_to_scan_is_refused(self):
+        configuration = {"README.md": "x", "web/package.json": '{"type": "module"}', "go.mod": "module x\n\ngo 1.25\n",
+                         "pom.xml": "<project/>", "pyproject.toml": "[tool.ruff]\nline-length = 120\n"}
+        for files in ({}, configuration):
+            self.assertIn("no dependency file", self.refusal(self.inventory, files))
+
+    def test_every_kind_of_lockfile_is_scanned_wherever_it_lies(self):
+        files = {"bun.lock": "", "a/deno.lock": "", "b/uv.lock": "", "requirements-dev.txt": "",
+                 "c/dev-requirements.txt": "", "requirements/base.txt": "", "notes.txt": "",
+                 "d/requirements.lock": "", "requirements-dev.lock": "",
+                 "go.mod": "module x\nrequire a.b/c v1.0.0\n", "pom.xml": "<dependency>"}
+        self.assertEqual(sorted(set(files) - {"notes.txt"}), sorted(self.inventory(files)[0]))
+
+    def test_a_manifest_that_names_a_dependency_or_cannot_be_read_counts(self):
+        for name, text in (("package.json", '{"devDependencies": {"a": "1"}}'), ("package.json", "{ broken"),
+                           ("package.json", "[]"), ("pyproject.toml", '[project]\ndependencies = ["a"]\n'),
+                           ("pyproject.toml", "= broken"), ("build.gradle.kts", ""), ("App.csproj", "")):
+            with self.subTest(name=name, text=text):
+                self.assertEqual([name], list(self.inventory({name: text})[1]))
+
+    def test_only_the_packages_of_a_registry_are_looked_up_by_name(self):
+        text = json.dumps({"dependencies": {"a": "^1", "ui": "workspace:*", "old": "npm:@real/b@2", "c": "catalog:",
+                                            "g": "github:x/y"}})
+        self.assertEqual({"a", "@real/b", "c"}, osv.wanted("package.json", text))
+        self.assertIsNone(osv.wanted("package.json", '{"dependencies": {"ui": "workspace:*"}}'))
+
+    def test_a_sibling_of_the_workspace_is_not_looked_up(self):
+        files = {"apps/web/package.json": '{"dependencies": {"@x/ui": "*", "a": "^1"}}',
+                 "packages/ui/package.json": '{"name": "@x/ui"}'}
+        self.assertEqual({"a"}, self.inventory(files)[1]["apps/web/package.json"][1])
+
+    def test_the_git_folder_of_a_hook_is_not_the_one_judged(self):
+        subprocess.run(["git", "init", "-q", str(self.tree)], check=True)
+        with mock.patch.dict(os.environ, {"GIT_DIR": str(self.tree / "elsewhere")}):
+            self.assertEqual(str(self.tree), osv.git(self.tree, "rev-parse", "--show-toplevel").strip())
+
+    def test_a_folder_without_git_is_refused(self):
+        self.assertIn("needs a git repository", self.refusal(osv.git, self.tree, "ls-files"))
+
+
+class Judge(Fixture):
+    def answer(self, code, packages, scanned=("bun.lock",), manifests=None, text=None, errors="", entries=(),
+               version="1"):
+        """packages: {file: [package name, or (name, groups)]}; entries: [(file, id)]."""
+        results = [{"source": {"path": str(self.tree / path)}, "packages": [
+            {"package": {"name": item if isinstance(item, str) else item[0], "version": version},
+             "groups": [] if isinstance(item, str) else item[1]} for item in items]}
+            for path, items in packages.items()]
+        text = json.dumps({"results": results}) if text is None else text
+        entries = [{"file": file, "id": name} for file, name in entries]
+        return osv.judge(code, text, errors, self.tree, list(scanned), manifests or {}, entries)
+
+    def judge(self, *args, **options):
+        return self.answer(*args, **options)[0]
+
+    def test_a_scan_that_read_every_file_passes(self):
+        self.assertEqual([], self.judge(0, {"bun.lock": ["a"]}))
+
+    def test_every_other_exit_code_is_refused_with_its_word(self):
+        for code, word in ((1, "vulnerability"), (127, "failed"), (128, "nothing was scanned"),
+                           (129, "did not answer"), (130, "settings"), (2, "not an answer"), (-9, "not an answer")):
+            with self.subTest(code=code):
+                self.assertIn(word, self.judge(code, {"bun.lock": ["a"]})[0])
+
+    def test_an_answer_that_cannot_be_read_is_refused_at_exit_0_and_1(self):
+        outside = json.dumps({"results": [{"source": {"path": "/elsewhere/bun.lock"}, "packages": []}]})
+        for text in ("", "{", "[]", "null", "{}", '{"results": null}', '{"results": [{}]}', outside):
+            with self.subTest(text=text):
+                for code in (0, 1):
+                    self.assertEqual([f"osv-scanner exit {code}, but its answer is not readable"],
+                                     self.judge(code, {}, text=text))
+
+    def test_a_file_the_scanner_did_not_read_is_named(self):
+        for read in ({"bun.lock": ["a"]}, {"bun.lock": ["a"], "deno.lock": []}):
+            problems = self.judge(0, read, scanned=("bun.lock", "deno.lock"))
+            self.assertEqual(1, len(problems))
+            self.assertIn("deno.lock: the scanner read no package", problems[0])
+
+    def test_a_scan_without_any_package_names_the_files(self):
+        self.assertIn("bun.lock", self.judge(128, {}, text="")[1])
+
+    def test_a_vulnerability_is_named_with_what_to_do(self):
+        problems = self.judge(1, {"bun.lock": [("a", [FLAW])], osv.SEMGREP: [("b", [FLAW])]})
+        self.assertIn("bun.lock: a 1: GHSA-x, CVE-1, severity 7.5: update the package, or add a dated", problems[1])
+        self.assertIn("update the template, or add a dated entry for this file, with its reason", problems[2])
+
+    def test_an_entry_accepts_its_advisory_in_its_own_file_only(self):
+        both = {"bun.lock": [("a", [FLAW])], "app/bun.lock": [("a", [FLAW])]}
+        for name in ("GHSA-x", "CVE-1"):
+            self.assertEqual([], self.judge(1, {"bun.lock": [("a", [FLAW])]}, entries=[("bun.lock", name)]))
+            # Exit 0 with a finding that no entry covers is refused like exit 1.
+            for code, count in ((0, 1), (1, 2)):
+                problems = self.judge(code, both, scanned=both, entries=[("bun.lock", name)])
+                self.assertEqual(count, len(problems))
+                self.assertTrue(problems[-1].startswith("app/bun.lock: a 1: GHSA-x"))
+        entries = [("bun.lock", "GHSA-x"), ("app/bun.lock", "CVE-1")]
+        self.assertEqual([], self.judge(1, both, scanned=both, entries=entries))
+
+    def test_an_entry_for_another_advisory_accepts_nothing(self):
+        self.assertIn("GHSA-x", self.judge(1, {"bun.lock": [("a", [FLAW])]}, entries=[("bun.lock", "GHSA-y")])[1])
+        two = {"bun.lock": [("a", [FLAW, {"ids": ["GHSA-z"], "max_severity": ""}])]}
+        problems = self.judge(1, two, entries=[("bun.lock", "GHSA-x")])
+        self.assertEqual(2, len(problems))
+        self.assertIn("GHSA-z", problems[1])
+
+    def test_exit_1_without_a_finding_is_refused(self):
+        self.assertEqual(["osv-scanner exit 1: but its answer names no vulnerability"],
+                         self.judge(1, {"bun.lock": ["a"]}))
+
+    def test_an_accepted_finding_hides_no_failure(self):
+        accepted = {"packages": {"bun.lock": [("a", [FLAW])]}, "entries": [("bun.lock", "GHSA-x")]}
+        for code in (127, 128, 129, 130, 2, -9):
+            with self.subTest(code=code):
+                self.assertIn(f"exit {code}:", self.judge(code, **accepted)[0])
+        self.assertEqual(["osv-scanner reported a failure: Error: bom.json"],
+                         self.judge(1, errors="Error: bom.json\n", **accepted))
+
+    def test_an_entry_whose_file_is_not_scanned_is_refused(self):
+        # A typo, a folder, a pattern and another spelling of the path are no file of the answer.
+        for file in ("web/bun.lock", ".", "*.lock", "./bun.lock"):
+            with self.subTest(file=file):
+                self.assertIn(f"GHSA-x: {file} is not a file this scan reads",
+                              self.judge(0, {"bun.lock": ["a"]}, entries=[(file, "GHSA-x")])[0])
+        # A file the scanner reads and the tables do not know counts too.
+        self.assertEqual([], self.judge(1, {"bun.lock": ["a"], "bom.json": [("b", [FLAW])]},
+                                        entries=[("bom.json", "GHSA-x")]))
+
+    def test_an_entry_that_matches_nothing_is_reported_and_passes(self):
+        entries = [("bun.lock", "GHSA-x"), ("bun.lock", "GHSA-old")]
+        problems, _, unused = self.answer(1, {"bun.lock": [("a", [FLAW])]}, entries=entries)
+        self.assertEqual(([], ["GHSA-old"]), (problems, [entry["id"] for entry in unused]))
+
+    def test_a_requirements_line_without_a_version_is_named(self):
+        read = {"requirements.txt": ["pyyaml"]}
+        self.assertEqual([], self.judge(0, read, scanned=read))
+        self.assertIn("requirements.txt: pyyaml has no exact version", self.judge(0, read, scanned=read, version="")[0])
+        # A lockfile may hold the project itself, which has none.
+        self.assertEqual([], self.judge(0, {"uv.lock": ["mine"]}, scanned=("uv.lock",), version=""))
+
+    def test_a_manifest_needs_a_lockfile_that_holds_its_packages(self):
+        def manifest(path, *names):
+            return {path: (osv.NPM_LOCKS, set(names))}
+
+        lock = {"bun.lock": ["a"]}
+        self.assertEqual([], self.judge(0, lock, manifests=manifest("apps/web/package.json", "a")))
+        self.assertIn("does not hold b", self.judge(0, lock, manifests=manifest("x/package.json", "b"))[0])
+        self.assertIn("no lockfile covers it", self.judge(0, {"web/bun.lock": ["a"]}, scanned=("web/bun.lock",),
+                                                          manifests=manifest("api/package.json", "a"))[0])
+
+
+class Exceptions(Fixture):
+    ENTRY = '[[IgnoredVulns]]\nid = "GHSA-x"\nfile = "a/uv.lock"\neffectiveUntil = 2027-03-31\nreason = "CI only"\n'
+
+    def read(self, text, path="osv-scanner.toml"):
+        return osv.exceptions(self.tree, self.write({path: text}), TODAY)
+
+    def test_a_complete_entry_is_accepted(self):
+        self.assertEqual([], osv.exceptions(self.tree, [], TODAY))
+        self.assertEqual(["GHSA-x"], [entry["id"] for entry in self.read(self.ENTRY)])
+
+    def test_an_incomplete_or_ended_entry_is_refused(self):
+        bad = "an entry is"
+        for old, new, words in (
+                ('id = "GHSA-x"\n', "", "without id"), ("effectiveUntil = 2027-03-31\n", "", bad),
+                ('file = "a/uv.lock"\n', "", bad), ('"a/uv.lock"', '" "', bad), ('"a/uv.lock"', '["a/uv.lock"]', bad),
+                ('reason = "CI only"\n', "", bad), ("CI only", " ", bad), ("2027-03-31", '"2027-03-31"', bad),
+                ("effectiveUntil", "ignoreUntil", "write effectiveUntil"),
+                ("2027-03-31", "2027-01-09", "ended on 2027-01-09"),
+                ("2027-03-31", "2027-01-10", "ended on 2027-01-10")):
+            with self.subTest(new=new, words=words):
+                self.assertIn(words, self.refusal(self.read, self.ENTRY.replace(old, new)))
+
+    def test_the_end_is_at_most_184_days_away(self):
+        for days, refused in ((184, False), (185, True)):
+            text = self.ENTRY.replace("2027-03-31", str(TODAY + timedelta(days=days)))
+            if refused:
+                self.assertIn("the latest date allowed today is 2027-07-13", self.refusal(self.read, text))
+            else:
+                self.assertEqual(1, len(self.read(text)))
+
+    def test_any_other_way_to_ignore_is_refused(self):
+        for text in ('[[PackageOverrides]]\nname = "a"\nignore = true\n', 'IgnoredVulns = "all"', "IgnoredVulns = [1]"):
+            with self.subTest(text=text):
+                self.assertIn("entries only", self.refusal(self.read, text))
+        self.assertIn("not readable", self.refusal(self.read, "= broken"))
+        self.assertIn("web/osv-scanner.toml", self.refusal(self.read, self.ENTRY, "web/osv-scanner.toml"))
+
+
+class Scan(Fixture):
+    def scan(self, code):
+        """What a scan prints when a stand-in for the scanner answers one clean package and this exit code."""
+        subprocess.run(["git", "init", "-q", str(self.tree)], check=True)
+        self.write({"uv.lock": "", "osv-scanner.toml": Exceptions.ENTRY.replace("a/uv.lock", "uv.lock")})
+        subprocess.run(["git", "-C", str(self.tree), "add", "--all"], check=True)
+        # The stand-in fails when it is given settings that are not empty.
+        with tempfile.TemporaryDirectory() as folder:
+            binary = Path(folder) / "scanner"
+            binary.write_text(f"""#!{sys.executable}
+import json, pathlib, sys
+assert pathlib.Path(sys.argv[sys.argv.index("--config") + 1]).read_bytes() == b"", "settings"
+print(json.dumps({{"results": [{{"source": {{"path": sys.argv[-1] + "/uv.lock"}},
+                                "packages": [{{"package": {{"name": "a", "version": "1"}}}}]}}]}}))
+sys.exit({code})
+""", encoding="utf-8")
+            binary.chmod(0o700)
+            with contextlib.redirect_stdout(io.StringIO()) as said:
+                if code:
+                    self.assertIn(f"exit {code}", self.refusal(osv.scan, self.tree, binary, TODAY))
+                else:
+                    osv.scan(self.tree, binary, TODAY)
+        return said.getvalue()
+
+    def test_the_scanner_never_sees_the_entries_and_an_unused_one_is_printed(self):
+        self.assertIn("unused exception GHSA-x in uv.lock", self.scan(0))
+
+    def test_a_failed_scan_calls_no_entry_unused(self):
+        said = self.scan(127)
+        self.assertIn("exception GHSA-x in uv.lock until", said)
+        self.assertNotIn("unused", said)
+
+
+class Fetch(Fixture):
+    @unittest.skipUnless((os.uname().sysname, os.uname().machine) == ("Linux", "x86_64"), "the scanner is Linux x86-64")
+    def test_other_bytes_than_the_pinned_ones_are_never_written(self):
+        answer = contextlib.closing(io.BytesIO(b"other"))
+        with mock.patch.object(osv.urllib.request, "urlopen", return_value=answer):
+            self.assertIn("wrong checksum", self.refusal(osv.fetch, self.tree))
+        self.assertEqual([], list(self.tree.iterdir()))
+
+
+if __name__ == "__main__":
+    unittest.main()
