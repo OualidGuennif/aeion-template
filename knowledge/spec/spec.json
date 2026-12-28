@@ -2,8 +2,11 @@
   "format": "axiomspec/0.3",
   "profile": "AX-CORE-0.3",
   "release": {
-    "version": "1.0.0",
-    "previous": null,
+    "version": "1.1.0",
+    "previous": {
+      "version": "1.0.0",
+      "spec_sha256": "f49c0b22bfad9bfd8576419b9b6a633cc37f0591f8705225a17804e48ffacbe0"
+    },
     "compatibility": []
   },
   "project": {
@@ -61,7 +64,9 @@
     "REQ-008",
     "REQ-009",
     "REQ-010",
-    "REQ-011"
+    "REQ-011",
+    "REQ-012",
+    "REQ-013"
   ],
   "sources": [
     {
@@ -848,9 +853,145 @@
       }
     },
     {
+      "id": "REQ-012",
+      "kind": "Requirement",
+      "revision": 1,
+      "status": "active",
+      "title": "A command that would change or delete a secret file asks a person first",
+      "owner": "ACTOR-001",
+      "created_by": "ACTOR-002",
+      "source_ids": [
+        "SRC-001"
+      ],
+      "data": {
+        "category": "security",
+        "priority": "must",
+        "risk": "critical",
+        "verification_mode": "executable",
+        "pattern": "event",
+        "conditions": [],
+        "trigger": "a command the guard recognizes would change or delete a secret file, by its name or with the folder that holds it",
+        "feature": null,
+        "subject": "agent guard",
+        "response": "ask a person before the command runs",
+        "weight_minor": 90,
+        "flag_id": null
+      }
+    },
+    {
+      "id": "TEST-024",
+      "kind": "TestCase",
+      "revision": 1,
+      "status": "active",
+      "title": "Commands that change or delete a secret ask, by its name or with its folder",
+      "owner": "ACTOR-001",
+      "created_by": "ACTOR-002",
+      "source_ids": [
+        "SRC-001"
+      ],
+      "data": {
+        "level": "integration",
+        "oracle": "The real guard gets commands a person wrote that change, move or delete a fake secret file, named, matched by a glob, listed by another command or reached with its folder: each one asks.",
+        "state": "implemented",
+        "runner": "unittest",
+        "negative": true,
+        "witness_scenario_ids": [],
+        "flag_states": []
+      }
+    },
+    {
+      "id": "TEST-025",
+      "kind": "TestCase",
+      "revision": 1,
+      "status": "active",
+      "title": "What each program really does to a secret file is what the guard expects",
+      "owner": "ACTOR-001",
+      "created_by": "ACTOR-002",
+      "source_ids": [
+        "SRC-001"
+      ],
+      "data": {
+        "level": "integration",
+        "oracle": "Each installed program of the guard's table really runs on a fake secret in a throwaway folder: what it read, wrote or deleted is what its line in the table says.",
+        "state": "implemented",
+        "runner": "unittest",
+        "negative": true,
+        "witness_scenario_ids": [],
+        "flag_states": []
+      }
+    },
+    {
+      "id": "REQ-013",
+      "kind": "Requirement",
+      "revision": 1,
+      "status": "active",
+      "title": "A command that would read or copy a folder holding a secret file is refused",
+      "owner": "ACTOR-001",
+      "created_by": "ACTOR-002",
+      "source_ids": [
+        "SRC-001"
+      ],
+      "data": {
+        "category": "security",
+        "priority": "must",
+        "risk": "critical",
+        "verification_mode": "executable",
+        "pattern": "event",
+        "conditions": [],
+        "trigger": "a command the guard recognizes would read or copy a folder that holds a secret file",
+        "feature": null,
+        "subject": "agent guard",
+        "response": "refuse the command",
+        "weight_minor": 90,
+        "flag_id": null
+      }
+    },
+    {
+      "id": "TEST-026",
+      "kind": "TestCase",
+      "revision": 1,
+      "status": "active",
+      "title": "Commands that read or copy a secret are refused, by its name or with its folder",
+      "owner": "ACTOR-001",
+      "created_by": "ACTOR-002",
+      "source_ids": [
+        "SRC-001"
+      ],
+      "data": {
+        "level": "integration",
+        "oracle": "The real guard gets commands a person wrote that read, copy, pack or send a fake secret file, or the folder that holds it: each one ends with exit 2 and the reason names the file.",
+        "state": "implemented",
+        "runner": "unittest",
+        "negative": true,
+        "witness_scenario_ids": [],
+        "flag_states": []
+      }
+    },
+    {
+      "id": "TEST-027",
+      "kind": "TestCase",
+      "revision": 1,
+      "status": "active",
+      "title": "Every line of the guard's table refuses, asks or passes, however the command is written",
+      "owner": "ACTOR-001",
+      "created_by": "ACTOR-002",
+      "source_ids": [
+        "SRC-001"
+      ],
+      "data": {
+        "level": "integration",
+        "oracle": "For each line of the table, each kind of secret and each spelling of the command, the verdict is the one of its effect, and the same command on an ordinary file or folder passes.",
+        "state": "implemented",
+        "runner": "unittest",
+        "negative": true,
+        "witness_scenario_ids": [],
+        "flag_states": []
+      }
+    },
+    {
       "id": "COMP-001",
       "kind": "Component",
-      "revision": 1,
+      "revision": 2,
       "status": "active",
       "title": "Agent guard",
       "owner": "ACTOR-001",
@@ -860,7 +1001,7 @@
       ],
       "data": {
         "responsibility": "Judges each command, read and edit of an agent before it runs.",
-        "boundary": ".claude/hooks/guard-bash.py, .claude/hooks/guard-path.py, tools/agents/hook.py"
+        "boundary": ".claude/hooks/guard-bash.py, .claude/hooks/guard-path.py, .claude/hooks/command_effects.py, .claude/hooks/shell_commands.py, tools/agents/hook.py"
       }
     },
     {
@@ -1360,6 +1501,86 @@
       "to": "REQ-011",
       "origin": "declared",
       "rationale": "The files hold the behavior of the rule."
+    },
+    {
+      "id": "EDGE-048",
+      "from": "REQ-012",
+      "relation": "satisfies",
+      "to": "GOAL-001",
+      "origin": "declared",
+      "rationale": "The rule is one part of the goal."
+    },
+    {
+      "id": "EDGE-049",
+      "from": "REQ-013",
+      "relation": "satisfies",
+      "to": "GOAL-001",
+      "origin": "declared",
+      "rationale": "The rule is one part of the goal."
+    },
+    {
+      "id": "EDGE-050",
+      "from": "TEST-024",
+      "relation": "verifies",
+      "to": "REQ-012",
+      "origin": "declared",
+      "rationale": "The observation shows whether the rule holds."
+    },
+    {
+      "id": "EDGE-051",
+      "from": "TEST-025",
+      "relation": "verifies",
+      "to": "REQ-012",
+      "origin": "declared",
+      "rationale": "The observation shows whether the rule holds."
+    },
+    {
+      "id": "EDGE-052",
+      "from": "TEST-026",
+      "relation": "verifies",
+      "to": "REQ-013",
+      "origin": "declared",
+      "rationale": "The observation shows whether the rule holds."
+    },
+    {
+      "id": "EDGE-053",
+      "from": "TEST-027",
+      "relation": "verifies",
+      "to": "REQ-013",
+      "origin": "declared",
+      "rationale": "The observation shows whether the rule holds."
+    },
+    {
+      "id": "EDGE-054",
+      "from": "TEST-027",
+      "relation": "verifies",
+      "to": "REQ-012",
+      "origin": "declared",
+      "rationale": "The observation shows whether the rule holds."
+    },
+    {
+      "id": "EDGE-055",
+      "from": "TEST-025",
+      "relation": "verifies",
+      "to": "REQ-013",
+      "origin": "declared",
+      "rationale": "The observation shows whether the rule holds."
+    },
+    {
+      "id": "EDGE-056",
+      "from": "COMP-001",
+      "relation": "implements",
+      "to": "REQ-012",
+      "origin": "declared",
+      "rationale": "The files hold the behavior of the rule."
+    },
+    {
+      "id": "EDGE-057",
+      "from": "COMP-001",
+      "relation": "implements",
+      "to": "REQ-013",
+      "origin": "declared",
+      "rationale": "The files hold the behavior of the rule."
     }
   ],
   "bindings": [
@@ -1685,6 +1906,60 @@
       "path": "tools/knowledge/doc-links",
       "symbol": null,
       "language": "generic",
+      "expected_resolution": "must_resolve"
+    },
+    {
+      "id": "BIND-038",
+      "kind": "test",
+      "node_id": "TEST-024",
+      "path": ".claude/hooks/test_command_effects.py",
+      "symbol": "test_a_command_that_changes_or_deletes_a_secret_asks_a_person",
+      "language": "python",
+      "expected_resolution": "must_resolve"
+    },
+    {
+      "id": "BIND-039",
+      "kind": "test",
+      "node_id": "TEST-025",
+      "path": ".claude/hooks/test_command_effects.py",
+      "symbol": "test_each_program_does_what_its_line_says",
+      "language": "python",
+      "expected_resolution": "must_resolve"
+    },
+    {
+      "id": "BIND-040",
+      "kind": "test",
+      "node_id": "TEST-026",
+      "path": ".claude/hooks/test_command_effects.py",
+      "symbol": "test_a_command_that_reads_or_copies_a_secret_is_refused",
+      "language": "python",
+      "expected_resolution": "must_resolve"
+    },
+    {
+      "id": "BIND-041",
+      "kind": "test",
+      "node_id": "TEST-027",
+      "path": ".claude/hooks/test_command_effects.py",
+      "symbol": "test_every_line_and_every_spelling_reaches_the_same_verdict",
+      "language": "python",
+      "expected_resolution": "must_resolve"
+    },
+    {
+      "id": "BIND-042",
+      "kind": "code",
+      "node_id": "COMP-001",
+      "path": ".claude/hooks/command_effects.py",
+      "symbol": null,
+      "language": "python",
+      "expected_resolution": "must_resolve"
+    },
+    {
+      "id": "BIND-043",
+      "kind": "code",
+      "node_id": "COMP-001",
+      "path": ".claude/hooks/shell_commands.py",
+      "symbol": null,
+      "language": "python",
       "expected_resolution": "must_resolve"
     }
   ],

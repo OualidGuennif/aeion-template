@@ -14,6 +14,12 @@ sources:
     title: "The shared secret file names"
   - resource: ../../.claude/hooks/guard-bash.py
     title: "guard-bash.py, which names this doc as its spec"
+  - resource: ../../.claude/hooks/command_effects.py
+    title: "command_effects.py, which names this doc as its spec"
+  - resource: ../../.claude/hooks/shell_commands.py
+    title: "shell_commands.py, which names this doc as its spec"
+  - resource: ../../.claude/hooks/test_command_effects.py
+    title: "test_command_effects.py, which names this doc as its spec"
   - resource: ../../.claude/hooks/guard-path.py
     title: "guard-path.py, which names this doc as its spec"
   - resource: ../../.claude/hooks/loop_rules.py
@@ -41,7 +47,8 @@ Requirements for a change, not claims about what production already satisfies.
 - A guard that cannot parse its event or validate its path returns exit 2 without logging the
   input. Policy PreToolUse hooks block on command failure or timeout (Claude Code 2.1.295+), and the shared
   adapter answers a refusal when its own check fails, a damaged transcript or saved state included.
-  Name and path guards are an accidental-read safeguard, not runtime isolation.
+  Both guards answer within two seconds, so a refusal says why. They are a seatbelt, not a barrier
+  ([the limit](#what-a-command-does-to-a-secret-file)).
 - One list names secret files for the guards, doc-links, the context fingerprint and the
   architecture scope: `.claude/hooks/secret_names.py` (dotenv files `.env`, `.env.*`, `.env-*` and
   `*.env`, `env.local`, `.dev.vars`, credential and `auth.json` files, `.git-credentials`,
@@ -64,36 +71,27 @@ Requirements for a change, not claims about what production already satisfies.
   and `rg`) when it matches a secret name and no ordinary file name, so `*`,
   `*.json`, `c*`, `.*` and `.[!.]*` stay allowed. A `[^x]` class is read as the shell reads it, a
   negation like `[!x]`, and a bracket with a POSIX class (`[[:lower:]]`) as one wildcard. A quoted pattern
-  (`grep 'key.*'`) is not judged by name only when quotes surely stay quotes: every program is a
-  reader that runs no shell (`grep`, `rg`, `jq`, `head`, `cat`, ...) and the command has no `$(`,
+  (`grep 'key.*'`) is not judged by name only when quotes surely stay quotes: every program is in the
+  guard's table and runs nothing it is given, and the command has no `$(`,
   `${`, `$'`, backtick, backslash, `#`, `<<`, process substitution, variable assignment or
-  `rg --pre`; anything else (`awk`, `sort`, `env`, `watch`, `sh -c`) fails closed. Every glob is
+  `rg --pre`; anything else (`awk`, `env`, `watch`, `sh -c`) fails closed. Every glob is
   also judged by the files it expands to from the command's directory and each literal directory
   a `cd` or `pushd` moves to. The Grep tool's `glob` filter is refused when it names a secret the
   same way (a negated `!.env` names nothing). Each piece the Grep tool splits it into (whitespace,
   then commas) is checked, and its braces are read as bash and as ripgrep read them, so `*.md,id_rsa`,
-  `{.env}` and `{}.env` are refused too. Outside a git work tree the Grep tool honours no
-  `.gitignore`, so a Grep over a folder (its `path`, or the working folder when it names none) is
+  `{.env}` and `{}.env` are refused too. ripgrep puts a glob before `.gitignore`, and outside a git work
+  tree it honours none: there, and with any glob (the Grep tool's or `rg -g`), a search of a folder is
   refused when a file it would read is a secret, or when the folder holds more than 10,000 entries
-  to check. Its glob is matched as ripgrep matches it, case-sensitively, and also case folded with
+  to check. The glob is matched as ripgrep matches it, case-sensitively, and also case folded with
   every bracket read as one character, so `.[!E]nv` still reaches `.env`. The ordinary-name list is a heuristic: an odd glob such as `*2` matches only a
   certificate name and is refused. The refusal names the word at fault and the secrets it can reach,
   so a long command needs no guessing.
-  A search pattern is text: the pattern of a bare `grep`, `egrep`, `fgrep`, `rg` or `git grep` (its
-  first operand, or each `-e` value) may name a secret when the shell passes it as typed: no glob,
-  `$`, backtick, brace, tilde or backslash outside quotes. Quotes hold them as text when nothing can
-  reopen a quote and every program is a reader as above, a `cd`, or a plain git read (`ls-files`,
-  `ls-tree`, `log`, `diff`, `show`, `status`, and `grep` without `-O`). A backslash is then text between
-  single quotes, and between double quotes unless `$`, a backtick, `"`, a backslash or a newline follows
-  it, so `rg "\.env" docs` passes. A file operand, a `-f` pattern file, a second mention or any other one
-  is still judged. A recursive search reads every file under its
-  folders, hidden and gitignored ones too: `grep -r`/`-R`/`-d recurse` (or a unique prefix such as
-  `--recur`), `rg` with `-u`, `--no-ignore*` or a ripgrep config, and `ack`/`ag` are refused when a
-  folder they search holds a secret file (a link judged by its target; linked folders walked for
-  `grep -R` and `rg -L`) or more than 10,000 entries to check. Inside a git work tree plain `rg` and
-  `git grep` skip ignored files and stay allowed, so `rg` there does read a secret file that is not
-  gitignored; outside one, `rg` honours no `.gitignore` and is judged like a recursive search (dot
-  files only with `--hidden`). `git grep --no-index` and `find -exec grep` are not judged.
+  A search pattern, a message (`git commit -m`, `gh pr create --body`) and what `echo` prints are text,
+  which names no file, when the shell surely passes them as typed (no glob, `$`, backtick, brace, tilde or
+  backslash outside quotes) and nothing later in the line can turn them into a name (`xargs`, `$(…)`, a
+  shell, a program outside the table). A jq filter is text only when it is a path (`.scripts.build`). A script is
+  never text: `awk`, `sed` and an interpreter can open a file. A file operand, a `-f` pattern file or a
+  second mention is still judged.
   One exception, for code: in a heredoc read by an interpreter or git, or written to a file by `cat`
   or `tee`, an identifier's property directly followed by `)`, `]`, `}`, `;` or `,` (a Deno KV
   `entry.key)`) is not a file name. The delimiter must be quoted (`<<'EOF'`), because an unquoted body
@@ -151,7 +149,7 @@ Requirements for a change, not claims about what production already satisfies.
   './.git/*'`), prose with spaces (a commit message) and a heredoc fed to a program are not paths.
   Reading it stays allowed. The path guard also judges a symlink by its target, so a link with an
   ordinary name to `.env` or `.git/config` is refused like the file itself. A text guard sees one call at a time, so
-  a path held in a variable or a symlink, and a script written in one call and run in a later
+  a path held in a variable set outside the command, and a script written in one call and run in a later
   one, are not judged by what they do. CI repeats the checks, so it stays the gate a
   deliberate local bypass cannot pass.
 
@@ -159,6 +157,59 @@ The same PreToolUse hooks also apply [bounded intake](bounded-intake.md) to reco
 reads/dumps. Secret refusals take precedence even when a command has a valid output limiter. A
 small literal heredoc that `cat` writes to a file is sized as text after a `cd` as well; its secret
 checks above are unchanged.
+
+## What a command does to a secret file
+
+A name in a command says little: `rm -rf .` names no secret and deletes `.env`, and `git commit -m "keep .env
+out"` names one and touches nothing. So the guard judges the effect. `.claude/hooks/command_effects.py` holds
+one table of the programs of Linux and macOS, one line each, and `verdict()`, the one function that reads it.
+
+| What the command does to a secret file | Verdict |
+| --- | --- |
+| Its content is read, copied, sent or run, by its name or with the folder that holds it | refused |
+| It is changed, moved or deleted, by its name or with the folder that holds it | a person is asked |
+| It is only named (`ls .env`), or a program loads it itself (`docker compose --env-file .env`) | as any mention: a person is asked, or it is refused when a program that reads files stands in the line |
+| Its name is only text (a message, a search pattern) | passes |
+| The program is not in the table and a secret is named | as any mention |
+| It cannot be told in time, or the folder holds more than 10,000 files | refused for a read, asked for a change or a deletion |
+
+The commands of a line are linked: a pipe, `xargs`, `find -exec`, `$(…)`, `<(…)`, a redirection, a loop, `cd` and a
+variable set in the same line all carry a file from one command to the next. An option that leaves the
+secret out counts (`tar --exclude=.env`, `git clean -e .env`), and so do `find`'s own tests. `git clean`, `git
+stash -a` and `git worktree remove` are judged by the files git would really take. Deleting a folder that a
+build fills again (`node_modules`, `dist`) or one under a temporary folder asks nothing. A copy is looked at
+everywhere but in installed packages (`node_modules`, `site-packages`). Inside a git work tree plain
+`rg` and `git grep` skip ignored files and stay allowed, so they do read a secret file that git does not ignore.
+
+The files of the home folder that open the account or run at its next login (`~/.bashrc`, `~/.profile`, `~/.zshrc`,
+`~/.ssh/authorized_keys`, `~/.ssh/config`, `~/.gitconfig`, ...; `ACCOUNT_FILES` in `secret_names.py`) are no
+secret, and reading them stays allowed. A write, by a command or an edit tool, asks a person. A project of
+dotfiles edits its own copies freely. An adapter that cannot ask turns a question into a refusal that gives its reason.
+
+**To teach the guard a program**, add its line to `TABLE`; the head of the file explains the four columns:
+
+```
+cut | read* | value: -b -c -d -f --bytes --characters --delimiter --fields --output-delimiter |
+```
+
+`cut` reads every operand, these options take a value that is no file, and it never enters a folder. Then add its
+run to `RUNS` in `.claude/hooks/test_command_effects.py`, or to `UNRUN` with the reason it cannot run: without one
+of them that suite fails. The suite writes every line in every spelling, with its harmless twin, and really runs
+the installed programs on a fake secret, so a wrong line turns it red ([build and test](../operations/build-and-test.md)).
+
+**The limit.** The guard reads the text of a command before it runs. It cannot see a name that a program builds
+while it runs, a list of files written by an earlier call, or what an archive or a script will put on the disk.
+It is a seatbelt against an accident and the usual tricks, not a wall against intent. Only a barrier of the
+system closes that: the agent's own sandbox when it hides the file, or a container that does not hold it.
+Neither is on by default here, because it would also keep the app from reading its own `.env`. What was checked
+on one Linux machine:
+
+| Agent | Its own barrier |
+| --- | --- |
+| Codex 0.177.4 | `codex sandbox`: in `read-only` and in `workspace-write` a command still reads a file of the project; `read-only` stops writes |
+| Claude Code 2.1.346 | the program knows a setting `sandbox.filesystem.denyRead`; its effect is not verified |
+| Antigravity 1.6.1 | `agy --help` lists `--sandbox`, "terminal restrictions"; what it hides is not verified |
+| Pi, OpenCode, DeepSeek Harness, Devin, Droid, Grok | not verified |
 
 ## Untrusted input
 

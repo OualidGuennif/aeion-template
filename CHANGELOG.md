@@ -6,6 +6,20 @@ dates them at release time. Spec: knowledge/policies/engineering.md
 
 ## [Unreleased]
 
+- New: The guard judges what a command does to a secret file, not only its name. A copy or a search of a whole folder that
+  holds one is refused, and the reason names the file and how to leave it out (#120)
+- New: A command that would change, move or delete a secret file asks a person first, also when it takes the whole folder.
+  `git clean`, `git stash` and `find` are judged by the files they would really take (#120)
+- New: The guard asks before an agent changes a file that opens your account, such as `~/.bashrc` or `~/.ssh/authorized_keys`.
+  Reading them stays allowed (#120)
+- New: The table of commands is one file, `.claude/hooks/command_effects.py`. Add a program with one line; a test suite checks
+  each line against the program itself (#120)
+- Improved: Everyday commands that only mention a secret file pass, such as a commit message, a pull request text or `echo`.
+  So does a copy that leaves the file out with `--exclude` (#120)
+- Improved: A Grep or `rg` with a glob is checked for the secret files the glob would reach, in every session. A glob such as
+  `*.py` passes as before (#120)
+- Improved: The guards answer within two seconds, and say why when a command is too long to check (#120)
+
 ## [6.2.2] - 2026-12-28
 
 - Fixed: An agent can search for a secret file's name with an escaped dot, such as `rg "\.env" docs`. The guard refused it

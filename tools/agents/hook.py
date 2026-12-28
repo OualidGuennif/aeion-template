@@ -185,6 +185,22 @@ def script(root, name, event):
     return json.loads(result.stdout) if result.stdout.lstrip().startswith('{') else {}
 
 
+def question(answer):
+    """A guard's question to a person, as the refusal that says why: no adapter can put it to one. Empty when there is none."""
+    decision = answer.get('hookSpecificOutput', {})
+    if decision.get('permissionDecision') != 'ask':
+        return ''
+    reason = decision.get('permissionDecisionReason')
+    reason = ' ' + reason[:REASON_LENGTH] if isinstance(reason, str) and reason.strip() else ''
+    return 'This command requires an explicit human decision; the adapter does not auto-approve it.' + reason
+
+
+def path_guard(root, event):
+    asked = question(script(root, 'guard-path.py', event))
+    if asked:
+        raise GuardRefusal(asked)
+
+
 # The tools whose files the doc gate checks before an edit; apply_patch once per file it names.
 GATED_TOOLS = {'Edit', 'MultiEdit', 'Write', 'NotebookEdit', 'apply_patch'}
 
@@ -976,29 +992,25 @@ def handle(root, provider, event):
             if not isinstance(data, dict) or not isinstance(data.get('command'), str) or not data['command'].strip():
                 raise ValueError('the native Bash tool requires a nonempty command string')
             result = script(root, 'guard-bash.py', normalized)
-            decision = result.get('hookSpecificOutput', {})
-            if decision.get('permissionDecision') == 'ask':
-                refusal = 'This command requires an explicit human decision; the adapter does not auto-approve it.'
-                reason = decision.get('permissionDecisionReason')
-                if isinstance(reason, str) and reason.strip():
-                    refusal += ' ' + reason[:REASON_LENGTH]
+            refusal = question(result)
+            if refusal:
                 return fail(provider, name, refusal)
             # An unknown tool routed here may also name a file; that path still meets the path guard.
             for path in edit_paths(event, provider):
-                script(root, 'guard-path.py', {'tool_name': 'Edit', 'tool_input': {**data, 'file_path': path}})
+                path_guard(root, {'tool_name': 'Edit', 'tool_input': {**data, 'file_path': path}})
             remember_before_call(root, normalized, event, provider, measured)
             return alert(result, measured)
         # A file filter under any harness's name picks the files a search reads, so each meets the Grep glob check.
         globs = event.get('antigravity_globs', []) if provider == 'antigravity' else filter_globs(event.get('tool_input'), FILTER_KEY)
         for pattern in globs:
-            script(root, 'guard-path.py', {'tool_name': 'Grep', 'tool_input': {'glob': pattern}})
+            path_guard(root, {'tool_name': 'Grep', 'tool_input': {'glob': pattern}})
         paths = edit_paths(event, provider)
         if not paths and event.get('tool_name') == 'Grep':
-            script(root, 'guard-path.py', normalized)
+            path_guard(root, normalized)
         for path in paths:
             tool = 'Edit' if event.get('tool_name') == 'apply_patch' else event.get('tool_name')
             data = {**event['tool_input'], 'file_path': path}
-            script(root, 'guard-path.py', {'tool_name': tool, 'tool_input': data})
+            path_guard(root, {'tool_name': tool, 'tool_input': data})
             # Each file a patch or an edit touches meets the doc gate, as a native Edit does.
             if tool in GATED_TOOLS:
                 script(root, 'doc-gate.py', {**normalized, 'tool_name': tool,
