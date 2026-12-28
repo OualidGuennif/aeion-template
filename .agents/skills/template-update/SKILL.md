@@ -24,6 +24,10 @@ skill is keeping those three apart, and saying what the release changes for this
 1. **Prepare.** Run the tool from the template checkout with the target fetched (`git fetch --tags`),
    never the project's own copy, which cannot see the new release. Make sure the project's tree is
    committed: a write refuses tracked changes, so the update is one revertible commit.
+   The commands of steps 1, 2, 4 and 6 that start in the checkout run its code. When the guard asks about untrusted
+   code, a person answers. When the harness turns that question into a refusal, give the owner the exact command to
+   run in their own terminal and wait for its output. `repo-check` stops on the template by design, so it
+   clears nothing here; never touch the project's `origin` to silence the question.
 2. **Preview.** Run `tools/agents/template-update --ref <tag> --root <project> --check`. Read:
    - the header's baseline and how it was found. `.aeion-template` and `--from-ref` are facts; an
      `inferred` baseline is a guess. If it is partial (fewer connectors than all match), ask the owner

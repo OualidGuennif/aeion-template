@@ -9,6 +9,9 @@ import tempfile
 import unittest
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "tools"))
+import isolated_git  # noqa: E402, F401
+
 TOOL = Path(__file__).resolve().parents[1] / "repo-health"
 FILES = Path(__file__).resolve().parents[3] / ".claude/hooks/project_files.py"
 

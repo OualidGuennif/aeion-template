@@ -6,9 +6,13 @@ from pathlib import Path
 import re
 import shutil
 import subprocess
+import sys
 import tempfile
 import unittest
 import time
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "tools"))
+import isolated_git  # noqa: E402, F401
 
 ROOT=Path(__file__).resolve().parents[3]
 

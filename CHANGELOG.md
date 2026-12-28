@@ -6,6 +6,19 @@ dates them at release time. Spec: knowledge/policies/engineering.md
 
 ## [Unreleased]
 
+- Fixed: An agent can search for a secret file's name with an escaped dot, such as `rg "\.env" docs`. The guard refused it
+  as a read of the file. The file itself stays closed, also in the same command (#118)
+- Fixed: `cd /project && cat README.md`, `git diff --stat | cat` and `head -80` are no longer refused as unbounded output. After
+  a `cd` to a literal folder, the file is measured in each folder the shell may be in. A large file is still refused (#118)
+- Fixed: When a guard asks for a person's decision, every agent now shows why. Codex, Droid, OpenCode and the others got a
+  refusal without its reason (#118)
+- Fixed: The question about untrusted code names both accounts and says what follows a STOP. The update guide says who runs
+  the commands when the agent may not. On a machine without git, the guard no longer asks about every command (#118)
+- Fixed: The template's own tests pass in a project that adopted it, and in a folder without git. Those that need the
+  template's clone are skipped there, with the reason (#118)
+- Fixed: The session start no longer calls the Git hooks off when a runner such as Droid-Shield overrides them for each
+  command. The test suites ignore such an override too, and a setting that signs every commit or tag (#118)
+
 ## [6.2.1] - 2026-12-28
 
 - Fixed: `tools/release/release` refuses a changelog where a code or HTML block could cut the release notes short. It printed

@@ -5,8 +5,8 @@ description: "Every gate of this repository, where to run it, and the language s
 status: stable
 review_after: 2027-01-29
 generated:
-  by: aeion-template/1.0
-  at: 2026-12-23
+  by: claude-code/opus-5.6
+  at: 2026-12-28
 verified:
   - at: 2026-12-23
     what: "env AEION_PROFILE=factory python3 tools/agents/tests/test_hooks.py: 97 tests, OK (5 failures before the suite cleared the AEION_ variables it inherits) (AEI-94)"
@@ -37,6 +37,8 @@ sources:
     title: "jdtls-launch, which names this doc as its spec"
   - resource: ../../tools/claude-plugins/native-lsp/scripts/tsc-lsp
     title: "tsc-lsp, which names this doc as its spec"
+  - resource: ../../tools/isolated_git.py
+    title: "isolated_git.py, which names this doc as its spec"
   - resource: ../../tools/template-tests
     title: "template-tests, which names this doc as its spec"
   - resource: ../../tools/git-hooks/pre-commit
@@ -80,6 +82,11 @@ The suites do not depend on the caller's environment. The hook suite and the ada
 profile sets it itself; `template-tests` runs both with `AEION_PROFILE=factory` exported, as an agent
 runner starts them. The adapter suite also keeps the hooks' per-session files in a
 temporary folder of its own per run, so another user's files in a shared `/tmp` cannot refuse them.
+Every suite that creates a repository imports `tools/isolated_git.py`, which drops the settings a caller gives git for
+one command (`GIT_CONFIG_COUNT` with its keys and values, `GIT_CONFIG_PARAMETERS`); `template-tests` exports a
+`core.hooksPath` override whose hooks refuse everything, and signatures nobody can make, so a suite that lets them through fails.
+The suites also pass in a project that adopted the template and in a plain folder: a case that needs a repository
+creates its own, and what needs the template's own clone is skipped where `.aeion-template` exists, with a reason that says so.
 The pre-push and loops suites set `core.hooksPath` to `/dev/null` in their disposable repositories, so a
 host's global git hooks cannot refuse their pushes; `tools/git-hooks/tests/test_host_hooks.py` runs both
 under a global pre-push that refuses every push.
@@ -136,7 +143,9 @@ before capture pipes are drained, so ordinary descendants do not keep working af
 The same hook suite tests [bounded intake](../policies/bounded-intake.md), including file/range
 thresholds, misleading limiters and preserved native edit/range fields. SessionStart adds two
 short intake instructions and the flow mode within its existing 25-line cap. In the team flow it
-names git hooks that are off (`core.hooksPath` not `tools/git-hooks`) and team work on `main`; past
+names git hooks that are off and team work on `main`; hooks are on when the repository is configured with
+`core.hooksPath` `tools/git-hooks`, whatever a runner overrides for each command (a git before 2.26 names no scope:
+there, the value in force counts). Past
 six changed paths or listed tasks it lists five and says how many more. It lists the moving tasks and
 counts the `WAITING-OWNER` and `BACKLOG` ones with the oldest one's date. An entry's date is the latest
 one its lines name, today at most, and an entry 30 days old shows it.

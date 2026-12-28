@@ -13,6 +13,9 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "tools"))
+import isolated_git  # noqa: E402, F401
+
 TOOL = Path(__file__).resolve().parents[1] / "release"
 REPO = TOOL.parents[2]
 sys.path.insert(0, str(REPO / ".claude/hooks"))

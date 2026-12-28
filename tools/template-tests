@@ -10,6 +10,18 @@ run() {
   "$@"
 }
 
+# Every suite starts as under a runner that gives git settings of its own for each command: a hooks folder whose hooks
+# refuse everything, and signatures nobody can make. A suite that lets them reach its throwaway repositories fails.
+hooks=$(mktemp -d)
+trap 'rm -rf "$hooks"' EXIT
+for hook in pre-commit commit-msg pre-push; do
+  printf '#!/bin/sh\necho "the %s hook of the caller reached a fixture" >&2\nexit 1\n' "$hook" >"$hooks/$hook"
+  chmod +x "$hooks/$hook"
+done
+export GIT_CONFIG_COUNT=4 GIT_CONFIG_KEY_0=core.hooksPath GIT_CONFIG_VALUE_0="$hooks" \
+  GIT_CONFIG_KEY_1=commit.gpgSign GIT_CONFIG_VALUE_1=true GIT_CONFIG_KEY_2=tag.gpgSign GIT_CONFIG_VALUE_2=true \
+  GIT_CONFIG_KEY_3=gpg.format GIT_CONFIG_VALUE_3=ssh
+
 run python3 tools/knowledge/tests/test_doc_links.py
 run python3 tools/knowledge/tests/test_knowledge_check.py
 run python3 tools/knowledge/tests/test_stale.py

@@ -53,7 +53,8 @@ def directories(command, base):
             target = next((w for w in words[1:] if not w.startswith("-")), "~")
             current = os.path.join(current, os.path.expanduser(target))
             found.append(current)
-    return found
+    # Every word is looked up in each folder: a folder named a thousand times is looked in once.
+    return list(dict.fromkeys(found))
 
 
 GROUP = re.compile(r"([@+?*!]?)\(([^()]*)\)")
@@ -267,18 +268,20 @@ def without_code_accessors(command):
 
 
 def tokens_of(text):
-    return list(split_once(text))
+    return list(split_once(text)[0])
 
 
 # The checks split the same command some thirty times; on a long one that alone passed the hook's three seconds.
 @functools.lru_cache(maxsize=None)
 def split_once(text):
+    """The tokens, and whether they are the shell's words: a quote or an escape left open gives a rough split."""
+    whole = True
     try:
         lexer = shlex.shlex(text, posix=True, punctuation_chars=";&|()<>\n")
         lexer.whitespace, lexer.whitespace_split, lexer.commenters = " \t\r", True, ""
         tokens = list(lexer)
     except ValueError:
-        tokens = re.findall(r"[;&|()<>\n]+|[^\s;&|()<>]+", text)
+        whole, tokens = False, re.findall(r"[;&|()<>\n]+|[^\s;&|()<>]+", text)
     # A parenthesis glued to other punctuation (";)", "))", ");") stands on its own.
     out = []
     for t in tokens:
@@ -286,23 +289,28 @@ def split_once(text):
             out += [p for p in re.split(r"([()])", t) if p]
         else:
             out.append(t)
-    return tuple(out)
+    return tuple(out), whole
 
 
 def simple_commands(command):
-    current, skip_next, outer = [], False, []
+    return (words for words, _, _ in fed_commands(command))
+
+
+def fed_commands(command):
+    """(words, whether a pipe feeds it, whether it redirects its input) for each simple command."""
+    current, piped, reads, skip_next, outer = [], False, False, False, []
     for w in tokens_of(without_inert_heredocs(command.replace("\\\n", " "))):
         chars = set(w)
         # $( ... ) is a command of its own; its value stands in the outer command.
         if w == "(" and current and current[-1].endswith("$") and not skip_next:
             current[-1] = current[-1] + "(...)"
-            outer.append(current)
-            current = []
+            outer.append((current, piped, reads))
+            current, piped, reads = [], False, False
             continue
         if outer and w[:1] == ")" and chars <= SEPARATOR_CHARS | REDIRECT_CHARS:
             while w[:1] == ")" and outer:
-                yield current
-                current = outer.pop()
+                yield current, piped, reads
+                current, piped, reads = outer.pop()
                 w = w[1:]
             if not w:
                 continue
@@ -310,18 +318,18 @@ def simple_commands(command):
         if skip_next:
             skip_next = False
         elif w and chars <= SEPARATOR_CHARS | REDIRECT_CHARS and chars & SEPARATOR_CHARS - {"&"}:
-            yield current
-            current = []
+            yield current, piped, reads or "<" in w
+            current, piped, reads = [], w.rstrip("\n") in ("|", "|&"), False
         elif w and chars <= REDIRECT_CHARS and chars & {"<", ">"}:
-            skip_next = True
+            skip_next, reads = True, reads or "<" in w
             if current and current[-1].isdigit():
                 current.pop()
         elif w and chars <= {"&"}:
-            yield current
-            current = []
+            yield current, piped, reads
+            current, piped, reads = [], False, False
         else:
             current.append(w)
-    yield current
+    yield current, piped, reads
     yield from reversed(outer)
 
 
@@ -836,8 +844,16 @@ def refuses(check, command):
         return True
 
 
+# What the shell may expand in a word; without any of it, the target of a cd is the word itself.
+EXPANDED = re.compile(r"[$`*?\[{]")
+LIMIT = re.compile(r"-(?:([nc]) ?)?([0-9]{1,6})")
+
+
 def bounded_pipeline(command):
     words = tokens_of(command)
+    # `cd <folder> &&` prints nothing, so the limiter of the one pipeline after it bounds the whole command.
+    if words[:1] == ["cd"] and words[2:3] == ["&&"] and not (words[1].startswith("-") or EXPANDED.search(words[1])):
+        words = words[3:]
     if "|" not in words or any(w != "|" and set(w) <= SEPARATOR_CHARS | REDIRECT_CHARS for w in words):
         return False
     last = words[len(words) - 1 - words[::-1].index("|") + 1:]
@@ -847,9 +863,8 @@ def bounded_pipeline(command):
         return False
     if len(last) == 1:
         return True
-    if len(last) != 3 or last[1] not in {"-n", "-c"} or not re.fullmatch(r"[0-9]{1,6}", last[2]):
-        return False
-    return 0 < int(last[2]) <= (MAX_INTAKE_LINES if last[1] == "-n" else MAX_INTAKE_BYTES)
+    limit = LIMIT.fullmatch(" ".join(last[1:]))
+    return bool(limit) and 0 < int(limit[2]) <= (MAX_INTAKE_BYTES if limit[1] == "c" else MAX_INTAKE_LINES)
 
 
 QUOTED_GLOB = str.maketrans("*?[", "\x01\x02\x03")
@@ -857,21 +872,52 @@ QUOTED_GLOB = str.maketrans("*?[", "\x01\x02\x03")
 QUOTE_SAFE = {"grep", "egrep", "fgrep", "rg", "jq", "head", "tail", "wc", "uniq", "cut", "tr", "ls", "cat", "echo"}
 
 
-def quotes_inert(command):
-    """Whether the shell keeps quoted text literal: no substitution, escape, comment, ANSI-C quote or
-    here-string can reopen a quote, and every program is a known reader that runs no shell (an
-    unknown one, like env or awk's system(), might; watch runs its words with sh -c, rg with --pre).
-    An assignment can configure a reader to run one (RIPGREP_CONFIG_PATH holding --pre)."""
-    if re.search(r"\$[({']|`|\\|#|<<|[<>]\(|--pre", command):
-        return False
+def runs_readers(command, also=lambda run: False):
+    """Whether every program is a known reader that runs no shell, or one that `also` accepts."""
     for words in simple_commands(command):
         run = program(words)
         if any(re.match(r"[A-Za-z_]\w*=", w) for w in words) or "watch" in (PurePosixPath(w).name for w in words):
             return False
         # A bare name only: ./grep may be any script; a configured rg may run --pre.
-        if not run or run[0] not in QUOTE_SAFE or run[0] == "rg" and os.environ.get("RIPGREP_CONFIG_PATH"):
+        if not run or run[0] not in QUOTE_SAFE and not also(run) or run[0] == "rg" and os.environ.get("RIPGREP_CONFIG_PATH"):
             return False
     return True
+
+
+def quotes_inert(command):
+    """Whether the shell keeps quoted text literal: no substitution, escape, comment, ANSI-C quote or
+    here-string can reopen a quote, and every program is a known reader that runs no shell (an
+    unknown one, like env or awk's system(), might; watch runs its words with sh -c, rg with --pre).
+    An assignment can configure a reader to run one (RIPGREP_CONFIG_PATH holding --pre)."""
+    return not re.search(r"\$[({']|`|\\|#|<<|[<>]\(|--pre", command) and runs_readers(command)
+
+
+# A quoted span without an escape: a backslash is text between single quotes, and between double quotes unless
+# $, `, ", another backslash or a newline follows it.
+SPAN = re.compile(r"'[^']*'|\"(?:[^\"\\]|\\[^$`\"\\\n])*\"")
+# What the shell or this guard acts on outside quotes. Between double quotes a $ still expands before a name.
+SPECIAL = re.compile(r"[#*?\[{~`\\;&|()<>\n$]")
+SPECIAL_IN_DOUBLE = re.compile(r"[#*?\[{~`\\;&|()<>\n]|\$(?![\w@*#?$!\[-])")
+GIT_READS = {"diff", "grep", "log", "ls-files", "ls-tree", "show", "status"}
+
+
+def moves_or_lists(run):
+    """Whether a command is a cd or a plain git read, which run and open nothing a search pattern says: no
+    configuration given to git, and no pager for git grep to open files in (-O)."""
+    rest = run[3:] if run[1:2] == ["-C"] else run[1:]
+    return run[0] == "cd" or run[0] == "git" and rest[:1] != [] and rest[0] in GIT_READS and not any(
+        re.match(r"--op|-\w*O", word) for word in rest[1:])
+
+
+def with_text_marked(command):
+    """The command with each special character that quotes hold as text moved to a private code point, so that what
+    is still special is what the shell acts on; unchanged when a quote may be reopened or a program may run the text."""
+    if not re.search(r"['\"]", command) or re.search(r"\$[({]|--pre|[\ue000-\ue07f]", command) or re.search(
+            r"['\"\\#]|\$\0|[<>]\(", SPAN.sub("\0", command)):
+        return command
+    marked = SPAN.sub(lambda span: (SPECIAL if span[0][0] == "'" else SPECIAL_IN_DOUBLE).sub(
+        lambda char: chr(0xE000 + ord(char[0])), span[0]), command)
+    return marked if runs_readers(marked, moves_or_lists) else command
 
 
 # The options of grep, rg and git grep that take a value, so a value is never taken for the pattern.
@@ -939,24 +985,23 @@ def search_parts(words):
 def search_patterns(command):
     """The patterns that a bare grep, rg or git grep reads as text and never opens: only words the shell
     passes as typed, with no glob, expansion or escape unless quotes surely stay quotes."""
-    if re.search(r"`|<<", command):
+    if re.search(r"`|<<", command) or not split_once(command)[1]:
         return []
-    inert = quotes_inert(command)
     found = []
-    for words in simple_commands(command):
+    for words in simple_commands(with_text_marked(command)):
         words = program(words)
         parts = search_parts(words)
         # A path-qualified program (./grep) may be any script.
         if parts and words[0] == parts[0]:
-            found += [p for p in parts[1] if not re.search(r"[*?\[{~$`\\]", p)
-                      or inert and (f"'{p}'" in command or f'"{p}"' in command)]
+            found += [re.sub("[\ue000-\ue07f]", lambda char: chr(ord(char[0]) - 0xE000), p)
+                      for p in parts[1] if not re.search(r"[*?\[{~$`\\]|^#", p)]
     return found
 
 
 def without_patterns(tokens, patterns, split, aligned=None):
-    """The tokens, and a list aligned with them, less one occurrence of each piece of each pattern."""
+    """The tokens, and a list aligned with them, less one occurrence of each piece that split makes of each pattern."""
     tokens, aligned = list(tokens), list(tokens if aligned is None else aligned)
-    for piece in (p for pattern in patterns for p in re.split(split, pattern) if p):
+    for piece in (p for pattern in patterns for p in split(pattern) if p):
         if piece in tokens:
             index = tokens.index(piece)
             del tokens[index], aligned[index]
@@ -1012,20 +1057,40 @@ def recursive_secret_read(command, bases):
     return ""
 
 
-def intake_dump(command, base, changed_directory=False):
+# Each relative path is sized in each folder, so a command that moves through many is refused, not cut off.
+MAX_FOLDERS = 8
+
+
+def moved_to(words):
+    """The folders a cd or a pushd surely moves to: the one literal, absolute, readable folder it names, as the shell reads its
+    path (`link/..` is dropped first) and as the system does; none when that is not sure."""
+    target = words[1] if len(words) == 2 else ""
+    if not target.startswith("/") or EXPANDED.search(target) or not os.path.isdir(target) \
+            or not os.access(target, os.R_OK | os.X_OK):
+        return []
+    return [Path(os.path.normpath(target)), Path(target)]
+
+
+def intake_dump(command, folders, known=True):
     """Why the command dumps a file it cannot size, or "" when it does not; the reason names the cause,
-    so a refusal for a variable path or a cd does not read like a missing limiter."""
+    so a refusal for a variable path or a cd does not read like a missing limiter. `folders` are those the shell
+    may be in, as a cd may fail or run in a subshell; `known` is false once a cd may lead somewhere else."""
     if bounded_pipeline(command):
         return ""
-    for words in simple_commands(command):
-        words = program(words)
+    commands, folders = list(fed_commands(command)), list(folders)
+    # The redirection of a group stands after it (`{ x | cat; } < f`), so it counts for every command before it.
+    last_input = max((i for i, (_, _, reads) in enumerate(commands) if reads), default=-1)
+    for index, (given, piped, _) in enumerate(commands):
+        words = program(given)
         if not words:
             continue
         name = PurePosixPath(words[0]).name
-        if name == "cd":
-            changed_directory = True
+        if name in ("cd", "pushd"):
+            moved = moved_to(words)
+            folders += [folder for folder in dict.fromkeys(moved) if folder not in folders]
+            known = known and moved != [] and len(folders) <= MAX_FOLDERS
         if name == "<script>":
-            reason = intake_dump(words[1], base, changed_directory)
+            reason = intake_dump(words[1], folders, known)
             if reason:
                 return reason
             continue
@@ -1036,33 +1101,47 @@ def intake_dump(command, base, changed_directory=False):
         paths = [w for w in words[1:] if not w.startswith("-")]
         # An absolute path names the same file whatever the directory, so only a relative one needs the cwd; a cat
         # of its standard input (a heredoc written to a file) names no path, so a cd changes nothing for it.
-        if changed_directory and any(not PurePosixPath(p).is_absolute() for p in paths):
+        relative = any(not PurePosixPath(p).is_absolute() for p in paths)
+        if relative and not known:
             return f"cannot size {name} after a cd (the path depends on the new directory); use head -n 80 <path>"
         if not paths:
+            # It prints what the command before the pipe prints, judged by itself. Not behind a wrapper: xargs reads names.
+            if piped and index > last_input and words == given:
+                continue
             # Small literal heredocs construct prompt/body text; unknown stdin is not sized.
             if HEREDOC.search(command) and len(command.encode()) <= MAX_INTAKE_BYTES and len(command.splitlines()) <= MAX_INTAKE_LINES:
                 continue
             return f"cannot size {name}'s standard input"
-        total, lines = 0, 0
-        for raw in paths:
-            path = Path(raw)
-            path = path if path.is_absolute() else base / path
-            if not path.exists():
-                if any(char in raw for char in "$*?["):
-                    return f'cannot size "{raw}" (a variable or glob path); use head -n 80 or a literal path'
-                continue
-            if not path.is_file():
-                return f'"{raw}" is not a regular file'
-            if total + path.stat().st_size > MAX_INTAKE_BYTES:
-                return f'"{raw}" is over {MAX_INTAKE_BYTES} bytes'
-            with path.open("rb") as stream:
-                data = stream.read(MAX_INTAKE_BYTES - total + 1)
-            total += len(data)
-            if total > MAX_INTAKE_BYTES:
-                return f'"{raw}" is over {MAX_INTAKE_BYTES} bytes'
-            lines += data.count(b"\n") + bool(data and not data.endswith(b"\n"))
-            if lines > MAX_INTAKE_LINES:
-                return f'"{raw}" is over {MAX_INTAKE_LINES} lines'
+        for folder in folders if relative else folders[:1]:
+            reason = oversized(paths, folder, len(folders) > 1)
+            if reason:
+                return reason
+    return ""
+
+
+def oversized(paths, folder, moved):
+    """Why files read from this folder are too much to print, or ""; once the shell moved, the reason names the whole path."""
+    total, lines = 0, 0
+    for raw in paths:
+        path = Path(raw)
+        path = path if path.is_absolute() else folder / path
+        shown = path if moved else raw
+        if not path.exists():
+            if any(char in raw for char in "$*?["):
+                return f'cannot size "{raw}" (a variable or glob path); use head -n 80 or a literal path'
+            continue
+        if not path.is_file():
+            return f'"{shown}" is not a regular file'
+        if total + path.stat().st_size > MAX_INTAKE_BYTES:
+            return f'"{shown}" is over {MAX_INTAKE_BYTES} bytes'
+        with path.open("rb") as stream:
+            data = stream.read(MAX_INTAKE_BYTES - total + 1)
+        total += len(data)
+        if total > MAX_INTAKE_BYTES:
+            return f'"{shown}" is over {MAX_INTAKE_BYTES} bytes'
+        lines += data.count(b"\n") + bool(data and not data.endswith(b"\n"))
+        if lines > MAX_INTAKE_LINES:
+            return f'"{shown}" is over {MAX_INTAKE_LINES} lines'
     return ""
 
 
@@ -1088,8 +1167,8 @@ try:
     unquoted_globs = [any(char in t for char in "*?[") for t in marked]
     # A search pattern is text the program matches, never a file it opens.
     patterns = search_patterns(command)
-    secret_tokens = without_patterns(secret_tokens, patterns, TOKEN_SPLIT)[0]
-    shell_tokens, unquoted_globs = without_patterns(shell_tokens, patterns, SHELL_SPLIT, unquoted_globs)
+    secret_tokens = without_patterns(secret_tokens, patterns, re.compile(TOKEN_SPLIT).split)[0]
+    shell_tokens, unquoted_globs = without_patterns(shell_tokens, patterns, shell_words, unquoted_globs)
     bases = directories(command, workdir if isinstance(workdir, str) else ".")
     secrets, culprits = mentioned_secrets(secret_tokens, shell_tokens, bases, unquoted_globs)
 except (OSError, ValueError, RecursionError):
@@ -1112,7 +1191,7 @@ if secrets:
     if READERS & set(tokens):
         named = ", ".join(f"`{word}`" for word in culprits)
         deny(f"it reads a secret file: {named} can name {', '.join(secrets)}. Secrets are never read or printed "
-             "(to find where a name is mentioned, make it the search pattern: grep -rn <name> <folder>; to size or "
+             "(to find where a name is mentioned, make it the search pattern: grep -rn '<name>' <folder>; to size or "
              "list hidden folders, name them instead of a glob).")
     ask(f"The command mentions a secret file ({', '.join(secrets)}).")
 
@@ -1158,10 +1237,10 @@ if owned:
     deny(owned if isinstance(owned, str) else "the command is nested too deeply to verify.")
 try:
     base = event["tool_input"].get("workdir", event["tool_input"].get("cwd", event.get("cwd", ".")))
-    reason = intake_dump(command, Path(base))
+    reason = intake_dump(command, [Path(base)])
     if reason:
         # A limiter counts only when the whole command is one pipeline, so say which file failed and why.
-        deny(f"bounded intake: {reason}. A limiter counts only when the whole command is one pipeline; "
+        deny(f"bounded intake: {reason}. A limiter counts only when the whole command is one pipeline, after one cd at most; "
              + INTAKE_REASON.removeprefix("bounded intake: "))
 except (OSError, TypeError, RecursionError):
     deny("the dump size could not be verified; " + INTAKE_REASON)

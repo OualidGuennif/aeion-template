@@ -85,7 +85,11 @@ else:
         if branch == "main":
             lines.append("branch: main; team work happens on develop (git switch develop)")
         # The pre-commit checks and the pre-push review gate run only when git uses the repository's hooks.
-        hooks = out("git", "config", "--path", "--get", "core.hooksPath")
+        # A runner may override the setting for each command (scope "command") and call the repository's hooks itself, so
+        # the configured value is judged. A git older than 2.26 names no scope: there, the value in force.
+        scoped = [line.partition("\t") for line in out("git", "config", "--show-scope", "--path", "--get-all", "core.hooksPath")]
+        hooks = ([value for scope, _, value in scoped if scope != "command"][-1:] if scoped
+                 else out("git", "config", "--path", "--get", "core.hooksPath"))
         if not hooks or (ROOT / hooks[0]).resolve() != (ROOT / "tools/git-hooks").resolve():
             lines.append("git hooks: off; enable with git config core.hooksPath tools/git-hooks")
     # Uncommitted changes: one you cannot explain is not yours.

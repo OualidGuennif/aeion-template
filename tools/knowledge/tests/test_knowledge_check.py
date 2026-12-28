@@ -8,6 +8,9 @@ import sys
 import tempfile
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "tools"))
+import isolated_git  # noqa: E402, F401
+
 TOOL = Path(__file__).resolve().parents[1] / "knowledge-check"
 FIELDS = "- Owner decision: x\n- State: x\n- Next: x (who: agent)\n- Blocker: none\n- Evidence: x\n"
 failures, passes = [], 0

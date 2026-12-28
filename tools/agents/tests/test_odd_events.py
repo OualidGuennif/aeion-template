@@ -18,6 +18,9 @@ import sys
 import tempfile
 import unittest
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[3] / 'tools'))
+import isolated_git  # noqa: E402, F401
+
 # As in test_hooks.py: no AEION_ setting of the caller and no shared temporary folder reaches a hook under test.
 for name in [name for name in os.environ if name.startswith('AEION_')]:
     del os.environ[name]
