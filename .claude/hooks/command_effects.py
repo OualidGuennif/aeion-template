@@ -347,7 +347,8 @@ def quotes_inert(command):
 
 
 def text_words(command):
-    """The words of a line that the shell surely passes as typed, and that nothing can turn into the name of a file."""
+    """The words of a line that the shell surely passes as typed, and that nothing can turn into the name of a file: each as
+    (the text, the word of the shell that holds it), since -S'.env' is one word."""
     if re.search(r"`|<<", command) or not split_once(command)[1]:
         return []
     parts = fed_commands(with_text_marked(command))
@@ -372,7 +373,8 @@ def text_words(command):
                 text = effect == "text" and kept and (word == unmarked(word) or all(harmless[start:end])) and (
                     words[0] not in ("jq", "gojq", "yq") or JQ_PATH.fullmatch(unmarked(word)))
                 if typed and (text or effect.startswith("skip") and effect != "skipfrom" or effect == "glob" and word.startswith("!")):
-                    found.append(unmarked(word))
+                    whole = next((w for w in words if w == word or w.startswith("-") and w.endswith(word)), word)
+                    found.append((unmarked(word), unmarked(whole)))
         start = end
     return found
 
@@ -1183,11 +1185,12 @@ def verdict(command, folder, seconds=1.2):
     bases = directories(command, folder)
 
     def mentioned(left_out):
-        kept, unquoted = without_words(shell_tokens, left_out, shell_words, globs)
-        return mentioned_secrets(without_words(tokens, left_out, re.compile(TOKEN_SPLIT).split)[0], kept, bases, unquoted)
+        kept, unquoted = without_words(shell_tokens, [whole for _, whole in left_out], shell_words, globs)
+        typed = [whole if whole in tokens else text for text, whole in left_out]
+        return mentioned_secrets(without_words(tokens, typed, re.compile(TOKEN_SPLIT).split)[0], kept, bases, unquoted)
     secrets, culprits = mentioned([])
     if secrets:
-        secrets, culprits = mentioned(text_words(command) + line.changed)
+        secrets, culprits = mentioned(text_words(command) + [(word, word) for word in line.changed])
     if secrets and READERS & set(re.split(TOKEN_SPLIT, command)) and not (line.asked and line.followed):
         line.refused.append(f"it reads a secret file: {', '.join(f'`{word}`' for word in culprits)} can name {', '.join(secrets)}. {ADVICE}")
     elif secrets and not line.asked:

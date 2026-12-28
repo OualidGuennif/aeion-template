@@ -174,7 +174,7 @@ with one line naming a missing agent binary and the setup link, exit 1.
   each string at any depth under `include`, `glob`, `globPattern`, `filePattern` or `includePattern`
   (any case, `_`/`-` ignored, plurals too; never `pattern`, the search regex) meets the Grep `glob`
   check ([security](../policies/security.md)); OpenCode's grep filter is `include`.
-- A guard's question to a person cannot pass through the adapter: it is refused, with the guard's own reason (1,500 characters at most).
+- A guard's question to a person, about a command or about an edit, cannot pass through the adapter: it is refused, with the guard's own reason (1,500 characters at most).
 - Both adapters enforce supported Bash/path refusals, edit feedback and a verified handover past 450k,
   and an OpenCode or native Pi compaction the checkpoint did not verify still runs and owes that closure after it
   instead of trapping the session at its window; the first compaction without a receipt creates the skeleton to fill.
