@@ -6,6 +6,8 @@ dates them at release time. Spec: knowledge/policies/engineering.md
 
 ## [Unreleased]
 
+## [6.2.1] - 2026-12-28
+
 - Fixed: `tools/release/release` refuses a changelog where a code or HTML block could cut the release notes short. It printed
   the cut notes before. The message names the line; an example goes in the pull request (#116)
 - Fixed: `tools/release/release` no longer takes a finished release for a stopped one when `VERSION` was put back. The same
