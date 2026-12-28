@@ -14,10 +14,10 @@ dates them at release time. Spec: knowledge/policies/engineering.md
   refusal without its reason (#118)
 - Fixed: The question about untrusted code names both accounts and says what follows a STOP. The update guide says who runs
   the commands when the agent may not. On a machine without git, the guard no longer asks about every command (#118)
-- Fixed: The template's own tests pass in a project that adopted it. Those that need the template's clone are skipped there,
-  with the reason (#118)
+- Fixed: The template's own tests pass in a project that adopted it, and in a folder without git. Those that need the
+  template's clone are skipped there, with the reason (#118)
 - Fixed: The session start no longer calls the Git hooks off when a runner such as Droid-Shield overrides them for each
-  command. The test suites ignore such an override too (#118)
+  command. The test suites ignore such an override too, and a setting that signs every commit or tag (#118)
 
 ## [6.2.1] - 2026-12-28
 
