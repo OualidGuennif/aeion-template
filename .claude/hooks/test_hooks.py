@@ -428,25 +428,36 @@ for command in ["gh auth status", "gh auth status -h github.com", "gh auth statu
         failures.append(f"bash allow asked instead: {command}")
 
 # A loop reads and writes its own project only; the retro also reads this project's session transcripts.
-def run_loop_path(tool, tool_input, loop="outer", cwd=ROOT):
+# A small repository of its own: this suite also runs in a plain folder, where git cannot say what is ignored and a loop
+# reads nothing.
+looped = Path(tempfile.mkdtemp()).resolve()
+subprocess.run(["git", "init", "-q", str(looped)], check=True)
+shutil.copytree(HOOKS, looped / ".claude/hooks", ignore=shutil.ignore_patterns("__pycache__", "test_*.py"))
+(looped / ".gitignore").write_text(".aeion/\nwork/\n*.sqlite\n*.sqlite3\ntools/evals/results.jsonl\n")
+(looped / "knowledge").mkdir()
+for name in ("AGENTS.md", "README.md", "knowledge/index.md"):
+    (looped / name).write_text("x\n")
+
+
+def run_loop_path(tool, tool_input, loop="outer", cwd=looped):
     event = json.dumps({"tool_name": tool, "tool_input": tool_input, "cwd": str(cwd)})
-    return subprocess.run([sys.executable, str(HOOKS / "guard-path.py")], input=event, capture_output=True,
-                          text=True, cwd=ROOT, env={**os.environ, "AEION_LOOP": loop})
+    return subprocess.run([sys.executable, str(looped / ".claude/hooks/guard-path.py")], input=event, capture_output=True,
+                          text=True, cwd=looped, env={**os.environ, "AEION_LOOP": loop})
 
 
-transcripts = Path.home() / ".claude/projects" / "".join(c if c.isalnum() or c == "-" else "-" for c in str(ROOT))
+transcripts = Path.home() / ".claude/projects" / "".join(c if c.isalnum() or c == "-" else "-" for c in str(looped))
 for tool, tool_input, loop in [("Read", {"file_path": "/etc/hosts"}, "outer"),
                                ("Read", {"file_path": str(Path.home() / ".config/gh/config.yml")}, "watch"),
-                               ("Read", {"file_path": str(ROOT / ".." / "outside.md")}, "inner"),
+                               ("Read", {"file_path": str(looped / ".." / "outside.md")}, "inner"),
                                ("Grep", {"pattern": "x"}, "outer"),
                                ("Grep", {"pattern": "x", "path": "/etc"}, "security"),
                                ("Write", {"file_path": "/tmp/loop-out.md"}, "retro"),
                                ("Read", {"file_path": str(transcripts / "s.jsonl")}, "outer"),
                                ("Write", {"file_path": str(transcripts / "s.jsonl")}, "retro")]:
-    cwd = "/tmp" if tool == "Grep" and "path" not in tool_input else ROOT
+    cwd = "/tmp" if tool == "Grep" and "path" not in tool_input else looped
     expect(f"path deny: loop {loop} {tool} {tool_input}", run_loop_path(tool, tool_input, loop, cwd), 2,
            stderr_has="works inside")
-for tool, tool_input, loop in [("Read", {"file_path": str(ROOT / "AGENTS.md")}, "outer"),
+for tool, tool_input, loop in [("Read", {"file_path": str(looped / "AGENTS.md")}, "outer"),
                                ("Grep", {"pattern": "x", "path": "knowledge"}, "outer"),
                                ("Read", {"file_path": str(transcripts / "s.jsonl")}, "retro")]:
     expect(f"path allow: loop {loop} {tool} {tool_input}", run_loop_path(tool, tool_input, loop), 0)
@@ -476,28 +487,28 @@ with tempfile.TemporaryDirectory() as wt_tmp:
 # F14: the retro writes proposals only, never a skill, a hook rule or the knowledge base.
 for path in [".claude/skills/x/SKILL.md", ".claude/hookify.x.local.md", "knowledge/policies/owner-preferences.md",
              "work/current.md", ".aeion/loop-bodies/x.md"]:
-    expect(f"path deny: retro writes {path}", run_loop_path("Write", {"file_path": str(ROOT / path)}, "retro"), 2,
+    expect(f"path deny: retro writes {path}", run_loop_path("Write", {"file_path": str(looped / path)}, "retro"), 2,
            stderr_has="retro-proposals")
 expect("path allow: retro writes a proposal",
-       run_loop_path("Write", {"file_path": str(ROOT / ".aeion/retro-proposals/rule.md")}, "retro"), 0)
+       run_loop_path("Write", {"file_path": str(looped / ".aeion/retro-proposals/rule.md")}, "retro"), 0)
 # F39: a loop that reads outside text and publishes reads no ignored or local-state file.
 for loop_name in ("middle", "outer", "docs", "security", "watch", "review"):
     for path in [".aeion/handover.md", "work/handovers/h.md", "state.sqlite", "data/app.sqlite3",
                  "tools/evals/results.jsonl", "work/current.md", ".aeion"]:
         expect(f"path deny: {loop_name} reads {path}",
-               run_loop_path("Read", {"file_path": str(ROOT / path)}, loop_name), 2, stderr_has="ignored")
+               run_loop_path("Read", {"file_path": str(looped / path)}, loop_name), 2, stderr_has="ignored")
     expect(f"path deny: {loop_name} greps local state",
            run_loop_path("Grep", {"pattern": "x", "path": ".aeion"}, loop_name), 2, stderr_has="ignored")
-    for tool, tool_input in [("Read", {"file_path": str(ROOT / "README.md")}),
-                             ("Read", {"file_path": str(ROOT / ".aeion/loop-bodies/f.md")}),
+    for tool, tool_input in [("Read", {"file_path": str(looped / "README.md")}),
+                             ("Read", {"file_path": str(looped / ".aeion/loop-bodies/f.md")}),
                              ("Grep", {"pattern": "x", "path": "knowledge"}),
-                             ("Glob", {"pattern": "*.md", "path": str(ROOT)})]:
+                             ("Glob", {"pattern": "*.md", "path": str(looped)})]:
         expect(f"path allow: {loop_name} {tool} {tool_input}", run_loop_path(tool, tool_input, loop_name), 0)
     # Glob lists names: a pattern may not reach local state, nor leave the project through itself.
     for pattern in [".aeion/**", "**/.aeion/*", "work/handovers/*", "**/*.sqlite", "data/*.SQLITE3", "../*",
                     "/etc/*", "**/.*/**", ".a*/**"]:
         expect(f"path deny: {loop_name} globs {pattern}",
-               run_loop_path("Glob", {"pattern": pattern, "path": str(ROOT)}, loop_name), 2, stderr_has="ignored")
+               run_loop_path("Glob", {"pattern": pattern, "path": str(looped)}, loop_name), 2, stderr_has="ignored")
     expect(f"path deny: {loop_name} globs outside the project",
            run_loop_path("Glob", {"pattern": "*", "path": str(Path.home() / ".ssh")}, loop_name), 2,
            stderr_has="works inside")
@@ -505,6 +516,7 @@ for loop_name in ("middle", "outer", "docs", "security", "watch", "review"):
            run_loop_path("Glob", {"pattern": ".github/**/*.yml"}, loop_name), 0)
 expect("path allow: Glob without a path outside a loop", run_hook("guard-path.py", {"pattern": "**/*.md"}, tool_name="Glob"), 0)
 expect("path allow: inner globs local state", run_loop_path("Glob", {"pattern": ".aeion/**"}, "inner"), 0)
+shutil.rmtree(looped)
 # F39 without the .gitignore entry: a project that never merged it still refuses the eval results by name.
 with tempfile.TemporaryDirectory() as bare_tmp:
     bare = Path(bare_tmp).resolve()

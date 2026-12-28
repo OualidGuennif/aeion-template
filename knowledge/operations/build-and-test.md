@@ -84,9 +84,9 @@ runner starts them. The adapter suite also keeps the hooks' per-session files in
 temporary folder of its own per run, so another user's files in a shared `/tmp` cannot refuse them.
 Every suite that creates a repository imports `tools/isolated_git.py`, which drops the settings a caller gives git for
 one command (`GIT_CONFIG_COUNT` with its keys and values, `GIT_CONFIG_PARAMETERS`); `template-tests` exports a
-`core.hooksPath` override whose hooks refuse everything, so a suite that lets it through fails.
-The suites also pass in a project that adopted the template: what needs the template's own clone is skipped
-where `.aeion-template` exists, with a reason that says so.
+`core.hooksPath` override whose hooks refuse everything, and signatures nobody can make, so a suite that lets them through fails.
+The suites also pass in a project that adopted the template and in a plain folder: a case that needs a repository
+creates its own, and what needs the template's own clone is skipped where `.aeion-template` exists, with a reason that says so.
 The pre-push and loops suites set `core.hooksPath` to `/dev/null` in their disposable repositories, so a
 host's global git hooks cannot refuse their pushes; `tools/git-hooks/tests/test_host_hooks.py` runs both
 under a global pre-push that refuses every push.
