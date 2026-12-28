@@ -9,9 +9,10 @@
                                            record the template release in .aeion-template for template-update;
                                            remove the template's own specification, never one of yours
 
-A '## ' line is a heading; when an example or a code block makes that uncertain, the tool refuses and changes nothing.
-Each file is replaced in one step, VERSION last. A run that stops on the way (a full disk, a kill) is finished by the
-same command (another day, add --date with the day it stopped): there is nothing to undo. The tag and the GitHub release
+A '## ' line is a heading. A line that may open a code or HTML block, in the section or above it, makes that uncertain:
+the tool refuses, even when nothing would be cut, and changes nothing.
+Each file is replaced in one step, VERSION last; a release prepares it in .VERSION.next. A run that stops on the way (a
+full disk, a kill) is finished by the same command, on any day: there is nothing to undo. The tag and the GitHub release
 come after the release pull request merges (skill ship)."""
 import argparse
 import contextlib
@@ -42,8 +43,9 @@ ADAPT_ENTRY = f"""{ADAPT} — ACTIVE
 - Blocker: none.
 - Evidence: .claude/skills/adopt/SKILL.md
 """
-# A line that opens or closes a code block, in a list or a quote too.
-FENCE = re.compile(r"^(?:[ \t>]|[-*+][ \t]|\d+[.)][ \t])*(?:`{3,}[^`\n]*|~{3,}.*)$", re.M)
+# A line that could open a code or HTML block at the margin, where a '## ' line is no longer a heading.
+# Lists and quotes end at such a line, so what is inside them does not matter.
+OPENER = re.compile(r"^ {0,3}(?:`{3,}[^`\n]*$|~{3}|<)", re.M)
 RELEASED = re.compile(r"## \[(\d+\.\d+\.\d+)\]")
 # The former name too: a clone made before the rename keeps that origin until its owner changes it.
 TEMPLATE_ORIGIN = re.compile(r"[/:]OualidGuennif/aeion-(template|factory)(\.git)?$")
@@ -143,11 +145,18 @@ def sections(text):
     return [(match.group().rstrip(), match.start(), end) for match, end in zip(found, ends)]
 
 
+def refuse_blocks(text, end, heading):
+    """Refuse a line before `end` that may open a block. None is parsed: a wrong guess would cut the notes short."""
+    if opener := OPENER.search(text[:end]):
+        line = text.count("\n", 0, opener.start()) + 1
+        raise ValueError(f"CHANGELOG.md line {line} may open a code or HTML block, so where '{heading}' starts or ends is "
+                         "uncertain; a release line is one sentence, an example goes in the pull request")
+
+
 def body(text, part):
     """The lines under one heading, up to the next one."""
     heading, start, end = part
-    if len(FENCE.findall(text[start:end])) % 2:
-        raise ValueError(f"'{heading}' ends inside a code block; close it, or indent its '## ' line by one space")
+    refuse_blocks(text, end, heading)
     return text[start:end].partition("\n")[2].strip("\n")
 
 
@@ -155,16 +164,18 @@ def only_section(text, heading, name):
     """The section with this heading. A second such line, even in an example, could be the real one: neither is cut."""
     found = [part for part in sections(text) if part[0].startswith(heading)]
     if len(found) != 1:
-        hint = "; indent an example by one space" if found else ""
+        hint = "; name the heading in backticks inside a sentence, or put the example in the pull request" if found else ""
         raise ValueError(f"{name} has {len(found)} '{heading}' lines and needs one{hint}")
-    if len(FENCE.findall(text[:found[0][1]])) % 2:
-        raise ValueError(f"{name} has its '{heading}' line inside a code block; close the block above it")
+    # Only what is above: --new-project drops everything under the heading, a block included.
+    refuse_blocks(text, found[0][1], heading)
     return found[0]
 
 
-def replace_whole(path, text):
-    """Write a file in one step: at any moment it holds all of its old content or all of the new one."""
-    mode = path.stat().st_mode & 0o777 if path.exists() else 0o644
+def replace_whole(path, text, like=None):
+    """Write a file in one step, with the mode of `like` or its own: at any moment it holds all of its old content or all
+    of the new one."""
+    like = like or path
+    mode = like.stat().st_mode & 0o777 if like.exists() else 0o644
     descriptor, name = tempfile.mkstemp(dir=path.parent, prefix=f".{path.name}.")
     try:
         with os.fdopen(descriptor, "w", encoding="utf-8") as stream:
@@ -197,7 +208,7 @@ def run(argv):
     parser.add_argument("--root", help="project root (tests, or a copy made from the template)")
     args = parser.parse_args(argv)
     root = Path(args.root).resolve() if args.root else ROOT
-    version_file, changelog_file = root / "VERSION", root / "CHANGELOG.md"
+    version_file, changelog_file, next_file = root / "VERSION", root / "CHANGELOG.md", root / ".VERSION.next"
     if not version_file.is_file() or not changelog_file.is_file():
         return fail("VERSION and CHANGELOG.md must both exist at the project root")
     changelog = changelog_file.read_text(encoding="utf-8")
@@ -221,27 +232,35 @@ def run(argv):
         return fail(f"VERSION holds '{current}', not MAJOR.MINOR.PATCH")
     version = bump(current, args.part)
     unreleased = only_section(changelog, UNRELEASED, "CHANGELOG.md")
-    notes, heading = body(changelog, unreleased), f"## [{version}] - {args.date}"
-    planned = bool(notes.strip())
-    if not planned and cut and cut[0][1][0] == heading:
-        # What this same command leaves when it stops after CHANGELOG.md: only VERSION is missing.
+    notes = body(changelog, unreleased)
+    prepared = next_file.is_file() and next_file.read_text(encoding="utf-8") == version + "\n"
+    if prepared and cut and cut[0][0] == version:
+        # Stopped after CHANGELOG.md: only the rename is left. A release that ended has no .VERSION.next, the rename moved it.
         notes = body(changelog, cut[0][1])
     else:
         # A version already in the changelog (a reverted or repeated run) is never cut twice.
         if any(name == version for name, _ in cut):
-            hint = "" if planned else "; to finish a release that stopped another day, add --date with that day"
-            return fail(f"CHANGELOG.md already has a section for {version}{hint}")
+            return fail(f"CHANGELOG.md already has a section for {version} and VERSION is at {current}; "
+                        "restore the one of the two files that was changed, then run again")
         if cut and number(cut[0][0]) > number(current):
             return fail(f"CHANGELOG.md is at {cut[0][0]} and VERSION at {current}; make them agree first")
         # A release with nothing under Unreleased has nothing to say.
-        if not planned:
+        if not notes.strip():
             return fail(f"CHANGELOG.md has no lines under {UNRELEASED}; add what changed first")
         # Unreleased stays as an empty heading; its lines move under the new version, older ones follow.
         _, start, end = unreleased
         rest = changelog[end:]
-        dated = f"{UNRELEASED}\n\n{heading}\n\n{notes}\n" + (f"\n{rest}" if rest else "")
-        replace_whole(changelog_file, changelog[:start] + dated)
-    replace_whole(version_file, version + "\n")
+        dated = f"{UNRELEASED}\n\n## [{version}] - {args.date}\n\n{notes}\n" + (f"\n{rest}" if rest else "")
+        replace_whole(next_file, version + "\n", like=version_file)
+        try:
+            replace_whole(changelog_file, changelog[:start] + dated)
+        except OSError:
+            # Nothing is released yet; left here, it could later pass for a release that stopped after CHANGELOG.md.
+            with contextlib.suppress(OSError):  # without its section in CHANGELOG.md, the next run overwrites it
+                os.unlink(next_file)
+            raise
+    # The last step of a release, and the only one left when an earlier run stopped before it.
+    os.replace(next_file, version_file)
 
     # The release pull request body.
     print(f"Release v{version}\n\n{notes}")

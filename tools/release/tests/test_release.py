@@ -14,17 +14,29 @@ from pathlib import Path
 from unittest import mock
 
 TOOL = Path(__file__).resolve().parents[1] / "release"
-sys.path.insert(0, str(TOOL.parents[2] / ".claude/hooks"))
+REPO = TOOL.parents[2]
+sys.path.insert(0, str(REPO / ".claude/hooks"))
 from aeion_settings import fingerprint  # noqa: E402
 HEAD = "# Changelog\n\n## [Unreleased]\n"
-# Text that names the headings: a sentence, then an example.
-INTRO = ("# Changelog\n\nA change adds its line under `## [Unreleased]`, above ## [1.2.0] - 2026-10-01.\n\n"
-         "```text\n ## [Unreleased]\n - Added: x.\n ## [9.9.9] - 2026-01-01\n```\n\n")
+# Text that names the headings: a sentence, which is text, and an example, which is refused.
+INTRO = "# Changelog\n\nA change adds its line under `## [Unreleased]`, above ## [1.2.0] - 2026-10-01.\n\n"
+EXAMPLE = "```text\n ## [Unreleased]\n - Added: x.\n ## [9.9.9] - 2026-01-01\n```\n\n"
 OLD = "\n## [1.2.0] - 2026-10-01\n\n- Old.\n"
 # The same example with its headings at the margin, where only Markdown's rules tell them from real ones.
 SHOWN = "## [Unreleased]\n- Added: x.\n"
 EXAMPLES = (f"```text\n{SHOWN}```\n", f"  ```text\n{SHOWN}  ```\n", f"   ~~~~\n~~~\n{SHOWN}~~~~~\n",
             f"- ```sh\n  x\n  ```\n\n```\n{SHOWN}```\n", f"- Item.\n  ```\n{SHOWN}```\n", f"<!--\n{SHOWN}-->\n")
+# Code and HTML blocks that hold a '## ' line and look closed before it when fences are only counted.
+BLOCKS = ("~~~~\n~~~\n## x\n~~~~\n", "```\n```text\n## x\n```\n", "```\n    ```\n## x\n```\n", "<!--\n## x\n-->\n")
+
+
+def load_tool():
+    """The tool as a module, for a test that asks its functions or breaks its file operations."""
+    loader = importlib.machinery.SourceFileLoader("release_tool", str(TOOL))
+    tool = importlib.util.module_from_spec(importlib.util.spec_from_loader("release_tool", loader))
+    with mock.patch.object(sys, "dont_write_bytecode", True):
+        loader.exec_module(tool)
+    return tool
 
 
 class ReleaseTests(unittest.TestCase):
@@ -34,6 +46,7 @@ class ReleaseTests(unittest.TestCase):
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
         self.root = Path(self.tmp.name)
+        self.next = self.root / ".VERSION.next"
 
     def release(self, *args):
         return subprocess.run([sys.executable, str(TOOL), "--root", str(self.root), "--date", "2026-10-28", *args],
@@ -45,6 +58,19 @@ class ReleaseTests(unittest.TestCase):
 
     def state(self):
         return (self.root / "VERSION").read_text(), (self.root / "CHANGELOG.md").read_text()
+
+    def files(self):
+        return {str(path.relative_to(self.root)): path.read_text() for path in self.root.rglob("*") if path.is_file()}
+
+    def refused(self, changelog, message, *args):
+        """The command says why on the error output, prints nothing else and leaves every file as it was."""
+        self.write("1.2.0\n", changelog)
+        before = self.files()
+        result = self.release(*(args or ["minor"]))
+        self.assertEqual((result.returncode, result.stdout), (1, ""), result.stderr)
+        self.assertTrue(result.stderr.startswith("FAIL "), result.stderr)
+        self.assertIn(message, result.stderr)
+        self.assertEqual(self.files(), before)
 
     def test_minor_release_dates_unreleased_and_keeps_history(self):
         self.write("1.2.0\n", HEAD + "\n### Added\n- Develop flow.\n\n## [1.2.0] - 2026-10-01\n\n- Old.\n")
@@ -109,13 +135,13 @@ class ReleaseTests(unittest.TestCase):
         self.assertEqual((self.root / "VERSION").read_text(), "1.2.0\n")
         for changelog, message in (
                 # VERSION was put back the same day: the planned lines are not in the release that stands.
-                (HEAD + "- Fix.\n\n## [1.3.0] - 2026-10-28\n\n- Cut.\n" + OLD, "already has a section for 1.3.0\n"),
-                (HEAD + "\n## [1.3.0] - 2026-10-01\n\n- Cut.\n" + OLD, "stopped another day, add --date"),
+                (HEAD + "- Fix.\n\n## [1.3.0] - 2026-10-28\n\n- Cut.\n" + OLD, "already has a section for 1.3.0 and VERSION is at 1.2.0"),
+                (HEAD + "\n## [1.3.0] - 2026-10-01\n\n- Cut.\n" + OLD, "restore the one of the two files that was changed"),
                 (HEAD + "- Fix.\n" + OLD + "\n## [1.3.0] - 2026-10-28\n\n- Cut.\n", "already has a section for 1.3.0"),
                 (HEAD + "- Fix.\n\n## [1.2.1] - 2026-10-02\n\n- Cut.\n" + OLD, "is at 1.2.1 and VERSION at 1.2.0"),
-                (INTRO + OLD, "has 0 '## [Unreleased]' lines and needs one\n"),
-                (HEAD + "- Fix:\n\n  ```\n## x\n  ```\n" + OLD, "'## [Unreleased]' ends inside a code block"),
-                ("```\n" + HEAD + "- Added: x.\n```\n" + OLD, "line inside a code block")):
+                (INTRO + EXAMPLE + OLD, "has 0 '## [Unreleased]' lines and needs one\n"),
+                (HEAD + "- Fix:\n\n  ```\n## x\n  ```\n" + OLD, "line 6 may open a code or HTML block, so where '## [Unreleased]' starts"),
+                ("```\n" + HEAD + "- Added: x.\n```\n" + OLD, "line 1 may open a code or HTML block")):
             self.write("1.2.0\n", changelog)
             self.assertIn(message, self.release("minor").stderr)
             self.assertEqual(self.state(), ("1.2.0\n", changelog))
@@ -133,28 +159,135 @@ class ReleaseTests(unittest.TestCase):
                 self.write("1.2.0\n", changelog)
                 for option in ("minor", "--new-project"):
                     with self.subTest(changelog=changelog, option=option):
-                        self.assertIn("has 2 '## [Unreleased]' lines", self.release(option).stderr)
+                        self.assertIn("has 2 '## [Unreleased]' lines and needs one; name the heading in backticks inside a "
+                                      "sentence, or put the example in the pull request\n", self.release(option).stderr)
                         self.assertEqual(self.state(), ("1.2.0\n", changelog))
         self.assertEqual((self.root / "work/current.md").read_text(), self.TASKS)
         self.assertFalse((self.root / ".aeion-template").exists())
 
     def test_a_heading_named_in_the_text_is_not_a_heading(self):
-        lines = "- Fix:\n\n```\n ## not a heading\n```\n\n- ```x``` and `## [Unreleased]`.\n"
+        lines = "- Fix: the next line is text\n ## not a heading\n\n- ```x``` and `## [Unreleased]`.\n"
         self.write("1.2.0\n", INTRO + "## [Unreleased]\n\n" + lines + OLD)
         result = self.release("minor")
         self.assertEqual((result.returncode, result.stdout), (0, "Release v1.3.0\n\n" + lines), result.stderr)
         self.assertEqual(self.state(), ("1.3.0\n", INTRO + "## [Unreleased]\n\n## [1.3.0] - 2026-10-28\n\n" + lines + OLD))
         self.assertEqual(self.release("--notes", "1.3.0").stdout,
-                         "## Improvements\n\n- Improved: ```x``` and `## [Unreleased]`.\n")
+                         "## Improvements\n\n- Improved: ```x``` and `## [Unreleased]`.\n\n"
+                         "## Bug fixes\n\n- Fixed: The next line is text ## not a heading.\n")
         self.assertEqual(self.release("--notes", "1.2.0").stdout, "## Improvements\n\n- Improved: Old.\n")
         for version in ("9.9.9", "Unreleased"):
             self.assertIn(f"has no section for {version}", self.release("--notes", version).stderr)
+        # The same names in a code block, above the heading or under it, are refused.
+        self.refused(INTRO + EXAMPLE + "## [Unreleased]\n\n" + lines + OLD, "line 5 may open a code or HTML block")
+        self.refused(INTRO + "## [Unreleased]\n\n- Fix:\n\n```\n ## not a heading\n```\n" + OLD,
+                     "line 9 may open a code or HTML block")
+
+    def test_a_section_with_a_code_or_html_block_is_refused(self):
+        # The last two have no '## ' line at the margin: refused as well, the tool does not parse Markdown.
+        for block in (*BLOCKS, "```\n ## x\n```\n", "```\nx\n```\n"):
+            with self.subTest(block=block):
+                self.refused(HEAD + "\n" + block + "\n- Last.\n" + OLD, "line 5 may open a code or HTML block")
+                self.refused(HEAD + "\n## [1.3.0] - 2026-10-01\n\n" + block + "\n- Last.\n" + OLD,
+                             "line 7 may open a code or HTML block, so where '## [1.3.0] - 2026-10-01' starts", "--notes", "1.3.0")
+
+    def test_a_block_above_the_heading_is_refused_by_every_command(self):
+        # What --new-project would touch: the task list and, in the template, its own specification.
+        (self.root / "work").mkdir()
+        (self.root / "work/current.md").write_text(self.TASKS)
+        (self.root / "knowledge/spec").mkdir(parents=True)
+        for name in ("spec.json", "axiom.lock.json"):
+            if (shipped := REPO / "knowledge/spec" / name).exists():
+                (self.root / "knowledge/spec" / name).write_text(shipped.read_text())
+        for block in (*BLOCKS, EXAMPLE):
+            changelog = f"# Changelog\n\n{block}\n## [Unreleased]\n\n- Last.\n{OLD}"
+            for command in (["minor"], ["--notes", "1.2.0"], ["--new-project"]):
+                with self.subTest(block=block, command=command):
+                    self.refused(changelog, "line 3 may open a code or HTML block", *command)
+        self.assertFalse((self.root / ".aeion-template").exists())
+
+    def test_new_project_drops_a_block_under_the_heading(self):
+        for block in BLOCKS:
+            with self.subTest(block=block):
+                self.write("1.2.0\n", HEAD + "\n" + block + "\n- Last.\n" + OLD)
+                result = self.release("--new-project")
+                self.assertEqual((result.returncode, self.state()), (0, ("0.1.0\n", HEAD)), result.stderr)
+
+    def test_text_that_opens_no_block_and_blocks_of_older_sections_are_released(self):
+        lines = "- Fix: a wrapped\n  line, then\n```x``` in the text.\n"
+        for block in BLOCKS:
+            with self.subTest(block=block):
+                old = OLD + "\n" + block
+                self.write("1.2.0\n", HEAD + "\n" + lines + old)
+                result = self.release("minor")
+                self.assertEqual((result.returncode, result.stdout), (0, "Release v1.3.0\n\n" + lines), result.stderr)
+                self.assertEqual(self.state(), ("1.3.0\n", HEAD + "\n## [1.3.0] - 2026-10-28\n\n" + lines + old))
+                self.assertEqual(self.release("--notes", "1.3.0").stdout,
+                                 "## Bug fixes\n\n- Fixed: A wrapped line, then ```x``` in the text.\n")
+
+    def test_the_next_release_can_read_the_changelog_of_this_repository(self):
+        tool, file = load_tool(), REPO / "CHANGELOG.md"
+        changelog = file.read_text(encoding="utf-8") if file.is_file() else ""
+        found = sum(part[0].startswith(tool.UNRELEASED) for part in tool.sections(changelog))
+        # A project may keep its changelog another way; the template itself has no such excuse.
+        if found != 1 and not tool.template_clone(REPO):
+            self.skipTest(f"this project has no CHANGELOG.md with exactly one '{tool.UNRELEASED}' line")
+        try:
+            tool.body(changelog, tool.only_section(changelog, tool.UNRELEASED, "CHANGELOG.md"))
+        except ValueError as error:
+            self.fail(f"the next release would be refused: {error}")
+
+    def test_a_version_put_back_the_same_day_is_refused(self):
+        self.write("1.2.0\n", HEAD + "\n- Fix.\n" + OLD)
+        self.assertEqual(self.release("minor").returncode, 0)
+        version, changelog = self.state()
+        self.assertEqual((version, self.next.exists()), ("1.3.0\n", False))
+        for put_back in (changelog, changelog.replace(HEAD, HEAD + "\n- Planned.\n")):
+            with self.subTest(changelog=put_back):
+                self.refused(put_back, "already has a section for 1.3.0 and VERSION is at 1.2.0")
+                self.assertFalse(self.next.exists())
+
+    def test_a_prepared_version_without_its_section_starts_over(self):
+        # Of another version, or of this one when the run stopped before CHANGELOG.md.
+        for prepared in ("1.2.1\n", "9.9.9\n", "1.3.0\n"):
+            with self.subTest(prepared=prepared):
+                self.write("1.2.0\n", HEAD + "\n- Fix.\n" + OLD)
+                self.next.write_text(prepared)
+                result = self.release("minor")
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(self.state(), ("1.3.0\n", HEAD + "\n## [1.3.0] - 2026-10-28\n\n- Fix.\n" + OLD))
+                self.assertFalse(self.next.exists())
+
+    def test_a_prepared_version_never_resumes_another_section(self):
+        for prepared, changelog in (("1.2.1\n", HEAD + "\n## [1.3.0] - 2026-10-28\n\n- Cut.\n" + OLD),
+                                    ("1.3.0\n", HEAD + OLD + "\n## [1.3.0] - 2026-10-28\n\n- Cut.\n")):
+            with self.subTest(prepared=prepared):
+                self.next.write_text(prepared)
+                self.refused(changelog, "already has a section for 1.3.0 and VERSION is at 1.2.0")
+                self.assertEqual(self.next.read_text(), prepared)
+
+    def test_a_release_stopped_another_day_is_finished_with_its_date(self):
+        cut = "\n## [1.3.0] - 2026-10-01\n\n- Fix.\n" + OLD
+        self.refused(HEAD + cut, "already has a section for 1.3.0 and VERSION is at 1.2.0")
+        # A line added in between waits for the next release.
+        for changelog in (HEAD + cut, HEAD + "\n- Later.\n" + cut):
+            with self.subTest(changelog=changelog):
+                self.write("1.2.0\n", changelog)
+                self.next.write_text("1.3.0\n")
+                result = self.release("minor")
+                self.assertEqual((result.returncode, result.stdout), (0, "Release v1.3.0\n\n- Fix.\n"), result.stderr)
+                self.assertEqual(self.state(), ("1.3.0\n", changelog))
+                self.assertFalse(self.next.exists())
+
+    def test_a_release_keeps_the_mode_of_both_files(self):
+        self.write("1.2.0\n", HEAD + "\n- Fix.\n" + OLD)
+        modes = {"VERSION": 0o640, "CHANGELOG.md": 0o604}
+        for name, mode in modes.items():
+            (self.root / name).chmod(mode)
+        self.assertEqual(self.release("minor").returncode, 0)
+        self.assertEqual({name: (self.root / name).stat().st_mode & 0o777 for name in modes}, modes)
 
     def test_a_run_stopped_anywhere_is_finished_by_the_same_command(self):
-        loader = importlib.machinery.SourceFileLoader("release_tool", str(TOOL))
-        tool = importlib.util.module_from_spec(importlib.util.spec_from_loader("release_tool", loader))
-        with mock.patch.object(sys, "dont_write_bytecode", True):
-            loader.exec_module(tool)
+        tool = load_tool()
 
         def run(option, broken=lambda call: False):
             """One run in which the numbered file operations that match fail. Returns code, output and their number."""
@@ -187,22 +320,31 @@ class ReleaseTests(unittest.TestCase):
             self.write("1.2.0\n", HEAD + "\n- Fix.\n" + OLD)
             (self.root / "work/current.md").unlink(missing_ok=True)
             (self.root / ".aeion-template").unlink(missing_ok=True)
+            self.next.unlink(missing_ok=True)
 
-        for option, written in (("minor", 2), ("--new-project", 4)):
+        # Each file takes five operations; a release ends with one more, the rename of .VERSION.next.
+        for option, expected in (("minor", 11), ("--new-project", 20)):
             start()
             before = files()
             code, message, operations = run(option)
             after = files()
-            self.assertEqual((code, operations), (0, 5 * written))
+            self.assertEqual((code, operations), (0, expected))
             for first in range(1, operations + 1):
                 # The operation fails once, or it and all that follow fail, the clean-up included.
                 for broken in (lambda call: call == first, lambda call: call >= first):
                     start()
                     self.assertEqual(run(option, broken)[0], 1)
+                    if broken(operations + 1):
+                        self.assertFalse(option == "--new-project" and self.next.exists())
+                    else:
+                        # After one failure, .VERSION.next stays only for a release whose CHANGELOG.md is already written.
+                        cut = option == "minor" and files()["CHANGELOG.md"] == after["CHANGELOG.md"]
+                        self.assertEqual(self.next.exists(), cut)
                     for name, text in files().items():
                         self.assertIn(text, (before.get(name), after[name]))
                     self.assertEqual(run(option)[:2], (0, message))
                     self.assertEqual(files(), after)
+                    self.assertFalse(self.next.exists())
 
     def test_new_project_opens_the_adapt_task_and_keeps_yours(self):
         # A project's own spec and docs are never the reset's to touch.
