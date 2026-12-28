@@ -4,8 +4,8 @@ title: "Release notes and changelog lines"
 description: "One short format for every GitHub release, and how a CHANGELOG.md line is written so that the release tool can make it."
 status: stable
 generated:
-  by: aeion-template/5.0.1
-  at: 2026-12-26
+  by: aeion-template/6.2.0
+  at: 2026-12-28
 sources:
   - resource: ../../tools/release/release_notes.py
     title: "The format in code: notes writes it, problems checks it"
@@ -29,6 +29,8 @@ A person who uses the project reads the release notes, so they are short and alw
 
 - It starts with `- New: `, `- Improved: ` or `- Fixed: `, under `## [Unreleased]` in `CHANGELOG.md`.
 - Its first sentence has 140 characters at most and stands alone: only that sentence reaches the release notes.
+- It is one bullet, with no code block and no line that starts with `<`: the tool refuses such a line, here or above. An
+  example goes in the pull request.
 - `(#12)`, the pull request, ends the line once it is known.
 - An update that asks for something says so in a line of its own: `- Improved: After the update, run ...`.
 - Work that only people inside the repository notice starts with `- Docs: `, `- Tests: ` or `- Chore: `. It stays

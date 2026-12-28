@@ -4,8 +4,8 @@ title: "How code is written here"
 description: "Steps that read top to bottom, comments that say why, no needless abstraction, and the branch, pull request and review flow."
 status: stable
 generated:
-  by: aeion-template/1.0
-  at: 2026-10-20T00:00:00Z
+  by: aeion-template/6.2.0
+  at: 2026-12-28
 sources:
   - resource: ../../tools/git-hooks/pre-push
     title: "pre-push, which names this doc as its spec"
@@ -124,7 +124,7 @@ tests for what changed still run.
   so pushes stay free. A loop's pull request into `develop` merges after its `Review: OK` comment and a
   green CI; then the local `develop` pulls it before new commits.
 - A release (skill `ship`): `tools/release/release <part>` bumps `VERSION` (SemVer) and dates the
-  changelog (if it stops on the way, the same command finishes it); a pull request `develop → main` is
+  changelog (if it stops on the way, the same command finishes it, on any day); a pull request `develop → main` is
   reviewed again and merged with a merge commit after a green CI; the merged commit is tagged `vX.Y.Z`.
   The GitHub release is named exactly `vX.Y.Z` — never a sentence, never a summary — and its body is what
   `tools/release/release --notes X.Y.Z` prints, unedited, in the one shape `AGENTS.md` gives (How a task flows, Release note).
