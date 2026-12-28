@@ -112,6 +112,8 @@ a program of that machine is printed and does not fail, since only the template 
 `tools/agents/tests/test_odd_events.py` draws its events from a fixed seed, so a failure repeats, and keeps the
 events that once crashed a hook. A new hook joins its `HOOKS` list; a wider search changes `SEED` and `EVENTS`
 in a copy, never in CI.
+No suite of the template takes from Python's `random` anything but `random.Random(seed)`;
+`tools/git-hooks/tests/test_host_hooks.py` refuses it, and is silent about the tests of a project that adopted the template.
 
 CI runs every check on Python 3.14, the minimum. In Æion Template's own repository a second job runs the
 suites on 3.15; a project made from the template does not pay for it.

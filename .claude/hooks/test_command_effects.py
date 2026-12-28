@@ -12,7 +12,6 @@ Run with: python3 .claude/hooks/test_command_effects.py
 """
 import json
 import os
-import random
 import re
 import shlex
 import shutil
@@ -1752,8 +1751,9 @@ def observed(command, marker, base):
 def really(command, base):
     """The effects seen on the secret, from three runs: two markers of one length, then the second again. What differs
     between the first two came from the content, unless it differs between the last two as well: a date, or an inode. Then only
-    the marker itself tells, and "unsteady" says that it was not seen: the content may be there, compressed."""
-    first, second = ("KEY" + "".join(random.choices("abcdefghijkl", k=12)) for _ in range(2))
+    the marker itself tells, and "unsteady" says that it was not seen: the content may be there, compressed.
+    The two differ at every place after KEY, so a program that shows one byte from there is seen, and in their letters, so a sum is."""
+    first, second = "KEYabcdefghijkl", "KEYbcdefghijklb"
     seen = []
     for index, marker in enumerate((first, second, second)):
         (base / str(index)).mkdir()
