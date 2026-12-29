@@ -6,6 +6,10 @@ dates them at release time. Spec: knowledge/policies/engineering.md
 
 ## [Unreleased]
 
+## [6.3.2] - 2026-12-29
+
+- fix(tests): give the reality test two fixed markers, and refuse a suite that draws without a seed (Closes AEI-231) (#124)
+
 ## [6.3.1] - 2026-12-28
 
 - New: The dependency scan now fails when it scans nothing, or when it cannot read a dependency file. Each CI log first
