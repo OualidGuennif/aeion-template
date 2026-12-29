@@ -7,6 +7,11 @@ dates them at release time. Spec: knowledge/policies/engineering.md
 ## [Unreleased]
 - Fixed: Turning on the project's git hooks keeps the hooks your account or system already had, such as one that protects `main` (#127)
 
+- Fixed: In the factory profile the guards refuse what they would ask, so a worker no longer waits for an answer nobody gives.
+  The reason says so, and the worker takes another way or reports a blocker (#126)
+- Fixed: A clone of the project itself, from its folder, a worktree or another clone, runs without a question. A local copy of
+  another account's repository is now recognized as theirs (#126)
+
 ## [6.3.2] - 2026-12-29
 
 - fix(tests): give the reality test two fixed markers, and refuse a suite that draws without a seed (Closes AEI-231) (#124)

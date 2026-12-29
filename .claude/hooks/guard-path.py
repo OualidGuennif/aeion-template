@@ -351,7 +351,8 @@ check_intake(path, event.get("tool_name", "Read"), tool_input)
 # Not a secret, but a door: what these files say runs at the next login, or lets somebody log in.
 opened = next(filter(None, map(account_file, paths)), "") if path and event.get("tool_name") not in {"Read", "Grep", "Glob"} else ""
 if opened:
-    print(json.dumps({"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "ask", "permissionDecisionReason":
-                      f"It changes ~/{opened}, a file that opens the account or runs at its next login "
-                      "(knowledge/policies/security.md)."}}))
+    # Imported here: only a question needs the profile, and the ordinary call stays as fast.
+    from aeion_settings import ask_person
+    ask_person(ROOT, "guard-path.py", f"It changes ~/{opened}, a file that opens the account or runs at its next login "
+                                      "(knowledge/policies/security.md).")
 sys.exit(0)

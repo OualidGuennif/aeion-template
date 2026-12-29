@@ -1416,6 +1416,11 @@ class HookTests(unittest.TestCase):
             return answer['hookSpecificOutput']['permissionDecisionReason']
         for provider in providers:
             self.assertEqual(refused(provider,'ls .env'),sentence+' The command mentions a secret file (.env).',provider)
+        # Where nobody can answer, the guard refuses by itself, and its reason arrives as it is.
+        with patch.dict(os.environ,{'AEION_PROFILE':'factory'}):
+            for provider in providers:
+                with self.assertRaisesRegex(hook.GuardRefusal,r'mentions a secret file \(\.env\)\. Nobody can agree to it in this session'):
+                    refused(provider,'ls .env')
         long='word '*2000
         for given,shown in (({},''),({'permissionDecisionReason':''},''),({'permissionDecisionReason':' \n'},''),
                             ({'permissionDecisionReason':None},''),({'permissionDecisionReason':['a']},''),

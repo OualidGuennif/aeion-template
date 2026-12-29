@@ -5,7 +5,7 @@ description: "Secrets, untrusted input, SQL and commands, access boundaries, lea
 status: stable
 generated:
   by: claude-code/opus-5.6
-  at: 2026-12-28
+  at: 2026-12-29
 sources:
   - id: owasp
     resource: https://cheatsheetseries.owasp.org/cheatsheets/Secrets_Management_Cheat_Sheet.html
@@ -188,7 +188,9 @@ everywhere but in installed packages (`node_modules`, `site-packages`). Inside a
 The files of the home folder that open the account or run at its next login (`~/.bashrc`, `~/.profile`, `~/.zshrc`,
 `~/.ssh/authorized_keys`, `~/.ssh/config`, `~/.gitconfig`, ...; `ACCOUNT_FILES` in `secret_names.py`) are no
 secret, and reading them stays allowed. A write, by a command or an edit tool, asks a person. A project of
-dotfiles edits its own copies freely. An adapter that cannot ask turns a question into a refusal that gives its reason.
+dotfiles edits its own copies freely. Where nobody can answer (the
+[factory profile](../operations/setups.md#factory-profile), or an adapter that cannot ask), each question of the guards is a
+refusal that gives its reason.
 
 **To teach the guard a program**, add its line to `TABLE`; the head of the file explains the four columns:
 
@@ -226,7 +228,7 @@ on one Linux machine:
 
 Nothing of a foreign repository runs before `tools/security/repo-check` has read it, and its first run is in a
 throwaway container: [untrusted repositories](untrusted-repositories.md). The Bash guard asks a person before
-a command that would skip that.
+a command that would skip that, or refuses it where nobody can answer.
 
 ## Prompt defense baseline
 

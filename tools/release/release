@@ -34,7 +34,7 @@ import release_notes  # noqa: E402
 SEMVER = re.compile(r"(\d+)\.(\d+)\.(\d+)")
 UNRELEASED = "## [Unreleased]"
 # The fingerprint of knowledge/spec/spec.json as this release of the template ships it; its test fails when it is old.
-TEMPLATE_SPEC = "b7202b9f0e4be45a3623510525d35ad13024f33f689043f0229cee08f469811d"
+TEMPLATE_SPEC = "053f81564f9fbb78324918448d7c2bbe7b6b3fbc076caf68f9112f91aa3b4e66"
 ADAPT = "## Adapt Æion Template to this project"
 ADAPT_ENTRY = f"""{ADAPT} — ACTIVE
 - Owner decision: <date>, started from Æion Template (knowledge/decisions/ADR-001).

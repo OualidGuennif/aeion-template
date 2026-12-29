@@ -1458,15 +1458,16 @@ def made(base, *secrets):
     return home, project
 
 
-def environment(home):
-    return {**os.environ, "HOME": str(home)}
+def environment(home, profile="human"):
+    # Always set: a runner may export the factory profile, or this clone's settings may hold it.
+    return {**os.environ, "HOME": str(home), "AEION_PROFILE": profile}
 
 
-def judged(command, project, home, script=HOOKS / "guard-bash.py", **event):
+def judged(command, project, home, script=HOOKS / "guard-bash.py", profile="human", **event):
     """The answer of a guard, as a process of its own: deny, ask or pass, and why."""
     event = event or {"tool_name": "Bash", "tool_input": {"command": command}}
     done = subprocess.run([sys.executable, str(script)], input=json.dumps({"session_id": "effects", "cwd": str(project), **event}),
-                          capture_output=True, text=True, cwd=project, env=environment(home))
+                          capture_output=True, text=True, cwd=project, env=environment(home, profile))
     if done.returncode == 2:
         return "deny", done.stderr
     if done.returncode:
@@ -1808,6 +1809,22 @@ class CommandEffects(unittest.TestCase):
 
     def test_a_command_that_changes_or_deletes_a_secret_asks_a_person(self):
         self.expect("ask", commands_of(ASK))
+
+    def test_where_nobody_can_answer_every_question_is_a_refusal(self):
+        def alone(command="", **event):
+            return judged(command, self.project, self.home, profile="factory", **event)
+        accounts = [str(self.home / name) for name in (".bashrc", ".zshrc", ".profile", ".ssh/authorized_keys", ".ssh/config", ".gitconfig")]
+        with ThreadPoolExecutor(WORKERS) as pool:
+            answers = [*pool.map(alone, commands_of(ASK)),
+                       *pool.map(lambda path: alone(script=HOOKS / "guard-path.py", tool_name="Write", tool_input={"file_path": path}), accounts)]
+        wrong = [f"{asked!r} must be refused in the factory profile, is {answer}: {why.strip()[-200:]}"
+                 for asked, (answer, why) in zip([*commands_of(ASK), *accounts], answers)
+                 if answer != "deny" or "Nobody can agree to it in this session" not in why]
+        self.assertEqual(wrong, [], "\n" + "\n".join(wrong[:40]))
+        self.assertEqual(alone("git status --short")[0], "pass")
+        # A question written beside the one function that asks would forget the profile.
+        for guard in ("guard-bash.py", "guard-path.py"):
+            self.assertNotIn("permissionDecision", (HOOKS / guard).read_text(), guard)
 
     def test_the_daily_work_of_an_agent_passes(self):
         self.expect("pass", commands_of(PASS))

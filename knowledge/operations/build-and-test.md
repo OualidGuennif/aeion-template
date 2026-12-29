@@ -91,10 +91,10 @@ CI runs those three checks, `template-tests` and security scans on pushes to `ma
 OSV-Scanner is pinned by its checksum in `tools/osv/osv-scan`, and Semgrep with all its packages by their hashes in
 `tools/semgrep/requirements.txt`; no scan runs a container image.
 `stale` and `orphans` remain manual checks; CI exercises their fixtures through `template-tests`.
-The suites do not depend on the caller's environment. The hook suite and the adapter suite
-(`tools/agents/tests/test_hooks.py`) clear every `AEION_` variable they inherit, and a test that needs a
-profile sets it itself; `template-tests` runs both with `AEION_PROFILE=factory` exported, as an agent
-runner starts them. The adapter suite also keeps the hooks' per-session files in a
+The suites do not depend on the caller's environment. Those that run the guards (the two in `.claude/hooks/`,
+`tools/agents/tests/test_hooks.py` and `tools/security/tests/test_repo_check.py`) set the profile each case needs, whatever
+they inherit or this clone's settings hold; `template-tests` runs them with `AEION_PROFILE=factory` exported, as an agent
+runner starts them. What asks a person in the `human` profile is judged again in `factory`, where it must be a refusal. The adapter suite also keeps the hooks' per-session files in a
 temporary folder of its own per run, so another user's files in a shared `/tmp` cannot refuse them.
 Every suite that creates a repository imports `tools/isolated_git.py`, which drops the settings a caller gives git for
 one command (`GIT_CONFIG_COUNT` with its keys and values, `GIT_CONFIG_PARAMETERS`); `template-tests` exports a

@@ -6,7 +6,7 @@ status: stable
 review_after: 2027-06-25
 generated:
   by: claude-code/opus-5.6
-  at: 2026-12-28
+  at: 2026-12-29
 verified:
   - at: 2026-12-25
     what: "test_repo_check.py: 28 passed, with inert traps that are never run. On copies of six of the owner's repositories it stops on 0 to 11 files each: agent hooks, launchers and setup scripts. The guard's fingerprint takes 0.3 s on 49,000 files."
@@ -38,7 +38,8 @@ Nothing in that study runs on a Mac or a Linux server. The trick, code at import
 
 ## Rules
 
-A repository is foreign when its `origin` belongs to another account than this project's.
+A repository is foreign when its `origin` belongs to another account than this project's. An `origin` that is a folder is
+followed to the repository it names, five times at most, and the account at the end counts.
 
 1. **Read before running.** Clone it, then `tools/security/repo-check <folder>`. No install, import, test,
    build or `--help` before that. Never open it in an editor or an agent that starts its tasks or hooks.
@@ -80,7 +81,9 @@ three seconds and cannot read them all again. An edit, a patch or a new file the
 
 `guard-bash` asks a person before a command that runs code in a foreign repository not cleared as it is
 now, clones and runs in one go, installs from a repository's address, or pipes a download into a shell.
-Reading (`git log`, `grep`, `ls`) never asks. The reason names both sides, because an SSH host alias
+Reading (`git log`, `grep`, `ls`) never asks. A clone of this project's own code may run in the same line: the guard looks
+at the source alone, an address of its account or a folder that comes from it, and asks when it cannot tell which folder
+that is (a variable, a glob, `ssh`, an option it does not know). The reason names both sides, because an SSH host alias
 (`git@github-work:me/app.git`) reads as another account: the repository's account, and this project's own, or that the
 project has no `origin` or is a plain folder without git. Such a project has no account, so every repository
 with an `origin` is foreign to it. The question is about code nobody read: the project's `origin` is not changed to silence it.
@@ -88,8 +91,9 @@ with an `origin` is foreign to it. The question is about code nobody read: the p
 After a STOP nothing clears the repository for the agent: a person reads the files it names and runs the command
 themselves, in their own terminal. The clone of Æion Template is such a repository: `repo-check` stops on its agent
 hooks and on the scanner's own patterns, by design, and no exception is made for it. A
-[template update](../operations/template-update.md) runs from that clone. In a harness whose adapter cannot ask, the
-question arrives as a refusal with the same reason ([agent compatibility](../operations/agent-compatibility.md)).
+[template update](../operations/template-update.md) runs from that clone. Where nobody can answer, the question arrives as
+a refusal with the same reason: in the [factory profile](../operations/setups.md#factory-profile), and in a harness whose
+adapter cannot ask ([agent compatibility](../operations/agent-compatibility.md)).
 
 ## What it does not do
 

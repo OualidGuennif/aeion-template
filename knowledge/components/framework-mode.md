@@ -103,7 +103,7 @@ The same per-clone settings carry the doc gate's mode. Agents read the settings 
 ## Outputs
 
 - `doc_gate()` answers `enforce`, `warn` or `off`; `enforce` when absent. The [doc gate](doc-gate.md) reads it at each event.
-- `profile()` answers `human` or `factory` and its source (`env`, `file`, or `None`); defaults and fails closed to `human`. `skill_set()` resolves `human`/`factory` through [Aeion Packs](aeion-packs.md) (`packs/human-dev/pack.toml` and `packs/autonomous-factory/pack.toml`, falling back to the built-in muted sets on legacy clones and failing closed to `human` on corruption) and partitions native skills under `.agents/skills/` into `active` and `muted`.
+- `profile()` answers `human` or `factory` and its source (`env`, `file`, or `None`); defaults and fails closed to `human`. `ask_person()` ends a guard on its question: asked in `human`, refused with the same reason in `factory`. `skill_set()` resolves `human`/`factory` through [Aeion Packs](aeion-packs.md) (`packs/human-dev/pack.toml` and `packs/autonomous-factory/pack.toml`, falling back to the built-in muted sets on legacy clones and failing closed to `human` on corruption) and partitions native skills under `.agents/skills/` into `active` and `muted`.
 - `framework()` answers the address and its source, or none.
 - `local_spec()` answers the specification of the working tree, its fingerprint and its path when its lock vouches for it; nothing
   when there is no lock; a problem when there are several locks, a link or a path out of the project, another fingerprint, project or
