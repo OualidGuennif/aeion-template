@@ -5,6 +5,7 @@ Every notable change, newest first ([Keep a Changelog](https://keepachangelog.co
 dates them at release time. Spec: knowledge/policies/engineering.md
 
 ## [Unreleased]
+- Fixed: Turning on the project's git hooks keeps the hooks your account or system already had, such as one that protects `main` (#127)
 
 - Fixed: In the factory profile the guards refuse what they would ask, so a worker no longer waits for an answer nobody gives.
   The reason says so, and the worker takes another way or reports a blocker (#126)

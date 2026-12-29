@@ -2,6 +2,8 @@
 # The checks every committer gets, human or agent (git config core.hooksPath tools/git-hooks).
 # Spec: knowledge/operations/build-and-test.md
 set -uo pipefail
+# The machine's own pre-commit first: it can refuse the commit.
+"${0%/*}/machine-hook" pre-commit "$@" || exit
 cd "$(git rev-parse --show-toplevel)" || exit 1
 status=0
 check() {

@@ -6,7 +6,7 @@ status: stable
 review_after: 2027-01-29
 generated:
   by: claude-code/opus-5.6
-  at: 2026-12-28
+  at: 2026-12-29
 verified:
   - at: 2026-11-12
     what: "tools/agents/tests/test_template_update.py: 41 passed; links and regular-file ancestors refuse before any write, including proposal paths"
@@ -159,8 +159,9 @@ Template clone` (its hint names `--root <project>` when `--root` is no folder).
 13. A template file the project holds as an older release's untouched copy takes the target, even
     when the template left it alone since the baseline; an edited one is never caught up —
     `test_an_older_untouched_copy_takes_the_target`, `test_an_edited_older_copy_is_never_caught_up`.
-14. A template link the release removed is removed, a folder new in the template comes in while one the
-    project left out stays out, and a renamed file moves — `test_a_removed_template_link_is_removed`,
+14. A template link the release removed is removed, a new one comes in unless the project has a file there, a folder new in
+    the template comes in while one the project left out stays out, and a renamed file moves —
+    `test_a_removed_template_link_is_removed`, `test_a_new_link_comes_in_and_the_file_of_the_project_stays`,
     `test_a_new_template_folder_comes_in_and_a_left_out_one_does_not`,
     `test_a_renamed_template_file_moves_and_its_empty_folder_goes`.
 15. An untouched project adopted at v2.1.1 commits again after the update and the step it names
