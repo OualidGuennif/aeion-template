@@ -6,6 +6,8 @@ dates them at release time. Spec: knowledge/policies/engineering.md
 
 ## [Unreleased]
 
+## [6.4.1] - 2026-12-29
+
 - Improved: The question about “Untrusted code” gives the line that stops it for your own GitHub accounts, and `AGENTS.md` and
   the getting-started guide explain it (#131)
 
