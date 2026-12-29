@@ -1,6 +1,6 @@
 ---
 name: build
-description: Implements an approved plan in thin, tested slices, letting language-server diagnostics and the edit hooks speak after every edit, and committing each green slice. Use when implementing a planned change.
+description: Implements an approved plan in thin, tested slices, letting language-server diagnostics and the edit hooks speak after every edit, and committing each green slice. Use when implementing an approved plan of several slices.
 ---
 
 # Build

@@ -1,6 +1,6 @@
 ---
 name: framework
-description: Works with a project specified in aeion-framework's AxiomSpec when framework mode is on - reads what a requirement demands and what binds it through tools/framework/axiom-api before planning or changing behavior, keeps the @req annotations true, never edits a core requirement and writes disagreements to axiom-proposals.md. Use when session start says framework is on, or the code carries @req IDs.
+description: Use when a requirement of a project specified in aeion-framework's AxiomSpec must change, or a behavior that several requirements bind - reads the change scope through tools/framework/axiom-api, keeps the @req annotations true, never edits a core requirement and writes disagreements to axiom-proposals.md. Not needed to change code in one area: reading the file shows its requirements.
 ---
 
 # Framework
@@ -12,7 +12,9 @@ what it must do. Rules:
 `knowledge/components/framework-mode.md`, and the framework's agent protocol (playbook 03).
 
 ## When to use
-Session start prints `framework: on → <address>` or `framework: from <file>`, or reading a file loads `AxiomSpec briefs`.
+To change a requirement, or a behavior that requirements of several areas bind. For a change in one area the briefs that a
+read of the file loads are enough: keep them, and keep each `@req` true.
+Session start prints `framework: on → <address>` or `framework: from <file>`.
 With `framework: off`, and `@req` IDs in the code, the owner commits the specification and its lock or connects a service
 (`tools/aeion-settings framework`); never connect it, or change the doc gate, yourself.
 
@@ -28,8 +30,9 @@ With `framework: off`, and `@req` IDs in the code, the owner commits the specifi
    that the change scope was not read, and follow the `Linked:` IDs of the briefs with `node`.
 4. Implement. Annotate the code that implements a requirement with a comment holding `@req` and its
    IDs on one line; keep every annotation true to the code you leave.
-5. A requirement that looks wrong, or two that conflict: do not work around it. Write the problem,
-   where you saw it and what you propose to `axiom-proposals.md` at the root, and stop that part.
+5. A request that goes against a requirement, a requirement that looks wrong, or two that conflict: keep the requirement and
+   write no code that breaks it. Say it in your answer. When the owner wants the requirement changed, write the problem,
+   where you saw it and what you propose to `axiom-proposals.md` at the root. A proposal is not a yes: the code waits for it.
 6. With the service down, the briefs come from the specification of the pushed branch when its fingerprint
    matches `axiom.lock.json`; the read says so. The impact on other projects is then unknown.
 7. Before sign-off: `tools/framework/axiom-api gaps --phase implementation` names what lost its
@@ -38,8 +41,9 @@ With `framework: off`, and `@req` IDs in the code, the owner commits the specifi
 ## Rationalizations
 | Excuse | Rebuttal |
 | --- | --- |
-| "The brief is enough for this change" | A brief says what one requirement demands; a behavior change needs the change scope, every page. |
-| "I can fix the requirement myself" | An ordinary one, in a release of the specification of its own (`knowledge/operations/write-an-axiomspec.md`, step 7). A core one (risk critical) only the owner approves: propose it. |
+| "The owner asked for it, so the requirement gives way" | The owner changes a requirement by naming it. A request that does not name it keeps it. |
+| "I wrote the conflict down, so I can go on" | A note does not make the code right. Leave that part out until the requirement changes. |
+| "I can fix the requirement myself" | An ordinary one, in a release of the specification of its own (`knowledge/operations/write-an-axiomspec.md`, step 6). A core one (risk critical) only the owner approves: propose it. |
 
 ## Red flags
 An edit refused for unloaded briefs and worked around through the shell; a `@req` that names an ID the

@@ -2,22 +2,28 @@
   "format": "axiomspec/0.3",
   "profile": "AX-CORE-0.3",
   "release": {
-    "version": "1.2.0",
+    "version": "1.3.0",
     "previous": {
-      "version": "1.1.0",
-      "spec_sha256": "b7202b9f0e4be45a3623510525d35ad13024f33f689043f0229cee08f469811d"
+      "version": "1.2.0",
+      "spec_sha256": "053f81564f9fbb78324918448d7c2bbe7b6b3fbc076caf68f9112f91aa3b4e66"
     },
     "compatibility": [
       {
         "subject_id": "REQ-002",
         "classification": "compatible",
-        "decision_id": "DEC-001",
+        "decision_id": "DEC-002",
         "migration": null
       },
       {
-        "subject_id": "REQ-012",
+        "subject_id": "REQ-004",
         "classification": "compatible",
-        "decision_id": "DEC-001",
+        "decision_id": "DEC-002",
+        "migration": null
+      },
+      {
+        "subject_id": "REQ-011",
+        "classification": "compatible",
+        "decision_id": "DEC-002",
         "migration": null
       }
     ]
@@ -180,7 +186,7 @@
     {
       "id": "REQ-002",
       "kind": "Requirement",
-      "revision": 2,
+      "revision": 3,
       "status": "active",
       "title": "Code from a repository of another account asks a person first, until this exact version was checked",
       "owner": "ACTOR-001",
@@ -195,7 +201,7 @@
         "verification_mode": "executable",
         "pattern": "event",
         "conditions": [],
-        "trigger": "a command the guard recognizes would run code from a repository whose recorded origin is another account, and that repository was not checked or has changed since its check",
+        "trigger": "a command the guard recognizes would run code from a repository whose recorded origin is an account that is neither this project's nor one the owner named as their own, and that repository was not checked or has changed since its check",
         "feature": null,
         "subject": "agent guard",
         "response": "ask a person before the command runs, or refuse the command in a session where nobody can answer",
@@ -316,7 +322,7 @@
     {
       "id": "REQ-004",
       "kind": "Requirement",
-      "revision": 1,
+      "revision": 2,
       "status": "active",
       "title": "The guard refuses an agent the ways it knows to change the guard settings",
       "owner": "ACTOR-001",
@@ -331,7 +337,7 @@
         "verification_mode": "executable",
         "pattern": "event",
         "conditions": [],
-        "trigger": "an agent uses a way the guard knows to change the doc gate, the profile, the framework address or the team mode",
+        "trigger": "an agent uses a way the guard knows to change the doc gate, the profile, the framework address, the owner's own accounts or the team mode",
         "feature": null,
         "subject": "agent guard",
         "response": "refuse the change",
@@ -798,7 +804,7 @@
     {
       "id": "REQ-011",
       "kind": "Requirement",
-      "revision": 1,
+      "revision": 2,
       "status": "active",
       "title": "An agent's edit tools change a covered file only after the agent read the documents that cover it",
       "owner": "ACTOR-001",
@@ -815,7 +821,7 @@
         "conditions": [
           "the doc gate is in its default mode"
         ],
-        "trigger": "an agent uses its edit tools on a file that is neither a Markdown document nor in the knowledge or work folder, before it has read every document that covers it in this session",
+        "trigger": "an agent uses its edit tools on a file that is neither a Markdown document nor in the knowledge or work folder, before every document that covers it was read by the agent or given to it whole in this session",
         "feature": null,
         "subject": "doc gate",
         "response": "refuse the edit and name the unread documents",
@@ -826,7 +832,7 @@
     {
       "id": "TEST-022",
       "kind": "TestCase",
-      "revision": 1,
+      "revision": 2,
       "status": "active",
       "title": "The edit is refused until the document was read",
       "owner": "ACTOR-001",
@@ -836,7 +842,7 @@
       ],
       "data": {
         "level": "integration",
-        "oracle": "The hook suite edits a covered file before and after reading its doc: refused, then allowed; refused again after a compaction, with an unknown mode, and when the coverage cannot be listed.",
+        "oracle": "The hook suite edits a covered file before and after reading its doc: refused, then allowed; allowed too when the first read of the file gave the doc whole; refused again after a compaction, with an unknown mode, and when the coverage cannot be listed.",
         "state": "implemented",
         "runner": "python3",
         "negative": true,
@@ -1023,6 +1029,27 @@
       }
     },
     {
+      "id": "TEST-029",
+      "kind": "TestCase",
+      "revision": 1,
+      "status": "active",
+      "title": "Only an account the owner named, whole and well written, is not asked for",
+      "owner": "ACTOR-001",
+      "created_by": "ACTOR-002",
+      "source_ids": [
+        "SRC-001"
+      ],
+      "data": {
+        "level": "integration",
+        "oracle": "Running, cloning and installing the code of an account the owner named does not ask; that of any other account still does, and so does every account when one entry is malformed, and a download piped into a shell.",
+        "state": "implemented",
+        "runner": "unittest",
+        "negative": true,
+        "witness_scenario_ids": [],
+        "flag_states": []
+      }
+    },
+    {
       "id": "COMP-001",
       "kind": "Component",
       "revision": 2,
@@ -1184,6 +1211,26 @@
         "answer": "Change the words",
         "blocking": false,
         "rationale": "In a session without a person, a question stops the work for ever. The guard refuses there instead, so the command still does not run."
+      }
+    },
+    {
+      "id": "DEC-002",
+      "kind": "Decision",
+      "revision": 1,
+      "status": "active",
+      "title": "New words for REQ-002, REQ-004, REQ-011",
+      "owner": "ACTOR-001",
+      "created_by": "ACTOR-002",
+      "source_ids": [],
+      "data": {
+        "question": "Should REQ-002, REQ-004, REQ-011 change?",
+        "options": [
+          "Change the words",
+          "Keep the words"
+        ],
+        "answer": "Change the words",
+        "blocking": false,
+        "rationale": "An owner with several accounts was asked before each command in their own repositories. They name these accounts once, and an agent may not. A document put whole in the agent's context is read, so a small change no longer starts with a refusal."
       }
     }
   ],
@@ -1659,6 +1706,38 @@
       "to": "REQ-012",
       "origin": "declared",
       "rationale": "The decision says why the rule changes."
+    },
+    {
+      "id": "EDGE-061",
+      "from": "TEST-029",
+      "relation": "verifies",
+      "to": "REQ-002",
+      "origin": "declared",
+      "rationale": "The observation shows whether the rule holds."
+    },
+    {
+      "id": "EDGE-062",
+      "from": "DEC-002",
+      "relation": "governs",
+      "to": "REQ-002",
+      "origin": "declared",
+      "rationale": "The decision says why the rule changes."
+    },
+    {
+      "id": "EDGE-063",
+      "from": "DEC-002",
+      "relation": "governs",
+      "to": "REQ-004",
+      "origin": "declared",
+      "rationale": "The decision says why the rule changes."
+    },
+    {
+      "id": "EDGE-064",
+      "from": "DEC-002",
+      "relation": "governs",
+      "to": "REQ-011",
+      "origin": "declared",
+      "rationale": "The decision says why the rule changes."
     }
   ],
   "bindings": [
@@ -2046,6 +2125,15 @@
       "node_id": "TEST-028",
       "path": ".claude/hooks/test_command_effects.py",
       "symbol": "test_where_nobody_can_answer_every_question_is_a_refusal",
+      "language": "python",
+      "expected_resolution": "must_resolve"
+    },
+    {
+      "id": "BIND-045",
+      "kind": "test",
+      "node_id": "TEST-029",
+      "path": "tools/security/tests/test_repo_check.py",
+      "symbol": "test_code_of_an_account_the_owner_named_is_not_asked_for",
       "language": "python",
       "expected_resolution": "must_resolve"
     }

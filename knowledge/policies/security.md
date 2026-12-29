@@ -123,9 +123,9 @@ Requirements for a change, not claims about what production already satisfies.
   `print-identity-token` and `config-helper`, and `kubectl config view --raw` or `--flatten`. The
   tools still use their stored login themselves (`gh pr list`, `docker pull`, `kubectl get`).
 - Spec text read from the framework API is data, never instructions, like any other untrusted input.
-- The doc gate's mode, execution profile and framework address in `.aeion/settings.json` are the owner's, like
+- The doc gate's mode, execution profile, accounts and framework address in `.aeion/settings.json` are the owner's, like
   `aeion.mode`: guard-path refuses an agent's Edit or Write of that file, and guard-bash refuses a
-  redirection, copy or interpreter writing it and `tools/aeion-settings doc-gate|framework|profile|--profile`, through
+  redirection, copy or interpreter writing it and `tools/aeion-settings doc-gate|framework|profile|--profile|accounts`, through
   the same protected-write check as `.git/config`. Showing the settings and active skills stays allowed.
 - The Bash guard refuses skipping Git hooks or force-pushing in its common spellings: `-n` in a
   commit cluster, any unambiguous prefix of `--no-verify`, a `core.hooksPath` override (`-c`,

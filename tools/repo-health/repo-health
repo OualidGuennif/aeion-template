@@ -8,7 +8,7 @@ Caps: AGENTS.md at most 120 lines; work/current.md at most 150; no source file, 
 lines; no comment block over 20 lines; at most nine top-level folders, not counting a folder releases leave out
 (`/name export-ignore`). Warns, never fails: past 20 unfilled handover skeletons; a source file over 600 lines; a
 folder with more than 25 source files of its own; an `apps/<name>` or `packages/<name>` without a README.md.
-Spec: knowledge/policies/engineering.md
+Spec: knowledge/policies/repo-organization.md
 """
 import json
 import re

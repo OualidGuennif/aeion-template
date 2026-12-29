@@ -119,6 +119,15 @@ def is_project(folder, root):
     return os.path.realpath(folder) == os.path.realpath(root)
 
 
+def mine(name, root, own):
+    """Whether an account is this project's own, or one that the owner named with tools/aeion-settings accounts."""
+    if not name or name == own:
+        return bool(name)
+    # Imported here: it would slow every command, and few name another account.
+    from aeion_settings import own_accounts
+    return name in own_accounts(root)
+
+
 def origin(url, base, root, own):
     """The account an `origin` belongs to. One that is a folder is followed, from `base`, until this project or an address; one
     that leads nowhere is read as it is written."""
@@ -287,7 +296,7 @@ def own_clone(command, commands, at, base, root, own):
     # gh takes no folder: its `owner/name` is on the forge.
     path = "" if called(words) == "gh" else os.path.expanduser(local_path(source))
     if not path:
-        return bool(own) and account(source + "/") == own
+        return mine(account(source + "/"), root, own)
     if ELSEWHERE.search(command) or any(EXPANDS.search(word) for word in (path, *moves)):
         return False
     folders = [base] if os.path.isabs(path) else places(commands[:at], base)
@@ -295,7 +304,7 @@ def own_clone(command, commands, at, base, root, own):
     found = [one for one in found if one]
     return bool(found) and all(
         is_project(work_tree(one), root)
-        or bool(own) and origin(address(".", f"--git-dir={one}"), work_tree(one), root, own) == own for one in found)
+        or mine(origin(address(".", f"--git-dir={one}"), work_tree(one), root, own), root, own) for one in found)
 
 
 def refusal(command, commands, bases, root):
@@ -310,7 +319,8 @@ def refusal(command, commands, bases, root):
     clones = []
     for at, words in enumerate(commands):
         name = called(words)
-        if name in MANAGERS and any(REMOTE.match(word) and account(word) != own for word in words[1:]):
+        if name in MANAGERS and any(REMOTE.match(word) and account(word) != own and not mine(account(word), root, own)
+                                    for word in words[1:]):
             return "it installs or runs a repository straight from its address; clone it and run tools/security/repo-check on it first"
         if (name == "git" and "clone" in words[1:]) or (name == "gh" and words[1:3] == ["repo", "clone"]):
             clones.append(at)
@@ -320,10 +330,11 @@ def refusal(command, commands, bases, root):
             clones = []
             for top in repositories(words, bases):
                 theirs = own if top == Path(root).resolve() else origin(address(top), top, root, own)
-                if theirs not in ("", own) and not cleared(root, top):
+                if theirs not in ("", own) and not mine(theirs, root, own) and not cleared(root, top):
                     return (f"it runs code from a repository of {shown(theirs)} that was not checked, or changed since, "
                             f"and {own_side(root, own)}; run tools/security/repo-check on its folder first. After a STOP, a "
-                            "person reads the files it names and runs the command themselves, in their own terminal")
+                            "person reads the files it names and runs the command themselves, in their own terminal. The owner "
+                            "of several accounts names them once with tools/aeion-settings accounts")
     return None
 
 

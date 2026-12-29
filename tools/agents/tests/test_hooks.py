@@ -1000,15 +1000,17 @@ class HookTests(unittest.TestCase):
         docs=('knowledge/policies/engineering.md','knowledge/policies/owner-preferences.md')
         (self.root/'knowledge/policies').mkdir()
         for doc in ('AGENTS.md',*docs):
-            (self.root/doc).write_text('# Rules\n')
+            (self.root/doc).write_text('# Rules\n\n- A rule.\n')
         (self.root/'src').mkdir()
         (self.root/'src/a.py').write_text('a = 1\n')
         self.git('add','.')
         self.git('commit','-qm','rules')
         patch_text='*** Begin Patch\n*** Update File: src/a.py\n@@\n-a = 1\n+a = 2\n*** End Patch'
         edit={'tool_name':'apply_patch','tool_input':{'command':patch_text}}
-        self.call(hook_event_name='SessionStart',source='startup')
-        with self.assertRaisesRegex(hook.GuardRefusal,f'first code edit of this context, read {", ".join(docs)}:'):
+        # engineering.md comes with the start, so only the owner's preferences are left to ask for.
+        start=self.call(hook_event_name='SessionStart',source='startup')
+        self.assertIn(f'{docs[0]}, which holds for any code (no need to open it):',start['hookSpecificOutput']['additionalContext'])
+        with self.assertRaisesRegex(hook.GuardRefusal,f'first code edit of this context, read {docs[1]}:'):
             self.call(**edit)
         self.assertEqual(self.call(**edit),{})
         (self.root/'src/a.py').write_text('a = 2\n')
@@ -1016,14 +1018,69 @@ class HookTests(unittest.TestCase):
         # The first stop of the context asks; the next one lets the agent finish.
         stop=self.call(hook_event_name='Stop')
         self.assertEqual(stop.get('decision'),'block')
-        self.assertIn(f'not read in this context: {", ".join(docs)}.',stop['reason'])
+        self.assertIn(f'not read in this context: {docs[1]}.',stop['reason'])
         self.assertEqual(self.call(hook_event_name='Stop'),{})
         # A compaction opens a new context, where AGENTS.md is owed too; read through the shell, nothing is asked.
-        self.call(hook_event_name='SessionStart',source='compact')
-        with self.assertRaisesRegex(hook.GuardRefusal,f'read AGENTS.md, {", ".join(docs)}:'):
+        start=self.call(hook_event_name='SessionStart',source='compact')
+        self.assertIn(f'{docs[0]}, which holds for any code',start['hookSpecificOutput']['additionalContext'])
+        with self.assertRaisesRegex(hook.GuardRefusal,f'read AGENTS.md, {docs[1]}:'):
             self.call(**edit)
         self.call(hook_event_name='PostToolUse',tool_name='Bash',tool_input={'command':f'sed -n 1,80p AGENTS.md {" ".join(docs)}'})
         self.assertEqual(self.call(hook_event_name='Stop'),{})
+
+    def test_a_harness_that_shows_nothing_of_a_start_is_asked_to_read_the_key_doc(self):
+        doc='knowledge/policies/engineering.md'
+        (self.root/'knowledge/policies').mkdir()
+        (self.root/doc).write_text('# Rules\n\n- A rule.\n')
+        (self.root/'src').mkdir()
+        (self.root/'src/a.py').write_text('a = 1\n')
+        # An Antigravity payload without a session: one key per clone.
+        keys={'opencode':f'key-doc-opencode-{os.getpid()}','grok':f'key-doc-grok-{os.getpid()}','antigravity':None}
+        for provider,session in keys.items():
+            with self.subTest(provider):
+                for kind in ('read','asked','shown'):
+                    state=Path(tempfile.gettempdir())/f'claude-doc-{kind}-{hook.key(provider,{"session_id":session} if session else {})}'
+                    state.unlink(missing_ok=True)
+                    self.addCleanup(state.unlink,missing_ok=True)
+                start=self.call(provider,hook_event_name='SessionStart',source='startup',session_id=session)
+                self.assertNotIn('A rule.',json.dumps(start))
+                with self.assertRaisesRegex(hook.GuardRefusal,f'read {doc}'):
+                    if session:
+                        self.call(provider,tool_name='Edit',tool_input={'filePath':str(self.root/'src/a.py')},session_id=session)
+                    else:
+                        self.agy('replace_file_content',{'TargetFile':str(self.root/'src/a.py')})
+
+    def gate_log(self,provider,session,kind):
+        """One of the doc gate's own files for a session, removed now and after the test."""
+        path=Path(tempfile.gettempdir())/f'claude-doc-{kind}-{hook.key(provider,{"session_id":session})}'
+        path.unlink(missing_ok=True)
+        self.addCleanup(path.unlink,missing_ok=True)
+        return path
+
+    def test_opencode_forgets_what_was_read_when_it_compacts(self):
+        session=f'compacts-{os.getpid()}'
+        logs={kind:self.gate_log('opencode',session,kind) for kind in ('read','asked','shown','reset')}
+        self.call('opencode',hook_event_name='PostToolUse',tool_name='Read',tool_input={'filePath':str(self.root/'knowledge/a.md')},session_id=session)
+        self.assertEqual(logs['read'].read_text().split(),['knowledge/a.md'])
+        self.call('opencode',hook_event_name='PreCompact',session_id=session)
+        self.assertFalse(logs['read'].exists())
+        self.assertTrue(logs['reset'].exists())
+
+    def test_the_key_doc_is_given_only_where_it_fits_whole(self):
+        doc='knowledge/policies/engineering.md'
+        (self.root/'knowledge/policies').mkdir()
+        for size,given in ((5_000,True),(9_500,False)):
+            with self.subTest(size):
+                session=f'fits-{size}-{os.getpid()}'
+                read=self.gate_log('codex',session,'read')
+                for kind in ('asked','shown'):
+                    self.gate_log('codex',session,kind)
+                (self.root/doc).write_text('# Rules\n\n'+'x'*size)
+                start=self.call('codex',hook_event_name='SessionStart',source='startup',session_id=session)
+                text=start['hookSpecificOutput']['additionalContext']
+                self.assertLessEqual(len(text),10_000)
+                self.assertEqual('x'*size in text,given)
+                self.assertEqual(read.exists(),given)
 
     def test_devin_edits_are_recorded_for_feedback_and_sign_off(self):
         key=hook.key('devin',self.event)

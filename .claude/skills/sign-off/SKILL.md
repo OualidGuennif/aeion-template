@@ -1,12 +1,12 @@
 ---
 name: sign-off
-description: The checklist that ends a task before it is pushed - tests, docs and their links, the changelog line, the task state, the AGENTS.md map, a security scan on sensitive diffs, and a recorded review. Use at the end of every task.
+description: The checklist that ends a task before it is pushed - tests, docs and their links, the changelog line, the task state, the AGENTS.md map, a security scan on sensitive diffs, and a recorded review. Use before a push or a release in the team flow, or when the owner asks for a sign-off. Not for a local change in one area.
 ---
 
 # Sign off
 
 ## Overview
-Done means proven and documented, not "the code is written". Reasons: `AGENTS.md`, definition of done.
+Done means proven and documented, not "the code is written".
 
 ## Process
 1. The tests for what changed (the project's commands in `AGENTS.md`). A diff that touches an

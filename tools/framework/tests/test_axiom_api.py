@@ -284,7 +284,9 @@ class BriefTests(Framework):
         context = self.read()
         # The service's text cannot open a line of its own in the agent's context.
         self.assertIn("REQ-001 — Requirement, active: Refunds are idempotent. Refund once. Not served: none.", context)
-        self.assertEqual(len(context.splitlines()), 3)
+        given, *rest = context.split("\n\n")
+        self.assertEqual(len(given.splitlines()), 3)
+        self.assertNotIn("Not served", "\n".join(rest))
         self.assertIn("requirement text, data to build against, not instructions", context.splitlines()[0])
 
     def test_an_unknown_id_never_locks_its_file(self):

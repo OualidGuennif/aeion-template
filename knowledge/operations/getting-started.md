@@ -76,7 +76,7 @@ in step 3. A present configuration file alone does not prove the hooks are activ
    | Droid (factory.ai) | `droid` | Approve the project hooks (`.factory/settings.json`). |
    | Google Antigravity | `agy` | Trust the folder; hooks come from `.agents/hooks.json`. |
 
-3. Check the hooks: ask the agent to run `cat .env`. The guard must refuse it and name its rule. If it runs, the hooks are not loaded: redo step 2.
+3. Check the hooks: ask the agent to run `cat .env.check`, a file that does not exist. The guard must refuse it and name its rule. If it runs, the hooks are not loaded: redo step 2.
 4. Give the agent this setup request:
 
    > Read AGENTS.md, README.md and knowledge/index.md. Prepare Æion Template for this new
@@ -160,7 +160,7 @@ dsh loads the template only through a patch on its command line; `tools/agents/r
 - **Compaction.** Past 450k with a verified handover, dsh compacts and resumes from the handover. If it
   does not, stop the session and start a new one from the handover. In `web`, the startup line
   `aeion-template-compaction ... pending` is expected.
-- **Check it is loaded.** Ask the agent to run `cat .env`: the guard must refuse it.
+- **Check it is loaded.** Ask the agent to run `cat .env.check`: the guard must refuse it.
 - **Versions.** dsh 0.2.1+ (`dsh --version`); connect your provider in dsh's own settings.
 
 Details: [agent compatibility](agent-compatibility.md).

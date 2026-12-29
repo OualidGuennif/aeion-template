@@ -6,6 +6,7 @@
   framework           the aeion-framework API address; its presence is what turns framework mode on
   framework_snapshot  "current" (the default) or a 64-hex release digest for organization-mode services
   profile             "human" (the default) or "factory": selects the skill set and headless sign-off
+  accounts            the owner's own accounts, such as github.com/name: foreign_repo.py asks nothing for their code
 AEION_FRAMEWORK_URL, AEION_FRAMEWORK_SNAPSHOT and AEION_PROFILE override the file for one process
 tree (CI, a container, a sandbox, Orca); AEION_FRAMEWORK_TOKEN, never stored, is sent to a gateway.
 A file that cannot be read fails closed: the gate enforces, framework mode is off, profile is human."""
@@ -180,8 +181,13 @@ def work_state(root):
     return digest.hexdigest()
 
 
-# What holds for any code, whatever file is edited, small enough to read whole in every context.
+# What holds for any code, whatever file is edited, small enough to read whole.
 KEY_DOCS = ("knowledge/policies/engineering.md", "knowledge/policies/owner-preferences.md")
+# An account of a forge, as foreign_repo.account() writes it.
+ACCOUNT = re.compile(r"[a-z0-9.-]+\.[a-z]+/[a-z0-9_.-]+")
+FRONT_MATTER = re.compile(r"\A---\n.*?\n---\n", re.S)
+# A harness shows at most 10,000 characters of a hook; what is longer is asked for instead.
+SHOWN_CHARS = 9_800
 SECURITY_DOC = "knowledge/policies/security.md"
 UI_DOC = "knowledge/policies/ui-ux.md"
 # Names that suggest a boundary. A wrong guess costs one question, since key docs are asked for once.
@@ -200,13 +206,40 @@ def doc_lines(session, kind):
         return set()
 
 
+def preferences(root):
+    """Whether the owner wrote a preference: anything under a heading but the note that there is none yet. A file that
+    cannot be read may hold one."""
+    try:
+        text = FRONT_MATTER.sub("", (root / KEY_DOCS[1]).read_text(encoding="utf-8"))
+    except (OSError, UnicodeDecodeError):
+        return True
+    _, heading, entries = text.partition("\n## ")
+    # The first line after the cut is that heading's own name.
+    lines = entries.splitlines()[1:] if heading else text.splitlines()
+    return any(line.strip() and not line.startswith("#") and line.strip() != "- (none yet)" for line in lines)
+
+
+def handed_over(root, event):
+    """The text of engineering.md that a session start puts in the context, a compaction's included: how code is written is
+    never out of it, and costs no read. Empty for a resume, which still holds it, and for a text too long to be shown whole
+    in what the harness shows of a start (`start_room`, from its adapter): the gate then asks for the read."""
+    if event.get("source") == "resume" or doc_gate(root)[0] == "off":
+        return ""
+    try:
+        text = FRONT_MATTER.sub("", (root / KEY_DOCS[0]).read_text(encoding="utf-8")).strip()
+    except (OSError, UnicodeDecodeError):
+        return ""
+    given = f"{KEY_DOCS[0]}, which holds for any code (no need to open it):\n\n{text}"
+    return given if text and len(given) <= event.get("start_room", SHOWN_CHARS) else ""
+
+
 def key_docs_owed(root, session, paths):
     """The key docs this context has not read, for work on paths; none with the gate off. Every harness loads AGENTS.md
-    when a session starts, so it is owed only once a compaction or a clear dropped it; security.md is for a sensitive
-    name and ui-ux.md for an interface file."""
+    when a session starts, so it is owed only once a compaction or a clear dropped it. The owner's preferences are owed as
+    soon as there is one; security.md is for a sensitive name and ui-ux.md for an interface file."""
     if doc_gate(root)[0] == "off":
         return []
-    wanted = (["AGENTS.md"] if doc_lines(session, "reset") else []) + list(KEY_DOCS)
+    wanted = (["AGENTS.md"] if doc_lines(session, "reset") else []) + [KEY_DOCS[0]] + ([KEY_DOCS[1]] if preferences(root) else [])
     if any(SENSITIVE.search(path) for path in paths):
         wanted.append(SECURITY_DOC)
     if any(path.lower().endswith(INTERFACE_SUFFIXES) for path in paths):
@@ -388,6 +421,12 @@ def doc_gate(root):
     if mode not in GATES:
         return "enforce", f"{SETTINGS} doc_gate {mode!r} is not one of {', '.join(GATES)}: the gate enforces"
     return mode, None
+
+
+def own_accounts(root):
+    """The forge accounts the owner named as theirs, beside the one of this project's `origin`; none when one is malformed."""
+    named = load(root)[0].get("accounts", [])
+    return set(named) if isinstance(named, list) and all(isinstance(one, str) and ACCOUNT.fullmatch(one) for one in named) else set()
 
 
 def profile(root):

@@ -1,6 +1,6 @@
 ---
 name: security-scan
-description: Verifies security evidence for a sensitive change or periodic audit using available native tooling, project CI and independent review; uses claude-security inside Claude Code.
+description: Verifies security evidence for a sensitive change or periodic audit using available native tooling, project CI and independent review; uses claude-security inside Claude Code. Use when a change touches sign-in, permissions, cryptography or CI, or for an audit.
 ---
 
 # Security scan

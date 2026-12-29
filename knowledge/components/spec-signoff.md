@@ -84,8 +84,8 @@ A result counts for a binding when it names that very file:
   (now or on the base), or when the specification changed it, one of its tests, its links or its bindings. A new
   specification touches all its rules.
 - For each touched rule: its sentence, why it is touched, and each test as `pass`, `failed` or `unknown`, with the reason.
-- Who approves a changed specification, in the words of [spec-change](spec-change.md): agents, or only the owner, by the
-  merge with their one-time code, and why. The owner is needed at the merge, so a core change does not alter the exit
+- Who approves a changed specification, in the words of [spec-change](spec-change.md): agents, or only the owner, by
+  merging it, and why. The owner is needed at the merge, so a core change does not alter the exit
   code here. It also shows what each reviewer will be asked at the merge. One more line says that a run on the agent's own machine decides nothing.
 - Exit 0: no specification, no rule touched, or every touched rule proven. Exit 1: stop. Exit 2: bad arguments. Exit 3:
   a touched rule is unknown.
@@ -128,7 +128,7 @@ close that. The program that merges runs the check again, with nothing taken fro
    the address in its own configuration, then a checkout of that exact head.
 2. The repository's own tests on that checkout, with their reports.
 3. Its own copy of [spec-change](spec-change.md), never the one of the change, on the two texts it fetched. Exit 0: go on.
-   Exit 10: ask the owner for their one-time code, with the sentences before and after. Anything else: refuse. Each reviewer
+   Exit 10: ask the owner, in the way your merges prove who they are, with the sentences before and after. Anything else: refuse. Each reviewer
    gets the entries of `tests`, `rules` and `parts`, with the core rules.
 4. Where it runs the repository's tests itself, its own copy of this tool on that checkout:
    `spec-signoff --root CHECKOUT --diff refs/remotes/origin/main --report REPORTS --allow-planned --json`. It refuses on

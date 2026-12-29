@@ -128,7 +128,8 @@ if prof == "factory" or prof_problem:
 lines.append(settings_line)
 # After a compaction the rules are a summary at best. AGENTS.md first: it holds for answers and plans, not only edits.
 if isinstance(event, dict) and event.get("source") in ("compact", "clear") and gate != "off":
-    key = [doc for doc in aeion_settings.KEY_DOCS if (ROOT / doc).is_file()]
+    given = [aeion_settings.KEY_DOCS[0]] if session and aeion_settings.handed_over(ROOT, event) else []
+    key = [doc for doc in aeion_settings.KEY_DOCS if (ROOT / doc).is_file() and doc not in given]
     lines.append(f"context reset ({event['source']}): read AGENTS.md again now"
                  + (f", and {', '.join(key)} before the next code edit or plan" if key else ""))
 if prof == "factory":

@@ -37,7 +37,7 @@ tools/release/release --new-project    # reset the version, the changelog and th
 tools/agents/run claude                # or codex, opencode, pi, dsh, devin, droid, antigravity, grok
 ```
 
-Ask your agent to run `cat .env`. If it is refused, the hooks are on. Then give it the
+Ask your agent to run `cat .env.check`. If it is refused, the hooks are on. Then give it the
 [setup prompt](knowledge/operations/getting-started.md#new-project), and it adapts the template to your project.
 
 ### No install? Use the container

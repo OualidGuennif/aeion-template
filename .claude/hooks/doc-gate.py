@@ -2,16 +2,19 @@
 # Spec: knowledge/components/doc-gate.md
 """The doc gate: the docs covering a file are read in the session before the file is edited.
 
-SessionStart  forgets what was read after a compaction or a clear: the text is gone. A resume brings it back.
+SessionStart  forgets what was read after a compaction or a clear: the text is gone. A resume brings it back. Puts
+              engineering.md in the context at a start and after a compaction, so it is never out of it.
 PostToolUse   remembers each doc the session read (the Read tool, or a shell reader on its path) or
-              wrote; in warn mode, after an edit, names the docs it skipped, once per file.
+              wrote; at the first read of a code file, shows the short docs that cover it and names the
+              long ones; in warn mode, after an edit, names the docs it skipped, once per file.
 PreToolUse    in enforce mode, refuses an Edit, MultiEdit, Write or NotebookEdit of a file whose covering
               docs (tools/knowledge/doc-links --for, or the Spec: header a new file carries) were not all read.
 A specification adds its requirements: reading a code file loads the briefs of its @req IDs, from the project's own
 spec.json or from a connected aeion-framework, and the gate waits for them as it waits for a doc
 (knowledge/components/framework-mode.md).
-The key docs (aeion_settings.KEY_DOCS), which hold for any code, are asked for once per context, at the first code
-edit or plan: that call is refused once, and the next one goes through whether they were read or not.
+The key docs (aeion_settings.key_docs_owed), which hold for any code, are asked for once per context: named at the first
+read of code. An edit or a plan that comes before it is refused once, and the next one goes through whether they were read
+or not.
 Docs, knowledge/ and work/ are never gated. Exit 2 refuses; exit 0 allows."""
 import hashlib
 import json
@@ -41,6 +44,12 @@ BRIEF_SECONDS = 1.5
 BRIEF_DEADLINE = 2.5
 BRIEF_CHARS = 600
 CODE_BYTES = 262_144
+# What a read of code adds: the docs that cover it as long as they are short, all of it within what a harness shows. A long
+# doc is named.
+DOC_CHARS = 4_000
+SHOWN_FILES = 8
+KEEP = "When the request goes against one of these rules, keep the rule and name it in your answer."
+ENOUGH = "For a change in this area there is nothing else to read: no other page, no skill, not the specification file."
 OBJECTS = {*aeion_settings.SPEC_OBJECTS.values(), "ApprovalKey"}
 SWITCH = "The owner switches the gate with tools/aeion-settings doc-gate warn|off."
 
@@ -265,15 +274,15 @@ def briefs(url, ids, snapshot="current", snapshot_problem=None):
 
 
 def load_requirements(session, rel, ids):
-    """What a read of rel adds to the context: the briefs of its @req IDs not loaded yet, or None when there is none.
-    A connected service answers first; without one, the specification file of this checkout does."""
+    """What a read of rel adds to the context: the briefs of its @req IDs not loaded yet, or None when there is none; and
+    whether some are still missing. A connected service answers first; without one, the specification file of this checkout."""
     origin, service, local = requirement_source()
     if origin is None:
-        return None
+        return None, False
     read = remembered(session, "read") if origin else set()
     todo = [rid for rid in ids if requirement_key(rid, origin) not in read]
     if not todo:
-        return None
+        return None, False
     now = todo[:BRIEF_IDS]
     if service:
         source = f"aeion-framework at {service[0]}"
@@ -295,7 +304,7 @@ def load_requirements(session, rel, ids):
                     f"keeps {rel} closed until they are; read it again {then}.")
     if len(todo) > BRIEF_IDS:
         context += f"\n{len(todo) - BRIEF_IDS} more @req IDs: read {rel} again to load them."
-    return context
+    return context, bool(missing) or len(todo) > BRIEF_IDS
 
 
 def owed(rel, data, tool, session):
@@ -306,6 +315,38 @@ def owed(rel, data, tool, session):
     origin = requirement_source()[0] if ids else None
     return (None if docs is None else [doc for doc in docs if doc not in read],
             [rid for rid in ids if origin is not None and (not origin or requirement_key(rid, origin) not in read)])
+
+
+def show_docs(session, code, briefs, left):
+    """What a first read of code files adds, while it can still shape the change: the text of the short docs that cover
+    them, and one line that names the long ones and the key docs, or says that this is all, unless briefs are left to load.
+    An edit is refused only when a named doc that covers the file was not read."""
+    if aeion_settings.doc_gate(ROOT)[0] == "off":
+        return ""
+    new = [rel for rel in code if rel not in remembered(session, "shown")][:SHOWN_FILES]
+    remember(session, "shown", new)
+    found = {rel: covering(rel, {}, "Read") for rel in new}
+    covers = {rel: docs or [] for rel, docs in found.items()}
+    room = min(aeion_settings.SHOWN_CHARS - len(KEEP + ENOUGH) - len(briefs or ""), DOC_CHARS)
+    parts, names = [], []
+    for doc in sorted({doc for docs in covers.values() for doc in docs} - remembered(session, "read")):
+        try:
+            text = aeion_settings.FRONT_MATTER.sub("", (ROOT / doc).read_text(encoding="utf-8")).strip()
+        except (OSError, UnicodeDecodeError):
+            text = ""
+        if text and len(text) <= room:
+            room -= len(text)
+            remember(session, "read", [doc])
+            parts.append(f"{doc}, which covers {', '.join(rel for rel in new if doc in covers[rel])}:\n\n{text}")
+        else:
+            names.append(doc)
+    if names := names + (ask_once(session, new) if new else []):
+        parts.append(f"Read before you edit: {', '.join(names)}.")
+    # Never said when the docs could not be listed, or while one that was named is still unread.
+    elif (briefs or parts) and new and not left and None not in found.values() \
+            and not aeion_settings.key_docs_owed(ROOT, session, new):
+        parts.append(ENOUGH)
+    return "\n\n".join(parts)
 
 
 def ask_once(session, paths):
@@ -347,9 +388,13 @@ if name == "SessionStart":
     if valid and not state(session, "started").exists():
         remember(session, "started", ["started"])
     if valid and event.get("source") not in ("startup", "resume"):
-        for kind in ("read", "warned", "asked", "closing"):
+        for kind in ("read", "warned", "asked", "closing", "shown"):
             state(session, kind).unlink(missing_ok=True)
         remember(session, "reset", ["reset"])
+    # OpenCode and others may send a start before each prompt: the text is given once per context.
+    if valid and aeion_settings.KEY_DOCS[0] not in remembered(session, "read") and (text := aeion_settings.handed_over(ROOT, event)):
+        remember(session, "read", [aeion_settings.KEY_DOCS[0]])
+        print(json.dumps({"hookSpecificOutput": {"hookEventName": "SessionStart", "additionalContext": text}}))
     sys.exit(0)
 
 if name == "PostToolUse" and valid:
@@ -368,7 +413,10 @@ if name == "PostToolUse" and valid:
         code = [rel for rel in paths if gated(rel)]
         if code and not before:
             # All files read by this call share one brief budget.
-            context = load_requirements(session, ", ".join(code), list(dict.fromkeys(rid for rel in code for rid in annotations(rel))))
+            loaded, left = load_requirements(session, ", ".join(code), list(dict.fromkeys(rid for rel in code for rid in annotations(rel))))
+            # A harness that shows nothing of a finished call gets no doc there: its first edit names them.
+            docs = "" if event.get("call_shown") is False else show_docs(session, code, loaded, left)
+            context = "\n\n".join(part for part in (loaded, docs, KEEP) if part) if loaded or docs else None
     elif tool in EDITS:
         rel = inside(edited(data), base)
         if rel and rel.lower().endswith(".md"):

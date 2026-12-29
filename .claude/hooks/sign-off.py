@@ -210,7 +210,7 @@ def local_closing(event, session):
     aeion_settings.doc_log(session, "closing").write_text("asked\n", encoding="utf-8")
     print(json.dumps({"decision": "block", "reason": (
         f"Before you say it is done ({len(code)} code file(s) changed):\n" + "\n".join(f"- {line}" for line in missing)
-        + "\nThen report only the checks that ran (AGENTS.md, Definition of done). Asked once; go on if it does not apply."
+        + "\nThen report only the checks that ran (AGENTS.md). Asked once; go on if it does not apply."
         + LAST_WORD)}))
 
 

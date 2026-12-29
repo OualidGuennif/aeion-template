@@ -6,6 +6,20 @@ dates them at release time. Spec: knowledge/policies/engineering.md
 
 ## [Unreleased]
 
+- New: A request no longer overrides a rule. The agent keeps the rule, leaves out what breaks it and tells you which rule it is (#129)
+- New: Name your own GitHub accounts once with `tools/aeion-settings accounts github.com/NAME`. Agents then run the code of your
+  other repositories without asking you each time (#129)
+- Improved: A small change takes far fewer steps. The rules and the page of a file come with it when the agent opens it, and its
+  first edit is no longer refused (#129)
+- Improved: `engineering.md` comes with the start of a session and after a compaction, without a file to open. OpenCode,
+  Antigravity and Grok do not show that text, so they are asked to read it (#129)
+- Fixed: After a compaction in OpenCode, the agent is asked again for the pages it no longer has in its context (#129)
+- Improved: `AGENTS.md` starts with the five steps of a change. Plans, skills and longer guides are for larger work (#129)
+- Improved: The guide to write an AxiomSpec starts from plain sentences, with aeion-framework 1.4.0 or later (#129)
+- Improved: A new project starts with an empty page of owner's preferences (#129)
+- Fixed: On a Mac with the system's Python 3.9, commands with `*` or `[ ]` are judged again instead of all being refused (#129)
+- Fixed: The first check of the hooks asks for `.env.check`, so nothing is shown when the hooks are off (#129)
+
 ## [6.3.3] - 2026-12-29
 
 - Fixed: Turning on the project's git hooks keeps the hooks your account or system already had, such as one that protects `main` (#127)

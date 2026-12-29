@@ -71,6 +71,8 @@ The same per-clone settings carry the doc gate's mode. Agents read the settings 
 
 - `tools/aeion-settings` with no argument shows the settings and where each comes from.
 - `tools/aeion-settings doc-gate enforce|warn|off`.
+- `tools/aeion-settings accounts github.com/NAME ...`: the owner's other accounts, whose code runs without a question
+  ([untrusted repositories](../policies/untrusted-repositories.md)); `accounts off` removes them.
 - `tools/aeion-settings --profile human|factory` (or `tools/aeion-settings profile human|factory`):
   switches the execution profile between interactive `human` (default) and headless `factory`.
 - `tools/aeion-settings skills [--json]`: prints the active and muted native skills for the active profile.
@@ -115,7 +117,7 @@ The same per-clone settings carry the doc gate's mode. Agents read the settings 
   non-200 answer, an unsupported or missing version.
 - Session start prints `doc gate: <mode>; framework: ...` (plus `; profile: factory` and a one-line factory skill/headless sign-off summary naming this session's receipt `.aeion/sign-off/<session>.json` and its `tools/aeion-settings sign-off <session>` check, and the `--run` form to use before closing, when the `factory` profile is active, or a diagnostic if the profile setting is invalid).
 - The guards refuse an agent's write of `.aeion/settings.json` (Edit, Write, a redirection, a copy, an
-  interpreter) and an agent's `tools/aeion-settings doc-gate|framework|profile|--profile`; reading, showing, `skills` and `sign-off` (with `--run`, which writes only ignored `.aeion/sign-off/` state) stay open.
+  interpreter) and an agent's `tools/aeion-settings doc-gate|framework|profile|--profile|accounts`; reading, showing, `skills` and `sign-off` (with `--run`, which writes only ignored `.aeion/sign-off/` state) stay open.
 - `serve` builds the image `aeion-framework:<tested release>` from that release's tag when it is missing, then runs one
   container per checkout, in sandbox mode, on `127.0.0.1` only. The container sees the spec's folder and the code folders
   read-only, never the project's root, with a read-only filesystem, no capability and bounded memory and processes. `up`

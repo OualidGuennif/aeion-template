@@ -1,7 +1,7 @@
 ---
 type: Component
 title: "Spec change"
-description: "tools/framework/spec-change: from the two texts of an AxiomSpec, whether a change is ordinary (an agent may approve it), core (only the owner, by the merge with their one-time code) or invalid."
+description: "tools/framework/spec-change: from the two texts of an AxiomSpec, whether a change is ordinary (an agent may approve it), core (only the owner, by merging it) or invalid."
 status: draft
 generated:
   by: aeion-template/4.9
@@ -25,8 +25,8 @@ sources:
 
 ## Intent
 
-Agents change the ordinary rules of a specification themselves. The owner approves only what touches a core rule, by the
-merge with their one-time code. A program decides which of the two it is, the same way each time, without a model.
+Agents change the ordinary rules of a specification themselves. The owner approves only what touches a core rule, by
+merging it. A program decides which of the two it is, the same way each time, without a model.
 
 ## Data sources
 

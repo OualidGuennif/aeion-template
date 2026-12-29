@@ -570,7 +570,7 @@ class ApprovalTests(Repository):
         new["nodes"][0]["data"]["response"] = "apply it twice"
         self.assertEqual(self.approval(new, 0), ("core", []), "the owner is needed at the merge, not at each sign-off")
         said = self.run_tool("--worktree", "--allow-planned", *self.report(), code=0)
-        self.assertIn("only the owner approves it, by the merge with their one-time code", said)
+        self.assertIn("only the owner approves it, by merging it", said)
         self.assertIn("  core: REQ-001 changed\n", said)
         self.assertIn("only the merge program's own run, on a base it fetched itself, decides", said)
 

@@ -391,10 +391,10 @@ def names_git_directory(word, anywhere=False):
 
 
 GIT_CONFIG_REASON = "writing .git/config directly skips the git config checks; use git config."
-SETTINGS_REASON = ("the doc gate, profile and framework address are the owner's settings in .aeion/settings.json; "
+SETTINGS_REASON = ("the doc gate, profile, accounts and framework address are the owner's settings in .aeion/settings.json; "
                    "the owner runs tools/aeion-settings.")
 # The settings tool's subcommands and flags that write; showing settings or skills stays allowed.
-SETTINGS_WRITES = {"doc-gate", "framework", "profile", "--profile"}
+SETTINGS_WRITES = {"doc-gate", "framework", "profile", "--profile", "accounts"}
 
 
 SETTINGS_FILE = re.compile(r"(^|[^\w.-])\.aeion/settings\.json(?![\w.-])")

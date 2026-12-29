@@ -1,7 +1,7 @@
 ---
 type: Runbook
 title: "Write the AxiomSpec of a repository"
-description: "The short recipe an agent follows to turn a repository's rules into an AxiomSpec, and to change one later: numbers, bands, minimal nodes, bindings, lock, checks."
+description: "From rules written as plain sentences to an AxiomSpec: make the file, name the rules in the code, give each one its test, and change one later."
 status: stable
 review_after: 2027-03-25
 generated:
@@ -18,30 +18,46 @@ sources:
 
 # Write the AxiomSpec of a repository
 
-The first version is the owner's to approve, by the merge with their one-time code. After that, agents approve the change of
-an ordinary rule, and the owner that of a core one ([spec change](../components/spec-change.md)).
+The owner approves the first version by merging it. After that, agents approve the change of an ordinary rule, and the owner
+that of a core one ([spec change](../components/spec-change.md)).
 
-## 1. Prepare
+## 1. Write the rules as sentences
 
-- A checkout of aeion-framework (`$FW` below), and Python 3.14 or later with its `AxiomSpec/qa/requirements-qa.txt`
-  (`$PY` below).
-- The project number: ask the agent that gave you the task, never pick one yourself.
-- The rules. Read the repository's `AGENTS.md`, its component docs (section Invariants) and its tests.
+```markdown
+# Shop
 
-## 2. Choose few rules
+- A paid order is never deleted. The accounts need it for ten years.
+- The discounts of one order never add up to more than 30 percent.
+```
 
-Five to eighteen, only those whose break costs money, data, access or trust. One obligation each, that a test can
-observe. A rule the code does not hold today is a finding for the owner, not a rule to write down.
+- Five to eighteen, only those whose break costs money, data, access or trust. `AGENTS.md`, the Invariants of the component
+  docs and the tests already hold most of them.
+- One obligation each, that a test can observe. The first sentence is the one the owner reads: no jargon.
+- A rule the code does not hold today is a finding for the owner, not a rule to write down.
+- Nothing private: no address, user name, token, account number or server name.
 
-- `title`: one plain sentence, the one the owner reads before the merge. No jargon.
-- `subject`, `trigger`, `conditions`, `response`: they are rendered as *While conditions, when trigger, the subject
-  shall response.* Read the sentence aloud once.
-- `weight_minor`: 1 to 100, how much the product depends on the rule. `risk` follows: 1-25 low, 26-50 medium, 51-75 high,
-  76-100 critical. **Critical is core**: only the owner changes it. Keep it for money, secrets, who may enter or command,
-  what only the owner decides, loss of data, and the merge gate itself. When in doubt, core.
-- Nothing private: no address, user name, token, account number or server name. A public repository's spec is public.
+## 2. Make the file
 
-## 3. Give each rule its test
+With a checkout of aeion-framework 1.4.0 or later (`$FW`) and Python 3.14 or later with its
+`AxiomSpec/qa/requirements-qa.txt` (`$PY`):
+
+```bash
+$PY $FW/AxiomSpec/axiom.py new rules.md --output spec/spec.json --lock axiom.lock.json
+$PY $FW/AxiomSpec/axiom.py markdown spec/spec.json      # read it once, as the owner would
+```
+
+Each rule is now a requirement: `REQ-001`, `REQ-002`. From here `spec.json` is the only source, and `rules.md` can go. Every
+rule starts at 90 points, critical: **critical is core**, only the owner changes it. For a rule that agents may change, lower
+`weight_minor` and write the `risk` that goes with it: 1-25 low, 26-50 medium, 51-75 high. When in doubt, core.
+
+## 3. Name each rule in the code
+
+Write `@req` and the ID in a comment beside the code that holds the rule. An agent that opens the file then gets the rule, and the
+sign-off sees that a change touches it. In a repository whose code you must not touch, a `[[component]]` lists the files instead.
+
+## 4. Give each rule its test
+
+Add a TestCase that `verifies` the requirement, and its binding, with the fields of `$FW/AxiomSpec/schemas/spec.schema.json`:
 
 | Today | `state` | `path` and `symbol` |
 | --- | --- | --- |
@@ -49,57 +65,28 @@ observe. A rule the code does not hold today is a finding for the owner, not a r
 | A whole script proves it (shell, `python3 file.py`) | `implemented` | the script, no symbol |
 | Nothing runs, or you could not find it | `planned` | where the test will be |
 
-Open the test and read what it asserts. A name that sounds right is not a proof: when it covers part of the rule, say
-so in `oracle`, mark it `implemented`, and add a second `planned` test for the rest. Never mark `implemented` what you
-did not find in the code. Paths are relative to the repository, with `/`, never absolute.
+Open the test and read what it asserts. When it covers part of the rule, say so in `oracle`, mark it `implemented`, and add a
+second `planned` test for the rest. Never mark `implemented` what you did not find in the code. Paths are relative to the
+repository, with `/`.
 
-## 4. Say where the rule lives in the code
-
-Either a comment `@req` with the IDs beside the code that holds the rule, or a `[[component]]` that lists the files. Use
-the component in a repository whose code you must not touch. Without one of them the sign-off cannot see that a change
-touches the rule.
-
-## 5. Draft, then read it
-
-Write `spec.json` from one that exists, such as [this template's own](https://github.com/OualidGuennif/aeion-template/tree/main/knowledge/spec),
-with every field of `$FW/AxiomSpec/schemas/spec.schema.json`: one Goal, one Requirement for each rule, its TestCases and
-Components, their links and bindings. Then the lock beside it, or at the root:
-
-```json
-{"project_id": "PROJECT-002", "version": "1.0.0", "spec_path": "knowledge/spec/spec.json", "spec_sha256": "..."}
-```
+## 5. Check it
 
 ```bash
-$PY $FW/AxiomSpec/axiom.py check knowledge/spec/spec.json         # must print pass
-$PY $FW/AxiomSpec/axiom.py markdown knowledge/spec/spec.json      # read it once, as the owner would
-tools/framework/spec-change --base - --head knowledge/spec/spec.json --lock axiom.lock.json
-```
-
-With Docker and no checkout, `tools/framework/serve check --spec knowledge/spec/spec.json` does the first check ([setups](setups.md)).
-
-- The last command answers `invalid` and gives the fingerprint to write in the lock, then `core`: a first version.
-- `approval.policy` asks for no approver in the four bands (`"approvers": 0, "methods": []`), and `approval.keys` is empty.
-  The proof that the owner approved is the merge with their code. `project.description` ends with: "A core rule (risk
-  critical) changes only when the owner merges it with their one-time code (TOTP); agents may change the others. When two
-  rules disagree, the core rule wins."
-- `spec_path` is relative to the folder of the lock. Where CI treats a file at the root as code and that must not happen,
-  put the lock in `knowledge/spec/`.
-
-## 6. Prove it
-
-```bash
-git add axiom.lock.json knowledge/spec
+$PY $FW/AxiomSpec/axiom.py check spec/spec.json         # must print pass
+tools/framework/spec-change --base - --head spec/spec.json --lock axiom.lock.json      # gives the fingerprint for the lock
+git add axiom.lock.json spec
 tools/framework/spec-signoff --diff origin/main --worktree --report REPORT_OR_FOLDER
 ```
 
-It lists every rule with its test. An `implemented` test shows `pass` only when a JUnit report newer than the changed
-files says so, about that very file; the [component doc](../components/spec-signoff.md) has the command for each runner. A
-Python test with its own runner, not unittest or pytest, says `"runner": "python3"` in its TestCase.
+With Docker and no checkout, `tools/framework/serve check --spec spec/spec.json` does the first check ([setups](setups.md)). The last
+command lists every rule with its test. An `implemented` test shows `pass` only when a JUnit report newer than the changed files
+says so, about that very file; the [component doc](../components/spec-signoff.md) has the command for each runner. A Python test
+with its own runner, not unittest or pytest, says `"runner": "python3"` in its TestCase.
 
-Then run the repository's own checks, commit on your branch, and report: the number of rules, how many are `planned`,
-what you could not verify, and any rule the code does not hold.
+Then run the repository's own checks, commit on your branch, and report the number of rules, how many are `planned`, what you
+could not verify, and any rule the code does not hold.
 
-## 7. Change a rule
+## 6. Change a rule
 
 1. In `spec.json`, raise `release.version`, and write in `release.previous` the version and the fingerprint of the text on the
    branch you will merge into. Raise `revision` on each node you change. Never reuse an ID: set `status` to `retired`.

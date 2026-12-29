@@ -383,6 +383,19 @@ class ReleaseTests(unittest.TestCase):
                 self.assertNotIn("work/current.md", checked.stdout if before != self.TASKS else "")
         self.assertEqual((self.root / "knowledge/spec/spec.json").read_text(), '{"kept": true}')
 
+    def test_new_project_does_not_inherit_the_preferences_of_the_templates_owner(self):
+        path = self.root / "knowledge/policies/owner-preferences.md"
+        path.parent.mkdir(parents=True)
+        head = "---\ntitle: x\n---\n\n# The owner's preferences\n\nOne line each.\n\n"
+        path.write_text(head + "## Workflow\n\n- Mine (chat, 2026-12-01)\n- Two\n  lines\n\n## UI\n\n- (none yet)\n")
+        self.write("1.4.0\n", INTRO + "## [Unreleased]\n")
+        self.assertEqual(self.release("--new-project").returncode, 0)
+        self.assertEqual(path.read_text(), head + "## Workflow\n\n- (none yet)\n\n## UI\n\n- (none yet)\n")
+        # What the project's own owner wrote since is never dropped by a second run.
+        path.write_text(head + "## Workflow\n\n- Theirs\n")
+        self.assertEqual(self.release("--new-project").returncode, 0)
+        self.assertIn("- Theirs", path.read_text())
+
     def test_new_project_does_not_inherit_the_rules_of_the_template(self):
         folder, shipped = self.root / "knowledge/spec", TOOL.parents[2] / "knowledge/spec"
         if not (shipped / "axiom.lock.json").exists():
