@@ -14,9 +14,11 @@ import time
 from pathlib import Path
 
 # No AEION_ setting of the caller reaches a hook under test: an agent runner exports AEION_PROFILE=factory to its
-# workers, and the human-profile cases would run as factory. Each test sets the profile, loop or address it covers.
+# workers, and the human-profile cases would run as factory. Each test sets the profile, loop or address it covers; the
+# others run as human, whatever this clone's settings say.
 for name in [name for name in os.environ if name.startswith("AEION_")]:
     del os.environ[name]
+os.environ["AEION_PROFILE"] = "human"
 HOOKS = Path(__file__).resolve().parent
 ROOT = HOOKS.parents[1]
 sys.path[:0] = [str(HOOKS), str(ROOT / "tools")]

@@ -3,8 +3,8 @@
 """PreToolUse hook on Bash: blocks commands that would expose a secret or bypass a guard.
 
 Input: the hook event as JSON on stdin; tool_input.command is the command. Output: exit 2 with the
-reason on stderr blocks it; a JSON "ask" decision asks a human; exit 0 lets it run. A seatbelt,
-not a guarantee: the rules are in knowledge/policies/security.md.
+reason on stderr blocks it; a JSON "ask" decision asks a human, or blocks it in the factory profile; exit 0 lets it
+run. A seatbelt, not a guarantee: the rules are in knowledge/policies/security.md.
 """
 import fnmatch
 import json
@@ -37,9 +37,9 @@ def deny(reason):
 
 
 def ask(reason):
-    print(json.dumps({"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "ask",
-                                             "permissionDecisionReason": reason}}))
-    sys.exit(0)
+    # Imported here: only a question needs the profile, and the ordinary command stays as fast.
+    from aeion_settings import ask_person
+    ask_person(Path(__file__).resolve().parents[2], "guard-bash.py", reason)
 
 
 # Environment dumps hold keys. The command is split into simple commands (newlines, ; & | && || and

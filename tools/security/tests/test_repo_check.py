@@ -18,6 +18,8 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "tools"))
 import isolated_git  # noqa: E402, F401
 
+# An agent runner exports the factory profile, where a question is a refusal: the cases below set the one they cover.
+os.environ["AEION_PROFILE"] = "human"
 HERE = Path(__file__).resolve().parents[3]
 TOOL = HERE / "tools/security/repo-check"
 GIT = ("git", "-c", "user.name=t", "-c", "user.email=t@example.invalid")
@@ -339,12 +341,20 @@ class Guard(Repo):
         return "Untrusted code" in self.answer(command, cwd)
 
     def answer(self, command, cwd=None, env=None):
-        """The guard's reason when it asks, or an empty text."""
+        """The guard's reason when it asks, or an empty text. Each command is judged again where nobody can answer."""
         event = json.dumps({"tool_input": {"command": command}, "cwd": str(cwd or self.project)})
-        result = subprocess.run([sys.executable, str(self.project / ".claude/hooks/guard-bash.py")], input=event,
-                                capture_output=True, text=True, cwd=self.project, env=env)
+
+        def guard(profile):
+            return subprocess.run([sys.executable, str(self.project / ".claude/hooks/guard-bash.py")], input=event, text=True,
+                                  capture_output=True, cwd=self.project, env={**(os.environ if env is None else env), "AEION_PROFILE": profile})
+        result = guard("human")
         self.assertEqual(0, result.returncode, result.stderr)
-        return json.loads(result.stdout)["hookSpecificOutput"]["permissionDecisionReason"] if result.stdout else ""
+        reason = json.loads(result.stdout)["hookSpecificOutput"]["permissionDecisionReason"] if result.stdout else ""
+        alone = guard("factory")
+        self.assertEqual((2 if reason else 0, ""), (alone.returncode, alone.stdout), f"in the factory profile: {command}")
+        self.assertIn(reason, alone.stderr)
+        self.assertEqual(bool(reason), "Nobody can agree to it in this session" in alone.stderr, alone.stderr)
+        return reason
 
     def test_code_of_another_account_asks_until_this_commit_is_checked(self):
         for command in ("python3 run.py", "npm install", "pip install -e .", "make", "./run.py", "docker build ."):
@@ -456,6 +466,80 @@ class Guard(Repo):
         self.git(self.project, "init", "-q")
         self.git(self.project, "remote", "add", "origin", "https://github.com/OualidGuennif/app.git")
         self.assertEqual("", self.answer(command), "a project of the same account is not asked")
+
+    def copies(self, source, name):
+        """A clone of a repository, a clone of that clone, and a bare one of it: none names an account itself."""
+        for new, old, *options in ((name, source), (f"{name}-again", self.home / name), (f"{name}.bare", self.home / name, "--bare")):
+            subprocess.run([*GIT, "clone", "-q", *options, str(old), str(self.home / new)], capture_output=True, check=True)
+        return [self.home / name, self.home / f"{name}-again", self.home / f"{name}.bare"]
+
+    def cloned_and_run(self, source, cwd=None, before=""):
+        """Whether the guard asks about a clone of this source that runs in the same line."""
+        return self.asks(f"{before}git clone {source} {self.home}/new && cd {self.home}/new && ./run.py", cwd)
+
+    def test_a_clone_of_this_project_runs_without_a_question(self):
+        self.git(self.project, "add", "-A")
+        self.git(self.project, "commit", "-q", "-m", "x")
+        self.git(self.project, "worktree", "add", "-q", str(self.home / "tree"))
+        copies = self.copies(self.project, "ours")
+        for source in (".", "./", ".git", "../project", self.project, self.home / "tree", *copies, f"file://{copies[1]}",
+                       "https://github.com/owner/project.git", "git@github.com:Owner/project"):
+            self.assertFalse(self.cloned_and_run(source), source)
+        for options in ("-q --no-hardlinks", "--depth 1", "--depth=1", "-b main", "-bmain", "-qb main", "-o up", "-c a.b=c", "-u x", "--no-tags",
+                        f"--reference {self.repo}", f"--template {self.repo}", "--recurse-submodules -j 4", "-q --"):
+            self.assertFalse(self.cloned_and_run(f"{options} ."), options)
+        self.assertFalse(self.cloned_and_run(".", self.home / "tree"))
+        for before in (f"cd {self.project} && ", "cd project && ", "mkdir -p x && cd project && "):
+            self.assertFalse(self.cloned_and_run(".", self.home, before), before)
+        for moved in (f"-C {self.project}", "-C project", f"-C {self.home} -C project", f"--no-pager -C {self.project}"):
+            self.assertFalse(self.asks(f"git {moved} clone . {self.home}/new && {self.home}/new/run.py", self.home), moved)
+        self.git(self.project, "remote", "remove", "origin")
+        for source in (".", self.project):
+            self.assertFalse(self.cloned_and_run(source), "this project needs no origin to be its own")
+
+    def test_a_clone_of_anything_else_still_asks(self):
+        copies = self.copies(self.repo, "theirs")
+        self.git(self.project, "commit", "-q", "--allow-empty", "-m", "x")
+        # git reads `tool.git` for `tool` when `tool` is no repository, though that folder stands in this project.
+        (self.project / "tool").mkdir()
+        shutil.copytree(copies[2], self.project / "tool.git")
+        (self.project / "plain").mkdir()
+        stranger, own = "https://github.com/stranger/tool", "https://github.com/owner/project"
+        for source in (self.repo, "../clone", *copies, f"file://{self.repo}", "tool", "plain", "nowhere", "$SRC", '"$SRC"', "$(pwd)", "`pwd`", "*",
+                       "../{project,x}", f"{stranger} {self.project} &&:", f"--reference {self.project} {stranger}",
+                       f"--reference={self.project} {stranger}", f"-o {own} {stranger}", f"{stranger} {own}", f"-qo {self.project} {self.repo}",
+                       f"--unknown {self.project} {self.repo}", f"--unknown {self.project}", f". {self.home}/a && git clone {stranger}"):
+            self.assertTrue(self.cloned_and_run(source), source)
+        self.assertTrue(self.cloned_and_run(".", self.repo))
+        for before in (f"cd {self.repo} && ", f"(cd {self.repo}); ", 'cd "$X" && ', "cd nowhere; ", "cd - && ", "popd; ", f"eval cd {self.repo}; ",
+                       f"git clone {stranger} x && ", f"sudo -D {self.repo} ", f"env -C {self.repo} ", "ssh host "):
+            self.assertTrue(self.cloned_and_run(".", before=before), before)
+        for command in (f"git -C {self.repo} clone . x && x/run.py", 'git -C "$X" clone . x && x/run.py', "ssh host 'git clone . x && x/run.py'",
+                        "gh repo clone stranger/tool x && x/run.py", f"gh repo clone stranger/tool {self.project} && x/run.py"):
+            self.assertTrue(self.asks(command), command)
+
+    def test_an_origin_that_is_a_folder_is_followed_to_its_account(self):
+        for theirs in self.copies(self.repo, "theirs")[:2]:
+            self.assertIn("a repository of github.com/stranger that was not checked", self.answer("python3 run.py", theirs))
+        self.git(self.home / "theirs", "remote", "set-url", "origin", "../clone")
+        self.assertIn("a repository of github.com/stranger that", self.answer("python3 run.py", self.home / "theirs"))
+        self.git(self.project, "commit", "-q", "--allow-empty", "-m", "x")
+        ours = self.copies(self.project, "ours")[:2]
+        for folder in ours:
+            self.assertFalse(self.asks("make", folder), folder)
+        # This project may itself come from a folder: a clone of it is still its own.
+        for url in (self.repo, self.home / "nowhere"):
+            self.git(self.project, "remote", "set-url", "origin", str(url))
+            for folder in ours:
+                self.assertFalse(self.asks("make", folder), (url, folder))
+        # An origin that leads nowhere, or in a circle, names no account.
+        for url in (self.home / "nowhere", self.home / "ours"):
+            self.git(self.home / "ours", "remote", "set-url", "origin", str(url))
+            self.assertFalse(self.asks("make", self.home / "ours"), url)
+
+    def test_the_refusal_of_a_clone_that_runs_says_the_way_out(self):
+        self.assertIn("clone, run tools/security/repo-check on it, then run it",
+                      self.answer("git clone https://github.com/stranger/tool && cd tool && make"))
 
     def test_a_machine_without_git_is_asked_only_about_other_repositories(self):
         for folder in (self.project, self.repo):

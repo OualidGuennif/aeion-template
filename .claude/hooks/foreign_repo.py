@@ -2,8 +2,8 @@
 """Which commands run code somebody else wrote, and which repository was checked first.
 
 guard-bash.py asks a person before such a command. A repository is foreign when its `origin` belongs to another
-account than this project's. tools/security/repo-check records the commit and the files it cleared; a new commit or
-a changed file asks again.
+account than this project's; an `origin` that is a folder is followed to the repository it names. tools/security/repo-check
+records the commit and the files it cleared; a new commit or a changed file asks again.
 """
 import hashlib
 import json
@@ -13,10 +13,15 @@ import stat
 import subprocess
 from pathlib import Path, PurePosixPath
 from project_files import SKIPPED
+from shell_commands import GIT_VALUE_FLAGS
 
 MAX_FILES = 50_000
 # Under the guard's own two seconds, so that it can still answer.
 GIT_SECONDS = 1
+# A clone of a clone of a clone: past this many, a local origin is not followed.
+MAX_HOPS = 5
+# A line that may leave the shell in more folders than this: a relative path in it is not looked up.
+MAX_PLACES = 8
 # Names without their version: called() drops it.
 RUNNERS = {"python", "ipython", "node", "npm", "npx", "pnpm", "pnpx", "yarn", "bun", "bunx", "deno", "tsx", "ts-node",
            "pip", "pipx", "uv", "uvx", "poetry", "pdm", "hatch", "pytest", "tox", "nox", "make", "just", "cmake", "cargo",
@@ -29,6 +34,21 @@ INTERPRETERS = {"python", "node", "deno", "bun", "tsx", "ts-node", "ruby", "perl
                 "fish", "source", "."}
 # The option after which the code is on the command line: the words that follow are data.
 INLINE = {"python": "-c", "node": "-e", "ruby": "-e", "perl": "-e", "php": "-r"}
+# The options that stand before the source of a clone: those that take the next word, then those that stand alone.
+GIT_ALONE = {"-p", "-P", "--paginate"}
+CLONE_VALUES = {"-j", "--jobs", "--template", "--reference", "--reference-if-able", "-o", "--origin", "-b", "--branch", "--revision",
+                "-u", "--upload-pack", "--depth", "--shallow-since", "--shallow-exclude", "--separate-git-dir", "--ref-format",
+                "-c", "--config", "--server-option", "--filter", "--bundle-uri"}
+CLONE_ALONE = {"-v", "--verbose", "-q", "--quiet", "--progress", "--reject-shallow", "-n", "--checkout", "--bare", "--mirror", "-l",
+               "--local", "--hardlinks", "-s", "--shared", "--recurse-submodules", "--recursive", "--dissociate", "--single-branch",
+               "--tags", "--shallow-submodules", "-4", "--ipv4", "-6", "--ipv6", "--also-filter-submodules", "--remote-submodules",
+               "--sparse"}
+GH_VALUES = {"-u", "--upstream-remote-name"}
+# What the shell may still expand in a word.
+EXPANDS = re.compile(r"[$`*?\[{(]")
+# Programs that run a command in another folder, as another user or on another machine: a folder is not surely the one seen here.
+ELSEWHERE = re.compile(r"(?:^|[\s;&|(`'\"\\/])(?:ssh|docker(?:-compose)?|podman(?:-compose)?|kubectl|chroot|su|sudo|doas|env|xargs|parallel"
+                       r"|nsenter|unshare|systemd-run)(?=[\s'\"])")
 REMOTE = re.compile(r"(?:git\+(?:https?|ssh)://|(?:github|gitlab|bitbucket):)\S+")
 ADDRESS = re.compile(r"^(?:[a-z+]+://)?(?:[^@/\s]+@)?([^/:\s]+)[/:]+(?:\d+/)?([^/\s]+)/", re.I)
 SHELL = r"(?:(?:ba|z|da|k|fi)?sh|python[\d.]*|node|perl|ruby)"
@@ -60,8 +80,59 @@ def account(address):
     return f"{found[1]}/{found[2]}".lower() if found else ""
 
 
-def origin(folder):
-    return account(git(folder, "config", "--local", "--get", "remote.origin.url") + "/")
+def address(folder, *which):
+    """The `origin` of the repository a folder is in, or of the one `which` names."""
+    return git(folder, *which, "config", "--local", "--get", "remote.origin.url")
+
+
+def local_path(source):
+    """The path an address names when git reads it from this machine, or an empty text."""
+    if source.startswith("file://"):
+        # Imported here: it would slow every command, and few hold such an address.
+        from urllib.parse import unquote
+        return unquote(source.removeprefix("file://"))
+    # As git tells them apart: `host:path` is on another machine, `./a:b` is here.
+    return "" if "://" in source or ":" in source.split("/")[0] else source
+
+
+def repository(path):
+    """The git folder, or the file that names it, that git reads at a path, tried in git's own order; None without one."""
+    path = path.rstrip("/")
+    for end in ("/.git", "", ".git/.git", ".git"):
+        found = f"{path}{end}"
+        if os.path.isdir(found):
+            if os.path.lexists(f"{found}/HEAD") and os.path.isdir(f"{found}/objects") and os.path.isdir(f"{found}/refs"):
+                return found
+        elif os.path.isfile(found):
+            with open(found, "rb") as stream:
+                if stream.read(8) == b"gitdir: ":
+                    return found
+    return None
+
+
+def work_tree(found):
+    """The folder of a repository() answer; a bare one is its own."""
+    return os.path.dirname(found) if os.path.basename(found) == ".git" else found
+
+
+def is_project(folder, root):
+    return os.path.realpath(folder) == os.path.realpath(root)
+
+
+def origin(url, base, root, own):
+    """The account an `origin` belongs to. One that is a folder is followed, from `base`, until this project or an address; one
+    that leads nowhere is read as it is written."""
+    first = url
+    for _ in range(MAX_HOPS):
+        path = local_path(url)
+        found = repository(os.path.join(base, path)) if path else None
+        if not found:
+            break
+        base = work_tree(found)
+        if is_project(base, root):
+            return own
+        url = address(".", f"--git-dir={found}")
+    return ("" if local_path(url) else account(url + "/")) or account(first + "/")
 
 
 def shown(name):
@@ -75,8 +146,7 @@ def own_side(root, own):
         return f"this project's own account is {shown(own)}"
     if not toplevel(root):
         return "this project is a plain folder without git, so it has no account"
-    return ("this project's origin names no account" if git(root, "config", "--local", "--get", "remote.origin.url")
-            else "this project has no origin")
+    return "this project's origin names no account" if address(root) else "this project has no origin"
 
 
 def receipt(root, top):
@@ -151,28 +221,107 @@ def runs_code(words):
     return name in RUNNERS or words[0].startswith(("./", "../")) or ("/" in words[0] and not words[0].startswith(("/usr/", "/bin/", "/opt/")))
 
 
+def operands(words, takes, alone):
+    """The options before the first operand that take a word, as (name, value), and the words from that operand on; None when
+    an option is in neither list, since the word after it may be its value."""
+    found, at = [], 0
+    while at < len(words) and words[at].startswith("-") and words[at] != "-":
+        word, at = words[at], at + 1
+        if word == "--":
+            break
+        name = word
+        if word.startswith("--"):
+            if "=" in word or word.startswith("--no-") or word in alone:
+                continue
+        else:
+            # A cluster: `-qb main` takes the next word, `-bmain` holds its value.
+            letters = [f"-{letter}" for letter in word[1:]]
+            taking = next((i for i, letter in enumerate(letters) if letter not in alone), None)
+            if taking is None or letters[taking] in takes and taking + 1 < len(letters):
+                continue
+            name = letters[taking]
+        if name not in takes or at == len(words):
+            return None
+        found.append((name, words[at]))
+        at += 1
+    return found, words[at:]
+
+
+def places(commands, base):
+    """The folders the shell may be in after these commands, since a cd may fail or run in a subshell; none when that is not sure."""
+    folders = [base]
+    for words in commands:
+        name = called(words)
+        if name in ("popd", "eval", "source", "."):
+            return []
+        if name not in ("cd", "pushd"):
+            continue
+        given = [word for word in words[1:] if word not in ("-P", "-L", "-e", "--")] or ["~" if name == "cd" else "-"]
+        target = os.path.expanduser(given[0])
+        # `cd link/..` leads the shell to the folder of the link, and a program to the parent of its target.
+        joined = [path for folder in folders for path in (os.path.join(folder, target), os.path.normpath(os.path.join(folder, target)))]
+        reached = [path for path in dict.fromkeys(joined) if os.path.isdir(path)]
+        if len(given) > 1 or target.startswith(("-", "+")) or EXPANDS.search(target) or not reached:
+            return []
+        folders = list(dict.fromkeys(folders + reached))
+        if len(folders) > MAX_PLACES:
+            return []
+    return folders
+
+
+def own_clone(command, commands, at, base, root, own):
+    """Whether the clone at this place of the line copies this project's own code. Its source alone tells, never the folder it
+    goes to nor a value of an option; what cannot be told is not its own."""
+    words, moves = commands[at], []
+    if called(words) == "gh":
+        read = operands(words[3:], GH_VALUES, ())
+    else:
+        before = operands(words[1:], GIT_VALUE_FLAGS, GIT_ALONE)
+        if not before or before[1][:1] != ["clone"]:
+            return False
+        moves = [value for name, value in before[0] if name == "-C"]
+        read = operands(before[1][1:], CLONE_VALUES, CLONE_ALONE)
+    if not read or not read[1]:
+        return False
+    source = read[1][0]
+    # gh takes no folder: its `owner/name` is on the forge.
+    path = "" if called(words) == "gh" else os.path.expanduser(local_path(source))
+    if not path:
+        return bool(own) and account(source + "/") == own
+    if ELSEWHERE.search(command) or any(EXPANDS.search(word) for word in (path, *moves)):
+        return False
+    folders = [base] if os.path.isabs(path) else places(commands[:at], base)
+    found = [repository(os.path.join(folder, *map(os.path.expanduser, moves), path)) for folder in folders]
+    found = [one for one in found if one]
+    return bool(found) and all(
+        is_project(work_tree(one), root)
+        or bool(own) and origin(address(".", f"--git-dir={one}"), work_tree(one), root, own) == own for one in found)
+
+
 def refusal(command, commands, bases, root):
     """Why a person must agree first, or None. `commands` are the simple commands, `bases` the folders they run in."""
     if PIPED.search(command):
         return "it downloads a script and runs it unread; save it to a file and read it first"
     try:
-        own = origin(root)
+        own = account(address(root) + "/")
     except FileNotFoundError:
         # No git on this machine: the project has no account to compare, and another repository still asks below.
         own = ""
-    cloned = False
-    for words in commands:
+    clones = []
+    for at, words in enumerate(commands):
         name = called(words)
         if name in MANAGERS and any(REMOTE.match(word) and account(word) != own for word in words[1:]):
             return "it installs or runs a repository straight from its address; clone it and run tools/security/repo-check on it first"
         if (name == "git" and "clone" in words[1:]) or (name == "gh" and words[1:3] == ["repo", "clone"]):
-            cloned = cloned or not any(account(word + "/") == own for word in words[1:] if own and "/" in word)
+            clones.append(at)
         elif runs_code(words):
-            if cloned:
+            if not all(own_clone(command, commands, clone, bases[0], root, own) for clone in clones):
                 return "it clones a repository and runs it in one go; clone, run tools/security/repo-check on it, then run it"
+            clones = []
             for top in repositories(words, bases):
-                if top != Path(root).resolve() and origin(top) not in ("", own) and not cleared(root, top):
-                    return (f"it runs code from a repository of {shown(origin(top))} that was not checked, or changed since, "
+                theirs = own if top == Path(root).resolve() else origin(address(top), top, root, own)
+                if theirs not in ("", own) and not cleared(root, top):
+                    return (f"it runs code from a repository of {shown(theirs)} that was not checked, or changed since, "
                             f"and {own_side(root, own)}; run tools/security/repo-check on its folder first. After a STOP, a "
                             "person reads the files it names and runs the command themselves, in their own terminal")
     return None

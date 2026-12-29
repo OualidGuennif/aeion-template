@@ -73,7 +73,8 @@ Back to local: `git config --unset aeion.mode`.
 ## Factory profile
 
 For workers with nobody at the terminal. The worker stops asking for confirmation, hides the skills that
-need a person, and ends with a receipt that says whether its checks passed. The guards stay on.
+need a person, and ends with a receipt that says whether its checks passed. The guards stay on, and refuse what they would
+ask a person elsewhere: the worker takes another way, or reports it as a blocker.
 
 The template prepares the session; it does not start workers. Your orchestrator, a CI job or a terminal does:
 

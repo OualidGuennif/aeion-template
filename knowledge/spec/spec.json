@@ -2,12 +2,25 @@
   "format": "axiomspec/0.3",
   "profile": "AX-CORE-0.3",
   "release": {
-    "version": "1.1.0",
+    "version": "1.2.0",
     "previous": {
-      "version": "1.0.0",
-      "spec_sha256": "f49c0b22bfad9bfd8576419b9b6a633cc37f0591f8705225a17804e48ffacbe0"
+      "version": "1.1.0",
+      "spec_sha256": "b7202b9f0e4be45a3623510525d35ad13024f33f689043f0229cee08f469811d"
     },
-    "compatibility": []
+    "compatibility": [
+      {
+        "subject_id": "REQ-002",
+        "classification": "compatible",
+        "decision_id": "DEC-001",
+        "migration": null
+      },
+      {
+        "subject_id": "REQ-012",
+        "classification": "compatible",
+        "decision_id": "DEC-001",
+        "migration": null
+      }
+    ]
   },
   "project": {
     "id": "PROJECT-002",
@@ -167,7 +180,7 @@
     {
       "id": "REQ-002",
       "kind": "Requirement",
-      "revision": 1,
+      "revision": 2,
       "status": "active",
       "title": "Code from a repository of another account asks a person first, until this exact version was checked",
       "owner": "ACTOR-001",
@@ -185,7 +198,7 @@
         "trigger": "a command the guard recognizes would run code from a repository whose recorded origin is another account, and that repository was not checked or has changed since its check",
         "feature": null,
         "subject": "agent guard",
-        "response": "ask a person before the command runs",
+        "response": "ask a person before the command runs, or refuse the command in a session where nobody can answer",
         "weight_minor": 90,
         "flag_id": null
       }
@@ -193,7 +206,7 @@
     {
       "id": "TEST-003",
       "kind": "TestCase",
-      "revision": 1,
+      "revision": 2,
       "status": "active",
       "title": "Unchecked foreign code asks, and a new commit asks again",
       "owner": "ACTOR-001",
@@ -203,7 +216,7 @@
       ],
       "data": {
         "level": "integration",
-        "oracle": "Running, installing or building in a repository of another account asks; after a clean check of the commit it does not; after a new commit it asks again.",
+        "oracle": "Running, installing or building in a repository of another account asks; after a clean check of the commit it does not; after a new commit it asks again. Each question is put again in the factory profile, where it is a refusal with the same reason.",
         "state": "implemented",
         "runner": "unittest",
         "negative": false,
@@ -855,7 +868,7 @@
     {
       "id": "REQ-012",
       "kind": "Requirement",
-      "revision": 1,
+      "revision": 2,
       "status": "active",
       "title": "A command that would change or delete a secret file asks a person first",
       "owner": "ACTOR-001",
@@ -873,7 +886,7 @@
         "trigger": "a command the guard recognizes would change or delete a secret file, by its name or with the folder that holds it",
         "feature": null,
         "subject": "agent guard",
-        "response": "ask a person before the command runs",
+        "response": "ask a person before the command runs, or refuse the command in a session where nobody can answer",
         "weight_minor": 90,
         "flag_id": null
       }
@@ -981,6 +994,27 @@
       "data": {
         "level": "integration",
         "oracle": "For each line of the table, each kind of secret and each spelling of the command, the verdict is the one of its effect, and the same command on an ordinary file or folder passes.",
+        "state": "implemented",
+        "runner": "unittest",
+        "negative": true,
+        "witness_scenario_ids": [],
+        "flag_states": []
+      }
+    },
+    {
+      "id": "TEST-028",
+      "kind": "TestCase",
+      "revision": 1,
+      "status": "active",
+      "title": "Where nobody can answer, each question about a secret is a refusal",
+      "owner": "ACTOR-001",
+      "created_by": "ACTOR-002",
+      "source_ids": [
+        "SRC-001"
+      ],
+      "data": {
+        "level": "integration",
+        "oracle": "In the factory profile the real guards get the same commands, and edits of the files that open the account: each one ends with exit 2, and the reason says that nobody can agree in this session.",
         "state": "implemented",
         "runner": "unittest",
         "negative": true,
@@ -1130,6 +1164,26 @@
       "data": {
         "responsibility": "Remembers which documents were read and refuses an edit without them.",
         "boundary": ".claude/hooks/doc-gate.py, tools/knowledge/doc-links"
+      }
+    },
+    {
+      "id": "DEC-001",
+      "kind": "Decision",
+      "revision": 1,
+      "status": "active",
+      "title": "New words for REQ-002, REQ-012",
+      "owner": "ACTOR-001",
+      "created_by": "ACTOR-002",
+      "source_ids": [],
+      "data": {
+        "question": "Should REQ-002, REQ-012 change?",
+        "options": [
+          "Change the words",
+          "Keep the words"
+        ],
+        "answer": "Change the words",
+        "blocking": false,
+        "rationale": "In a session without a person, a question stops the work for ever. The guard refuses there instead, so the command still does not run."
       }
     }
   ],
@@ -1581,6 +1635,30 @@
       "to": "REQ-013",
       "origin": "declared",
       "rationale": "The files hold the behavior of the rule."
+    },
+    {
+      "id": "EDGE-058",
+      "from": "TEST-028",
+      "relation": "verifies",
+      "to": "REQ-012",
+      "origin": "declared",
+      "rationale": "The observation shows whether the rule holds."
+    },
+    {
+      "id": "EDGE-059",
+      "from": "DEC-001",
+      "relation": "governs",
+      "to": "REQ-002",
+      "origin": "declared",
+      "rationale": "The decision says why the rule changes."
+    },
+    {
+      "id": "EDGE-060",
+      "from": "DEC-001",
+      "relation": "governs",
+      "to": "REQ-012",
+      "origin": "declared",
+      "rationale": "The decision says why the rule changes."
     }
   ],
   "bindings": [
@@ -1959,6 +2037,15 @@
       "node_id": "COMP-001",
       "path": ".claude/hooks/shell_commands.py",
       "symbol": null,
+      "language": "python",
+      "expected_resolution": "must_resolve"
+    },
+    {
+      "id": "BIND-044",
+      "kind": "test",
+      "node_id": "TEST-028",
+      "path": ".claude/hooks/test_command_effects.py",
+      "symbol": "test_where_nobody_can_answer_every_question_is_a_refusal",
       "language": "python",
       "expected_resolution": "must_resolve"
     }

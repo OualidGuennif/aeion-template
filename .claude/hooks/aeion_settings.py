@@ -19,6 +19,7 @@ import re
 import shutil
 import stat
 import subprocess
+import sys
 import tempfile
 import time
 import urllib.error
@@ -406,6 +407,17 @@ def profile(root):
     if mode not in PROFILES:
         return "human", "file", f"{SETTINGS} profile {mode!r} is not one of {', '.join(PROFILES)}: profile is human"
     return mode, "file", None
+
+
+def ask_person(root, guard, reason):
+    """End a guard on a question to a person. In the factory profile nobody is there to answer, so the question is a refusal."""
+    if profile(root)[0] == "factory":
+        print(f"Blocked by .claude/hooks/{guard}: {reason} Nobody can agree to it in this session (factory profile): take "
+              "another way, or report it as a blocker.", file=sys.stderr)
+        sys.exit(2)
+    print(json.dumps({"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "ask",
+                                             "permissionDecisionReason": reason}}))
+    sys.exit(0)
 
 
 def skill_set(root, profile_name=None):
