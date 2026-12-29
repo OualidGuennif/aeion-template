@@ -6,7 +6,7 @@ status: stable
 review_after: 2027-01-29
 generated:
   by: claude-code/opus-5.6
-  at: 2026-12-28
+  at: 2026-12-29
 verified:
   - at: 2026-12-23
     what: "env AEION_PROFILE=factory python3 tools/agents/tests/test_hooks.py: 97 tests, OK (5 failures before the suite cleared the AEION_ variables it inherits) (AEI-94)"
@@ -47,6 +47,8 @@ sources:
     title: "requirements.in, which names this doc as its spec"
   - resource: ../../tools/git-hooks/pre-commit
     title: "pre-commit, which names this doc as its spec"
+  - resource: ../../tools/git-hooks/machine-hook
+    title: "machine-hook, which names this doc as its spec"
   - resource: ../../tools/knowledge/orphans
     title: "orphans, which names this doc as its spec"
   - resource: ../../tools/knowledge/stale
@@ -81,7 +83,11 @@ A valid knowledge directory with no dated documents still passes `stale`.
 
 The pre-commit (`git config core.hooksPath tools/git-hooks`) runs `knowledge-check`, `doc-links`,
 and `repo-health`. The pre-push refuses a push of `develop` without a recorded `Review: OK`
-and any direct push to `main`. CI runs those three checks, `template-tests` and security scans on pushes to `main` or `develop` and pull requests targeting either.
+and any direct push to `main`. Each hook first runs the one of the same name in the folder your account or system
+names in its own `core.hooksPath`, and refuses what that one refuses (`tools/git-hooks/machine-hook`); the clone's `.git/hooks` stays off.
+Left out: `reference-transaction` and `post-index-change`, which git starts several times per command, `fsmonitor-watchman`, which has
+a setting of its own, and a server's `pre-receive`, `update`, `proc-receive`, `post-receive`, `post-update` and `push-to-checkout`.
+CI runs those three checks, `template-tests` and security scans on pushes to `main` or `develop` and pull requests targeting either.
 OSV-Scanner is pinned by its checksum in `tools/osv/osv-scan`, and Semgrep with all its packages by their hashes in
 `tools/semgrep/requirements.txt`; no scan runs a container image.
 `stale` and `orphans` remain manual checks; CI exercises their fixtures through `template-tests`.

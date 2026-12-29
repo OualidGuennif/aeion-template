@@ -4,6 +4,7 @@ import contextlib
 import importlib.machinery
 import importlib.util
 import io
+import os
 import shutil
 import subprocess
 import sys
@@ -14,6 +15,9 @@ from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[3] / 'tools'))
 import isolated_git  # noqa: E402, F401
+
+# The hooks of the machine have no say in the commits of a fixture, nor in the pre-commit a case starts itself.
+os.environ.update(GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_SYSTEM=os.devnull)
 
 ROOT = Path(__file__).resolve().parents[3]
 loader = importlib.machinery.SourceFileLoader('aeion_template_update', str(ROOT / 'tools/agents/template-update'))
@@ -324,6 +328,22 @@ class TemplateUpdateTests(unittest.TestCase):
         # A refusal prints `template-update: refusing ...`; release notes quoted in the output may use the word.
         self.assertNotIn('template-update: refusing', output)
         self.assertFalse((self.project / link).is_symlink(), output)
+
+    def test_a_new_link_comes_in_and_the_file_of_the_project_stays(self):
+        added, own = 'tools/git-hooks/post-checkout', 'tools/git-hooks/commit-msg'
+
+        def add():
+            self.write('tools/git-hooks/machine-hook', '#!/bin/sh\n')
+            for link in (added, own):
+                (self.repo / link).symlink_to('machine-hook')
+        self.release('3.0.0', add)
+        self.project_file(own, 'the hook of the project\n')
+        code, output = self.run_tool('--from-ref', 'v2.0.0', '--ref', 'v3.0.0')
+        self.assertEqual(code, 1, output)
+        self.assertEqual((self.project / added).readlink(), Path('machine-hook'), output)
+        self.assertFalse((self.project / own).is_symlink(), output)
+        self.assertEqual((self.project / own).read_text(), 'the hook of the project\n')
+        self.assertIn(f'review    {own}', output)
 
     def test_a_new_template_folder_comes_in_and_a_left_out_one_does_not(self):
         (self.project / 'efficiency/old.md').unlink()
