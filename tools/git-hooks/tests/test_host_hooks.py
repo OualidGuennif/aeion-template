@@ -1,5 +1,7 @@
 #!/usr/bin/env python3
-"""Run the suites that push to disposable remotes under a host-wide pre-push hook that refuses every push."""
+"""Run the suites that push to disposable remotes under a host-wide pre-push hook that refuses every push,
+and refuse a suite whose verdict hangs on a random draw."""
+import ast
 import os
 import subprocess
 import sys
@@ -54,6 +56,24 @@ class HostHooksTests(unittest.TestCase):
 
     def test_the_loops_suite_ignores_the_host_hook(self):
         self.run_suite("tools/loops/tests/test_loops.py")
+
+
+def unseeded(source):
+    """The lines that take from random anything but Random(seed): a failure there does not repeat."""
+    nodes = list(ast.walk(ast.parse(source)))
+    modules = {name.asname or name.name for node in nodes if isinstance(node, ast.Import) for name in node.names if name.name == "random"}
+    return sorted({node.lineno for node in nodes if
+                   isinstance(node, ast.ImportFrom) and node.module == "random" and any(name.name != "Random" for name in node.names)
+                   or isinstance(node, ast.Attribute) and isinstance(node.value, ast.Name) and node.value.id in modules and node.attr != "Random"
+                   or isinstance(node, ast.Call) and not node.args and ast.unparse(node.func).split(".")[-1] == "Random"})
+
+
+@unittest.skipIf((ROOT / ".aeion-template").exists(), "this repository adopted the template (.aeion-template): its tests are its own")
+class SeededSuitesTests(unittest.TestCase):
+    def test_no_suite_draws_without_a_seed(self):
+        self.assertEqual(unseeded("import random as r\nr.choices('ab')\nr.Random()\nr.Random(1).random()\nfrom random import shuffle"), [2, 3, 5])
+        suites = [*ROOT.glob(".claude/hooks/test_*.py"), *ROOT.glob("tools/**/test_*.py")]
+        self.assertEqual([f"{path.relative_to(ROOT)}:{line}" for path in suites for line in unseeded(path.read_text(encoding="utf-8"))], [])
 
 
 if __name__ == "__main__":
