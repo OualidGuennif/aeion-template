@@ -50,6 +50,21 @@ docker compose --project-directory . -f .devcontainer/compose.yaml run --rm dev 
 - On Linux, build it once with your user number: `build --build-arg UID=$(id -u)`.
 - Codex cannot start its own sandbox in a container, so there it has full access, to this container only.
 
+### “Untrusted code”: name your own accounts
+
+The guard asks you before an agent runs code from another account than this project's. A project without an `origin` has no
+account, so there it asks for your own repositories too, each time. Name your accounts once, in your own terminal:
+
+```bash
+tools/aeion-settings accounts github.com/NAME
+```
+
+- It holds for this project, on this machine. Give all your accounts in one line: a new line replaces the one before.
+- An agent cannot run it. `tools/aeion-settings` shows the accounts, `tools/aeion-settings accounts off` removes them.
+- Code of any other account still needs your yes: [untrusted repositories](../policies/untrusted-repositories.md).
+
+### Sign-ins
+
 Keep authentication, provider and model choices in the agent's native user settings. Never
 commit credentials to the project.
 

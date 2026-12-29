@@ -6,6 +6,9 @@ dates them at release time. Spec: knowledge/policies/engineering.md
 
 ## [Unreleased]
 
+- Improved: The question about “Untrusted code” gives the line that stops it for your own GitHub accounts, and `AGENTS.md` and
+  the getting-started guide explain it (#131)
+
 ## [6.4.0] - 2026-12-29
 
 - New: A request no longer overrides a rule. The agent keeps the rule, leaves out what breaks it and tells you which rule it is (#129)

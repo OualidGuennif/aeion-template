@@ -333,8 +333,9 @@ def refusal(command, commands, bases, root):
                 if theirs not in ("", own) and not mine(theirs, root, own) and not cleared(root, top):
                     return (f"it runs code from a repository of {shown(theirs)} that was not checked, or changed since, "
                             f"and {own_side(root, own)}; run tools/security/repo-check on its folder first. After a STOP, a "
-                            "person reads the files it names and runs the command themselves, in their own terminal. The owner "
-                            "of several accounts names them once with tools/aeion-settings accounts")
+                            "person reads the files it names and runs the command themselves, in their own terminal. If that account "
+                            "is yours, run this once in your own terminal and the question stops: "
+                            "tools/aeion-settings accounts github.com/NAME")
     return None
 
 

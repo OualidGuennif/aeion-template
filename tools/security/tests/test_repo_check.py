@@ -450,6 +450,8 @@ class Guard(Repo):
             text = self.answer(command)
             self.assertIn(template, text)
             self.assertIn("After a STOP, a person reads the files it names and runs the command themselves", text)
+            self.assertIn("run this once in your own terminal and the question stops: "
+                          "tools/aeion-settings accounts github.com/NAME", text)
             # Another origin would silence the question without anybody reading the code.
             self.assertNotRegex(text, r"(?i)\b(add|set|change|create)\b[^.;]*\borigin\b|git remote")
             return text
