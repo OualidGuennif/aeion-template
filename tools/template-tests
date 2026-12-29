@@ -37,6 +37,7 @@ run python3 .claude/hooks/test_token_feedback.py
 run python3 tools/repo-health/tests/test_repo_health.py
 run python3 tools/git-hooks/tests/test_pre_push.py
 run python3 tools/git-hooks/tests/test_host_hooks.py
+run python3 tools/git-hooks/tests/test_machine_hooks.py
 run python3 tools/release/tests/test_release.py
 run python3 tools/release/tests/test_release_notes.py
 run python3 tools/context/tests/test_budget.py

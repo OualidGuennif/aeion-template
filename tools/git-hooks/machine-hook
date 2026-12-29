@@ -1,0 +1,38 @@
+#!/bin/sh
+# Run the hook of the same name from the hooks folder of this machine. git runs one folder only, so core.hooksPath in this
+# clone hides the one the account or the system names. pre-commit and pre-push call this file; the other hooks link to it.
+# Plain sh: it starts for each hook of each git command. Spec: knowledge/operations/build-and-test.md
+own=${0%/*} name=${0##*/}
+if [ "$name" = machine-hook ]; then name=$1; shift; fi
+
+# Every value, in the order git reads them. One that cannot be read may hide a hook: refuse.
+values=$(git config --show-scope --type=path --get-all core.hooksPath)
+if [ $? -gt 1 ]; then
+  echo "machine-hook: git (2.26 or newer) could not read core.hooksPath, so $name refuses; correct the value it names." >&2
+  exit 1
+fi
+
+# The machine's folder is the last value of the account, else of the system; a later value hides it.
+folder=/dev/null hidden=
+while read -r scope value; do
+  case $scope in
+    system | global) folder=$value hidden= ;;
+    *) hidden=yes ;;
+  esac
+done <<EOF
+$values
+EOF
+# Not hidden: git itself starts that folder's hooks.
+[ "$hidden" ] || exit 0
+
+# As git does, skip a hook that is missing or not executable; and this very file, when the machine names this folder.
+hook=$folder/$name
+if [ ! -f "$hook" ] || [ ! -x "$hook" ] || [ "$hook" -ef "$own/$name" ]; then exit 0; fi
+
+# Refuse a loop, never skip it: a variable set by hand would then turn the machine's hook off.
+if [ "$AEION_MACHINE_HOOK" = "$name" ]; then
+  echo "machine-hook: $hook starts the repository's $name, which already runs it. Remove that call from $hook." >&2
+  exit 1
+fi
+export AEION_MACHINE_HOOK="$name"
+exec "$hook" "$@"

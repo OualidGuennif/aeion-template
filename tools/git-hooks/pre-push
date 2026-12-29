@@ -28,6 +28,11 @@ def on_main(root, sha):
 
 
 def main():
+    # The machine's own pre-push first, in every mode, with the same input: it can refuse the push.
+    pushed = sys.stdin.buffer.read()
+    machine = subprocess.run([Path(__file__).resolve().with_name("machine-hook"), "pre-push", *sys.argv[1:]], input=pushed, check=False)
+    if machine.returncode:
+        return machine.returncode
     root = Path(subprocess.run(["git", "rev-parse", "--show-toplevel"], capture_output=True, text=True,
                                check=True).stdout.strip())
     # Read from this clone's own config only, so an included or global file cannot switch the gate off.
@@ -36,7 +41,7 @@ def main():
     if mode != "team":
         return 0
     refused = []
-    for line in sys.stdin:
+    for line in pushed.decode().split("\n"):
         fields = line.split()
         if len(fields) != 4:
             continue
