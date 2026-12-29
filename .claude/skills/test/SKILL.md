@@ -1,6 +1,6 @@
 ---
 name: test
-description: Adds or fixes tests - the test pyramid, one behaviour per test, negative paths for boundaries, and never weakening an assertion to make a test pass. Use when adding behaviour, fixing a bug (first a failing test), or when a test fails.
+description: Adds or fixes tests - the test pyramid, one behaviour per test, negative paths for boundaries, and never weakening an assertion to make a test pass. Use when a test is hard to write, a suite needs a new shape, or a test fails for a reason you cannot see.
 ---
 
 # Test

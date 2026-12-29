@@ -1,6 +1,6 @@
 ---
 name: okf-update
-description: Updates a knowledge concept after a change - the doc that owns the fact, its spec sections, its links both ways, its frontmatter caps, a verified entry for a check actually run. Use whenever a fact a doc states has changed.
+description: Updates a knowledge concept after a change - the doc that owns the fact, its spec sections, its links both ways, its frontmatter caps, a verified entry for a check actually run. Use when you add, move or split a page. To correct one fact, edit the page.
 ---
 
 # Update a knowledge concept

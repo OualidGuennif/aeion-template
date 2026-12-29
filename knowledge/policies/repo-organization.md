@@ -10,7 +10,7 @@ sources:
   - resource: ../../AGENTS.md
     title: "The one repository map"
   - resource: ../../tools/repo-health/repo-health
-    title: "The folder cap it enforces and the growth warnings it prints"
+    title: "repo-health, which names this doc as its spec"
 ---
 
 # Repository organization
@@ -69,3 +69,14 @@ folder "for now": the second feature copies whatever the first one did.
   CI, deploy scripts, docs, hooks, skills, and absolute paths on servers. A runtime path ships
   with a deploy.
 - **Delete before you add:** stale reports, duplicated maps, dead pointers.
+
+## What repo-health checks
+
+- It fails past nine top-level folders, not counting a folder release archives leave out (`/name export-ignore` in
+  `.gitattributes`), and past its caps on `AGENTS.md`, `work/current.md`, the length of a source file and of a comment block.
+- It warns, and never fails, for a source file over 600 lines, a folder with more than 25 source files of its own, an
+  `apps/<name>` or `packages/<name>` without a `README.md`, and more than 20 unfilled handover skeletons in the ignored
+  `work/handovers/`.
+- It reads tracked and untracked files alike, ignored ones aside, because local mode keeps the work uncommitted: the suffixes
+  it lists and files without a suffix that start with `#!`, `test_*` files excluded. `--json` reports how many.
+- It measures structure only; each project's build, linter and tests validate the language.

@@ -38,7 +38,8 @@ Nothing in that study runs on a Mac or a Linux server. The trick, code at import
 
 ## Rules
 
-A repository is foreign when its `origin` belongs to another account than this project's. An `origin` that is a folder is
+A repository is foreign when its `origin` belongs to another account than this project's, and the owner did not name that account
+as theirs (`tools/aeion-settings accounts github.com/NAME`, empty at first, refused to an agent). An `origin` that is a folder is
 followed to the repository it names, five times at most, and the account at the end counts.
 
 1. **Read before running.** Clone it, then `tools/security/repo-check <folder>`. No install, import, test,
@@ -86,7 +87,7 @@ at the source alone, an address of its account or a folder that comes from it, a
 that is (a variable, a glob, `ssh`, an option it does not know). The reason names both sides, because an SSH host alias
 (`git@github-work:me/app.git`) reads as another account: the repository's account, and this project's own, or that the
 project has no `origin` or is a plain folder without git. Such a project has no account, so every repository
-with an `origin` is foreign to it. The question is about code nobody read: the project's `origin` is not changed to silence it.
+with an `origin` is foreign to it until the owner names their accounts. The question is about code nobody read: the project's `origin` is not changed to silence it.
 
 After a STOP nothing clears the repository for the agent: a person reads the files it names and runs the command
 themselves, in their own terminal. The clone of Æion Template is such a repository: `repo-check` stops on its agent

@@ -419,7 +419,7 @@ def mentioned_secrets(tokens, shell_tokens, bases, unquoted_globs):
                 found = (set(named_secrets(name)) | named_stores(word)) if unquoted else set()
                 pattern = shell_pattern(os.path.expanduser(word))
                 for base in bases:
-                    matches = glob.glob(pattern, root_dir=None if os.path.isabs(pattern) else base)
+                    matches = glob.glob(pattern if os.path.isabs(pattern) else os.path.join(glob.escape(base), pattern))
                     found |= {base_name(m) for m in matches if is_secret(base_name(m))}
                     found |= {secret_store(os.path.join(base, m)) for m in matches} - {""}
                 if found:

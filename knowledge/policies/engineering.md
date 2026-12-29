@@ -11,8 +11,6 @@ sources:
     title: "pre-push, which names this doc as its spec"
   - resource: ../../tools/release/release
     title: "release, which names this doc as its spec"
-  - resource: ../../tools/repo-health/repo-health
-    title: "repo-health, which names this doc as its spec"
 ---
 
 # How code is written here
@@ -93,17 +91,6 @@ one implementation; a "Manager", "Factory" or "Helper" without two real users; a
 
 Never in a comment: dates, ticket numbers, the story of a bug, or a list of what is not done. The
 story goes in the commit message.
-
-`repo-health` caps the top-level folders at nine, not counting a folder release archives leave out
-(`/name export-ignore` in `.gitattributes`). It applies source-size/comment
-heuristics to its documented suffix set and to
-extensionless files that start with a shebang (`#!`), excluding `test_*` files. It reads tracked and
-untracked files alike, ignored ones aside, because local mode keeps the work uncommitted. Its JSON scorecard reports that set and how many files were checked. This is a
-structural scorecard; each project's build, linter and tests provide language-specific validation.
-It also counts the unfilled handover skeletons in the ignored `work/handovers/` and warns past 20,
-without failing, since the checkpoint runs it. Three more warnings never fail either, one line
-each: a source file over 600 lines, a folder with more than 25 source files of its own, and an
-`apps/<name>` or `packages/<name>` without a `README.md` ([repository organization](repo-organization.md)).
 
 ## Branch, review, release
 

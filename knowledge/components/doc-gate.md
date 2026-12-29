@@ -31,8 +31,8 @@ sources:
 
 The references in the code decide what an agent reads before it edits. A file that names its spec
 (`Spec: knowledge/<doc>.md`), or that a doc lists in its `sources`, is edited only after that doc was
-read in the same session. The after-edit hint said "update the doc" once the edit was done; the gate
-asks for the reading before it, when the doc can still shape the change.
+read in the same session. The reading comes before the edit, when the doc can still shape the change. What is short is given
+to the agent with the code it opens, so that a small change costs no more turns than without the gate.
 
 ## Data sources
 
@@ -41,7 +41,7 @@ asks for the reading before it, when the doc can still shape the change.
 | `tools/knowledge/doc-links --for FILE` | the docs covering an existing file: its `Spec:` header and the docs naming it, or a folder holding it, in `sources` | knowledge/ and the code | each gated edit |
 | a Write's `content` | `Spec: knowledge/<doc>.md` in its first 30 lines, for a file that does not exist yet | the agent | each Write |
 | `<tmp>/claude-doc-read-<session>` | the docs this session read or wrote | this hook | each event |
-| `<tmp>/claude-doc-{asked,closing,reset,started}-<session>` | the key docs asked for, the stop's question asked, a context that was reset, when the session started | this hook and `sign-off.py` | each event |
+| `<tmp>/claude-doc-{asked,closing,reset,shown,started}-<session>` | the code files whose docs were given, the key docs asked for, the stop's question asked, a context that was reset, when the session started | this hook and `sign-off.py` | each event |
 | `.aeion/settings.json` `doc_gate` | `enforce` (default), `warn` or `off` ([framework mode](framework-mode.md)) | the owner | each event |
 | `axiom.lock.json` and the specification it names, where HEAD left `origin/develop` or `origin/main` | the same briefs, only while the service is down (unreachable, or a 5xx) and only when the fingerprint matches the lock and any pinned release | whoever may push that branch, or rewrite this clone's copy of it | each read that finds the service down |
 | `axiom.lock.json` in the working tree, at the root, in `spec/` or in `knowledge/spec/`, and the specification it names | the briefs, only when no service address is set ([framework mode](framework-mode.md)) | the project | each read or gated edit of a file with `@req` IDs |
@@ -71,6 +71,15 @@ asks for the reading before it, when the doc can still shape the change.
 
 ## Outputs
 
+- **At a session start, a compaction and a clear**: the text of `engineering.md`, whole and without its front matter, so how code is
+  written is in every context (owner, 2026-12-29). It counts as read. It is asked for instead, as below, where the harness
+  is not known to show the text of a start (OpenCode, Antigravity, Grok) and when it does not fit whole with the rest of the
+  start in `SHOWN_CHARS` of `aeion_settings.py`: a harness cuts a hook's text at 10,000 characters.
+- **At the first read of a code file** in a context: the briefs of its `@req` IDs, then the text of the docs that cover it while they fit
+  in 4,000 characters together, which count as read; `Read before you edit: ...` for the longer ones and the key docs
+  still unread, or a line that says there is nothing else to read; and the rule that a request does not change a
+  requirement. The edit that follows is refused only when a covering doc named there was not read. Antigravity and Grok are
+  not known to show the text of a finished call: there the first edit names the docs, as before a first read.
 - `enforce`: exit 2 before the edit, naming each unread doc, how to read it, and the owner's switch:
   `tools/aeion-settings doc-gate warn|off`. The edit goes through once every covering doc is read.
   In framework mode it also names the `@req` IDs whose briefs have not loaded, and asks for the file
@@ -79,12 +88,12 @@ asks for the reading before it, when the doc can still shape the change.
 - `warn`: the edit goes through; after it, one line of context per file and session names the unread
   docs.
 - `off`: silent.
-- **Key docs**, which hold for any code whatever file is edited (owner, 2026-12-25): `engineering.md` and
-  `owner-preferences.md`; `AGENTS.md` too after a compaction or a clear, since every harness loads it when a session
+- **Key docs**, which hold for any code whatever file is edited (owner, 2026-12-25): `engineering.md`;
+  `owner-preferences.md` as soon as it holds a preference, in any form; `AGENTS.md` too after a compaction or a clear, since every harness loads it when a session
   starts and a resume brings it back; `security.md` when the path suggests a boundary (`auth`, `token`, `payment`,
   ...); `ui-ux.md` for an interface file (`.tsx`, `.vue`, `.css`, ...). The owner's preferences win over the others. The
-  first code edit of a context, a new or uncovered file included, is refused once and names the unread ones; the
-  next try goes through whether they were read or not. In Claude Code, presenting a plan (`ExitPlanMode`) asks the
+  first read of code names the unread ones. An edit that comes before any read, a new file included, is refused once and
+  names them; the next try goes through whether they were read or not. In Claude Code, presenting a plan (`ExitPlanMode`) asks the
   same way. `warn` names them after the edit. The lists are in `aeion_settings.py`.
 - **At the stop**, in local and team mode, `sign-off.py` names the key docs still unread when code changed. In local
   mode it asks once per context, and only when a key doc is unread or `CHANGELOG.md` has no line. It looks at the
@@ -98,7 +107,8 @@ asks for the reading before it, when the doc can still shape the change.
 ## Invariants
 
 1. A covered file is never edited in `enforce` before each covering doc was read in this session.
-2. A compaction or a clear the harness reports empties the read set, so the doc is read again; a resume does not.
+2. A compaction or a clear the harness reports empties the read set, so the doc is read again; a resume does not. OpenCode
+   reports a compaction before it runs. Antigravity reports none: there, what was read before one still counts.
 3. Docs, `knowledge/` and `work/` are never gated, so writing the spec first is always possible.
 4. `warn` and `off` never refuse.
 5. Every harness can satisfy the gate: each reports its read tool or its shell to the adapter.
@@ -107,7 +117,8 @@ asks for the reading before it, when the doc can still shape the change.
 7. Neither the working tree nor a local commit answers for a connected service: only the one specification of the pushed
    branch does, when its lock names its exact fingerprint. Without a remote the file stays closed. A service that answers and
    refuses is not down, and an ID the specification lacks stays closed.
-8. A brief opens an edit only for the source that served it: another service, another pinned release or a changed file
+8. `engineering.md` is in every context, or asked for: after a start, a compaction and a clear.
+9. A brief opens an edit only for the source that served it: another service, another pinned release or a changed file
    is read again, and a file its lock does not vouch for opens nothing.
 
 | Invariant | Test |
@@ -117,7 +128,8 @@ asks for the reading before it, when the doc can still shape the change.
 | 5 | `tools/agents/tests/test_hooks.py` (the gate through the adapter: Read, shell read, apply_patch; `test_droid_reads_open_the_doc_gate_without_a_post_tool_use`) |
 | 6 | `.claude/hooks/test_hooks.py` (`key docs`, `sign-off: local mode` and `session-start names the key docs` cases); `tools/agents/tests/test_hooks.py` (`test_the_key_docs_are_asked_once_through_the_adapter_and_at_a_local_stop`) |
 | 7 | `tools/framework/tests/test_axiom_api.py` (`test_the_pushed_specification_answers_for_a_service_that_is_down`, `test_a_local_commit_never_answers_for_the_service`, `test_nothing_else_answers_for_the_service`) |
-| 8 | `tools/framework/tests/test_axiom_api.py` (`test_what_one_source_served_opens_nothing_for_another`, `test_a_changed_specification_is_read_again`, `test_another_pinned_release_is_read_again`, `test_a_file_its_lock_does_not_vouch_for_keeps_the_code_closed`) |
+| 8 | `.claude/hooks/test_hooks.py` (`key docs`, `first read` cases); `tools/agents/tests/test_hooks.py` (`test_a_harness_that_shows_nothing_of_a_start_is_asked_to_read_the_key_doc`) |
+| 9 | `tools/framework/tests/test_axiom_api.py` (`test_what_one_source_served_opens_nothing_for_another`, `test_a_changed_specification_is_read_again`, `test_another_pinned_release_is_read_again`, `test_a_file_its_lock_does_not_vouch_for_keeps_the_code_closed`) |
 | 5, framework mode | `tools/framework/tests/test_axiom_api.py` (`test_shell_reads_load_briefs_before_an_edit`, `test_shell_reads_keep_unserved_requirements_closed`, `test_a_shell_read_shares_the_brief_budget_across_files`, `test_a_read_recorded_before_it_runs_loads_no_brief`, `test_org_mode_current_refusal_keeps_the_file_closed`, `test_pinned_snapshot_loads_briefs_and_opens_the_gate`) |
 
 ## Determinism

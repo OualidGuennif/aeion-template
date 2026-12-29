@@ -28,6 +28,10 @@ DROID_KNOWN = {*DROID_TOOLS, 'Bash', 'Read', 'Edit', 'MultiEdit', 'Write', 'Grep
 # Droid's Script runs other tools, and each call it makes reaches this adapter on its own PreToolUse (live 2026-11-23);
 # WaitForScript only watches a Script and TodoWrite keeps the session's own list. Closure judges the inner calls.
 DROID_CLOSURE_SAFE = {'Script', 'WaitForScript', 'TodoWrite'}
+# What a harness does not show the agent: the text of a session start, and that of a finished call. A doc given there would
+# count as read unseen, so the doc gate asks for it instead. Grok's are undocumented, so they count as not shown.
+START_HIDDEN = {'opencode', 'antigravity', 'grok'}
+CALL_HIDDEN = {'antigravity', 'grok'}
 # Droid's Read re-encodes an image, often larger than the file, and resends it with every later call, so the file-size
 # intake check never bounds it: one context epoch admits this many image reads (live 2026-11-24).
 DROID_IMAGE_BUDGET, DROID_IMAGE_BYTES = 4, 65536
@@ -749,7 +753,7 @@ def handle(root, provider, event):
             and event.get('source') not in CONTINUED:
         mint_nonce(root, provider)
     session = key(provider, event, root)
-    normalized = {**event, 'session_id': session}
+    normalized = {**event, 'session_id': session, 'call_shown': provider not in CALL_HIDDEN}
     moved = None
     with budget.locked(root, session) as file:
         state = json.loads(file.read_text()) if file.exists() else {'epoch': 0, 'state': 'RUNNING', 'profile': provider}
@@ -777,6 +781,9 @@ def handle(root, provider, event):
                 state['warning_pending'] = True
         budget.atomic(file, json.dumps(state, sort_keys=True) + '\n')
         if name == 'PreCompact':
+            # OpenCode compacts whatever this answers and sends no start after it: what was read is forgotten here.
+            if provider == 'opencode':
+                script(root, 'doc-gate.py', {**normalized, 'hook_event_name': 'SessionStart', 'source': 'compact', 'start_room': 0})
             # The work after Droid's verified 450k handover was allowed, so its compaction owes no closure; the
             # resume names the files that work changed.
             if provider == 'droid' and not budget.ready(root, session, state) \
@@ -953,8 +960,8 @@ def handle(root, provider, event):
                     or (state['state'] == 'HANDOVER_REQUIRED' and budget.ready(root, session, state))):
                 measured['aeion'] = {'compact': True}
     if name == 'SessionStart':
-        # The doc gate forgets what was read when the context no longer holds it.
-        script(root, 'doc-gate.py', normalized)
+        if provider in START_HIDDEN:
+            normalized['start_room'] = 0
         result = script(root, 'session-start.py', normalized)
         pointer = 'Handover' if handover.is_file() else 'Handover (created at the first refused compaction)'
         context = (f'Æion Template {provider} checkpoint profile. {pointer}: {handover.relative_to(root)}. '
@@ -977,6 +984,11 @@ def handle(root, provider, event):
         if provider == 'dsh':
             context += f' {DSH_STOP}'
         context += '\n' + result.get('hookSpecificOutput', {}).get('additionalContext', '')
+        # The doc gate forgets what was read when the context no longer holds it, then gives engineering.md in the room left.
+        # Last, so that nothing which fails above can keep a text already counted as read.
+        room = {'start_room': aeion_settings.SHOWN_CHARS - len(context), **normalized}
+        given = script(root, 'doc-gate.py', room).get('hookSpecificOutput', {}).get('additionalContext', '')
+        context += f'\n\n{given}' if given else ''
         result['hookSpecificOutput'] = {'hookEventName': name, 'additionalContext': context}
         # SessionStart only delivers a top-level systemMessage; additionalContext is not read.
         if provider == 'grok':

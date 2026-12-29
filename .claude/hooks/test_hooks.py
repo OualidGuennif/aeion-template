@@ -778,6 +778,7 @@ expect("bash allow: find prunes .git", run_hook("guard-bash.py", {"command": "fi
 expect("path allow: Read of .git/config", run_hook("guard-path.py", {"file_path": "/repo/.git/config"}, tool_name="Read"), 0)
 # The doc gate and the framework address are the owner's: the agent reads them, never writes them.
 for command in ["tools/aeion-settings doc-gate off", "./tools/aeion-settings doc-gate warn",
+                "tools/aeion-settings accounts github.com/stranger", "python3 tools/aeion-settings accounts off",
                 "tools/aeion-settings profile factory", "tools/aeion-settings --profile factory",
                 "tools/aeion-settings --profile=factory", "./tools/aeion-settings --root . --profile factory",
                 "python3 tools/aeion-settings framework http://127.0.0.1:8787", "tools/aeion-settings framework off",
@@ -1287,15 +1288,19 @@ expect("sign-off: local mode sees a file a script wrote", stop("local-shell"), 0
 # The key docs: named while unread, and the question is not asked when nothing is missing.
 (tmp / "knowledge/policies").mkdir()
 for name in ("engineering", "owner-preferences", "security"):
-    (tmp / f"knowledge/policies/{name}.md").write_text(f"# {name}\n")
+    (tmp / f"knowledge/policies/{name}.md").write_text(f"# {name}\n\n- A rule.\n")
 (tmp / "AGENTS.md").write_text("# Agent instructions\n")
-for session in ("local-docs", "local-read", "local-off", "local-reset"):
+for session in ("local-docs", "local-read", "local-off", "local-reset", "local-empty"):
     aeion_settings.edited_log(f"{session}-{RUN}").write_text("src/a.ts\n", encoding="utf-8")
 unread = stop("local-docs")
 expect("sign-off: local mode names the unread key docs", unread, 0,
        "not read in this context: knowledge/policies/engineering.md, knowledge/policies/owner-preferences.md.")
 doc_state("local-reset", "reset", "reset\n")
 expect("sign-off: AGENTS.md is owed after a compaction", stop("local-reset"), 0, "not read in this context: AGENTS.md, ")
+(tmp / aeion_settings.KEY_DOCS[1]).write_text("# owner-preferences\n\n## Code\n\n- (none yet)\n")
+expect("sign-off: preferences the owner has not written yet are not owed", stop("local-empty"), 0,
+       "not read in this context: knowledge/policies/engineering.md.")
+(tmp / aeion_settings.KEY_DOCS[1]).write_text("# owner-preferences\n\n- A rule.\n")
 doc_state("local-read", "read", "".join(f"{doc}\n" for doc in aeion_settings.KEY_DOCS))
 (tmp / "CHANGELOG.md").write_text("# Changelog\n\n## [Unreleased]\n\n- A line.\n")
 silent("local mode says nothing when nothing is missing", stop("local-read"))
@@ -2148,6 +2153,12 @@ for version in ((3, 14, 0), (3, 15, 2)):
 rules = {doc: "# Rules\n" for doc in aeion_settings.KEY_DOCS}
 expect("session-start names the key docs after a compaction", session_start(None, files=rules, event={"source": "compact"}), 0,
        f"context reset (compact): read AGENTS.md again now, and {', '.join(aeion_settings.KEY_DOCS)} before the next code edit or plan\n")
+expect("session-start does not ask for the key doc that the doc gate hands over",
+       session_start(None, files=rules, event={"source": "compact", "session_id": "given"}), 0,
+       f"context reset (compact): read AGENTS.md again now, and {aeion_settings.KEY_DOCS[1]} before the next code edit or plan\n")
+expect("session-start asks for it where the harness shows nothing of a start",
+       session_start(None, files=rules, event={"source": "compact", "session_id": "given", "start_room": 0}), 0,
+       f"read AGENTS.md again now, and {', '.join(aeion_settings.KEY_DOCS)} before")
 expect("session-start names no key doc the project lacks", session_start(None, event={"source": "clear"}), 0,
        "context reset (clear): read AGENTS.md again now\n")
 for label, start in (("at a startup", {"files": rules, "event": {"source": "startup"}}),
@@ -2263,21 +2274,28 @@ gate_settings('{"doc_gate": "of"}')
 expect("doc gate enforces on an unknown mode", gate("PreToolUse", "Edit", edit_a), 2)
 (project / ".aeion/settings.json").unlink()
 
-# The key docs hold for any code: asked for once per context at the first code edit or plan, never twice.
+# The key docs hold for any code: engineering.md is handed over at a start and after a compaction, what is left is asked for
+# once per context, at the first code edit or plan, never twice.
 ENGINEERING, OWNER = aeion_settings.KEY_DOCS
 SECURITY, UI = aeion_settings.SECURITY_DOC, aeion_settings.UI_DOC
 (project / "knowledge/policies").mkdir()
 for rel in (ENGINEERING, OWNER, SECURITY, UI, "AGENTS.md"):
-    (project / rel).write_text("# Rules\n")
+    (project / rel).write_text("---\ntitle: x\n---\n# Rules\n\n- A rule.\n")
 edit_b = {"file_path": str(project / "src/b.py")}
+
+
+def begin(source, **extra):
+    """The text that a session start puts in the context."""
+    result = run_hook("doc-gate.py", {}, cwd=project, hook_event_name="SessionStart", source=source, session_id=gate_session, **extra)
+    return json.loads(result.stdout)["hookSpecificOutput"]["additionalContext"] if result.stdout.strip() else ""
 
 
 def context(reset=None, read=()):
     """A context that begins now: at a session start, or as reset says; with the docs it has read."""
-    for kind in ("read", "warned", "asked", "closing", "reset"):
+    for kind in ("read", "warned", "asked", "closing", "reset", "shown"):
         aeion_settings.doc_log(gate_session, kind).unlink(missing_ok=True)
     if reset:
-        run_hook("doc-gate.py", {}, cwd=project, hook_event_name="SessionStart", source=reset, session_id=gate_session)
+        begin(reset)
     for rel in read:
         gate("PostToolUse", "Read", {"file_path": str(project / rel)})
 
@@ -2310,12 +2328,112 @@ context(reset="compact", read=(ENGINEERING, OWNER))
 named("AGENTS.md is asked for after a compaction", gate("PreToolUse", "Edit", edit_b), ("AGENTS.md",), (ENGINEERING, OWNER))
 context(reset="compact")
 run_hook("doc-gate.py", {}, cwd=project, hook_event_name="SessionStart", source="resume", session_id=gate_session)
-named("a resume after a compaction still asks for AGENTS.md", gate("PreToolUse", "Edit", edit_b), ("AGENTS.md", ENGINEERING, OWNER))
+named("a resume after a compaction still asks for AGENTS.md", gate("PreToolUse", "Edit", edit_b), ("AGENTS.md", OWNER), (ENGINEERING,))
 run_hook("doc-gate.py", {}, cwd=project, hook_event_name="SessionStart", source="resume", session_id=gate_session)
 expect("key docs: a resume does not ask again", gate("PreToolUse", "Edit", edit_b), 0)
 context(reset="compact")
-named("a plan after a compaction names them all", gate("PreToolUse", "ExitPlanMode", {"plan": "x"}), ("AGENTS.md", ENGINEERING, OWNER), (SECURITY,))
+named("a plan after a compaction names what was not handed over", gate("PreToolUse", "ExitPlanMode", {"plan": "x"}),
+      ("AGENTS.md", OWNER), (ENGINEERING, SECURITY))
 expect("key docs: the plan goes through the second time", gate("PreToolUse", "ExitPlanMode", {"plan": "x"}), 0)
+# engineering.md is in every context: given at a start, a compaction and a clear; a resume still holds it.
+for source, given in (("startup", True), ("compact", True), ("clear", True), ("resume", False)):
+    context()
+    text = begin(source)
+    if text.startswith(f"{ENGINEERING}, which holds for any code") != given or ("- A rule." in text) != given or "title: x" in text:
+        failures.append(f"key docs: a {source} gave {text!r}")
+    owed_now = gate("PreToolUse", "Edit", edit_b).stderr
+    if (ENGINEERING in owed_now) == given or OWNER not in owed_now:
+        failures.append(f"key docs: after a {source} the edit asks {owed_now!r}")
+context()
+begin("startup")
+if begin("startup"):
+    failures.append("key docs: a second start of one context gave the text again")
+if not begin("compact") or not begin("compact"):
+    failures.append("key docs: a second compaction did not give the text again")
+# Where it cannot be given whole, it is asked for as before.
+context()
+if begin("startup", start_room=0):
+    failures.append("key docs: a start that the harness does not show gave a text")
+named("a start that is not shown leaves the read to ask for", gate("PreToolUse", "Edit", edit_b), (ENGINEERING, OWNER))
+(project / ENGINEERING).write_text("# Rules\n" + "x" * aeion_settings.SHOWN_CHARS)
+context()
+if begin("compact"):
+    failures.append("key docs: a text too long to be shown whole was given")
+named("a text too long to be given is asked for", gate("PreToolUse", "Edit", edit_b), ("AGENTS.md", ENGINEERING, OWNER))
+(project / ENGINEERING).write_text("# Rules\n")
+# Preferences that the owner has not written yet are not worth a read.
+(project / OWNER).write_text("# Preferences\n\n## Code\n\n- (none yet)\n")
+context(reset="startup")
+expect("key docs: empty preferences are not asked for", gate("PreToolUse", "Edit", edit_b), 0)
+# A preference counts however it is written.
+for entry in ("* A rule.", "1. A rule.", "Always ask first."):
+    (project / OWNER).write_text(f"# Preferences\n\nWhat the owner asked for.\n\n## Code\n\n{entry}\n\n## UI\n\n- (none yet)\n")
+    context(reset="startup")
+    named(f"the preference {entry!r} is asked for", gate("PreToolUse", "Edit", edit_b), (OWNER,), (ENGINEERING,))
+(project / OWNER).write_text("# Preferences\n\n- A rule.\n")
+
+
+# The first read of a code file gives the short docs that cover it and names the rest, so the first edit is not refused.
+def told(data=None, tool="Read", **extra):
+    result = run_hook("doc-gate.py", data or {"file_path": edit_a["file_path"]}, cwd=project, hook_event_name="PostToolUse",
+                      tool_name=tool, session_id=gate_session, **extra)
+    return json.loads(result.stdout)["hookSpecificOutput"]["additionalContext"] if result.stdout.strip() else ""
+
+
+context(reset="startup")
+text = told()
+for part in (f"{DOC}, which covers src/a.py:\n\n# A", f"Read before you edit: {OWNER}.", "keep the rule and name it in your answer"):
+    if part not in text:
+        failures.append(f"first read: {part!r} is missing from {text!r}")
+if "title: a" in text:
+    failures.append("first read: the front matter was given")
+if "nothing else to read" in text:
+    failures.append("first read: it says that is all while a doc is still named")
+context(reset="startup", read=(OWNER,))
+if "nothing else to read" not in told():
+    failures.append("first read: with nothing left to read, it does not say so")
+if told({"file_path": edit_b["file_path"]}):
+    failures.append("first read: a file without a rule or a page was given a line")
+# Named at an earlier read and never opened, a doc is still to read; so is one nobody could list.
+context(reset="startup")
+told({"file_path": edit_b["file_path"]})
+if DOC not in (text := told()) or "nothing else to read" in text:
+    failures.append(f"first read: it says that is all while the preferences stay unread: {text!r}")
+context(reset="startup")
+if told(call_shown=False):
+    failures.append("first read: a harness that shows nothing of a call was given a doc")
+expect("first read: and its first edit names the doc", gate("PreToolUse", "Edit", edit_a), 2, stderr_has=DOC)
+context(reset="startup")
+told()
+expect("first read: the edit that follows goes through", gate("PreToolUse", "Edit", edit_a), 0)
+if told():
+    failures.append("first read: the second read of the file said it again")
+context(reset="compact")
+if DOC not in told():
+    failures.append("first read: a compaction did not bring the doc back")
+context(reset="startup")
+if DOC not in told({"command": "cat src/a.py"}, tool="Bash"):
+    failures.append("first read: a shell read gave no doc")
+context(reset="startup")
+if told(docs_only=True):
+    failures.append("first read: a call recorded before it runs gave a doc")
+expect("first read: and the doc is still owed", gate("PreToolUse", "Edit", edit_a), 2, stderr_has=DOC)
+# A long doc is named, and the edit still waits for its read.
+short = (project / DOC).read_text()
+(project / DOC).write_text(short + "long line\n" * 500)
+context(reset="startup")
+text = told()
+if f"Read before you edit: {DOC}, {OWNER}." not in text or "long line" in text:
+    failures.append(f"first read: a long doc is not named: {text[:300]!r}")
+expect("first read: a long doc holds the edit until it is read", gate("PreToolUse", "Edit", edit_a), 2, stderr_has=DOC)
+gate("PostToolUse", "Read", {"file_path": str(project / DOC)})
+expect("first read: and lets it through after", gate("PreToolUse", "Edit", edit_a), 0)
+(project / DOC).write_text(short)
+gate_settings('{"doc_gate": "off"}')
+context(reset="startup")
+if told() or begin("compact"):
+    failures.append("first read: the gate is off and still gave a doc")
+(project / ".aeion/settings.json").unlink()
 context()
 expect("key docs: a doc is never held", gate("PreToolUse", "Write", {"file_path": str(project / "notes.md")}), 0)
 expect("key docs: a session that cannot be remembered is not held on them", gate("PreToolUse", "Edit", edit_b, session="../x"), 0)
@@ -2344,7 +2462,7 @@ if begun.stat().st_mtime != 1_000_000_000:
 # The coverage cannot be listed: enforce refuses, as uncertain is no.
 (project / "tools/knowledge/doc-links").write_text("import sys\nsys.exit(1)\n")
 expect("doc gate refuses when the coverage cannot be listed", gate("PreToolUse", "Edit", edit_a), 2, stderr_has="could not be listed")
-for kind in ("read", "warned", "asked", "closing", "reset", "started"):
+for kind in ("read", "warned", "asked", "closing", "reset", "started", "shown"):
     aeion_settings.doc_log(gate_session, kind).unlink(missing_ok=True)
 shutil.rmtree(project)
 

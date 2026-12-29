@@ -1,6 +1,6 @@
 ---
 name: plan
-description: Plans a non-trivial task before any change - inspects the code and docs it touches, proposes the smallest fitting change, lists what will not be done, and waits for a human's yes. Use when starting any task that touches more than a line or two.
+description: Plans a non-trivial task before any change - inspects the code and docs it touches, proposes the smallest fitting change, lists what will not be done, and waits for a human's yes. Use for a change that spans several areas, moves existing data or breaks what others rely on, or when the owner asks for a plan. Not for a change in one area.
 ---
 
 # Plan
@@ -12,7 +12,8 @@ Existing owner approval for the same scope satisfies the wait; never ask for it 
 Plan mode first: the cheapest bug is the one never written. Reasons: `knowledge/policies/engineering.md`.
 
 ## When to use
-Any task beyond a typo. Not for a pure question (answer it) or a one-line fix with an obvious test.
+A change that spans several areas, moves existing data or breaks what others rely on; a first feature, a new app or package; or
+when the owner asks for a plan. A change in one area follows `AGENTS.md`, Make a change.
 
 ## Process
 1. Read `AGENTS.md`, then `knowledge/index.md` and the area's doc; `tools/knowledge/doc-links --for <file>` names a file's doc.

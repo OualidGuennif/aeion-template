@@ -34,7 +34,7 @@ import release_notes  # noqa: E402
 SEMVER = re.compile(r"(\d+)\.(\d+)\.(\d+)")
 UNRELEASED = "## [Unreleased]"
 # The fingerprint of knowledge/spec/spec.json as this release of the template ships it; its test fails when it is old.
-TEMPLATE_SPEC = "053f81564f9fbb78324918448d7c2bbe7b6b3fbc076caf68f9112f91aa3b4e66"
+TEMPLATE_SPEC = "0bda02f847cc44e027717106f75b7ef48b6678a1188fede2523085e679b3237d"
 ADAPT = "## Adapt Æion Template to this project"
 ADAPT_ENTRY = f"""{ADAPT} — ACTIVE
 - Owner decision: <date>, started from Æion Template (knowledge/decisions/ADR-001).
@@ -102,6 +102,14 @@ def drop_template_spec(root):
             (folder / name).unlink()
 
 
+def drop_preferences(root):
+    """The preferences in a fresh copy are those of the template's owner: a new project keeps the headings only."""
+    path = root / "knowledge/policies/owner-preferences.md"
+    if path.is_file():
+        text = path.read_text(encoding="utf-8")
+        replace_whole(path, re.sub(r"(?ms)^(## [^\n]+\n).*?(?=^## |\Z)", r"\1\n- (none yet)\n\n", text).rstrip("\n") + "\n")
+
+
 def new_project(root, date):
     """A copy of the template starts as a new project: version 0.1.0, no history, one task (adapt it)."""
     if template_clone(root):
@@ -114,6 +122,7 @@ def new_project(root, date):
     marker = root / ".aeion-template"
     if not marker.exists():
         drop_template_spec(root)
+        drop_preferences(root)
         replace_whole(marker, f"v{(root / 'VERSION').read_text(encoding='utf-8').strip()}\n")
     # The adapt task goes first, once. Git keeps no copy of this file, so an entry already in it is never dropped.
     entries = sections(tasks)

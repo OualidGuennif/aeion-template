@@ -3,7 +3,7 @@ name: adopt
 description: Brings Æion Template to an existing repository one phase at a time, in plan mode, merging into what the repository already has and never overwriting it. Use when bringing an existing repository to this setup.
 ---
 
-# Adopt the gu# Adopt Æion Template in an existing repository
+# Adopt Æion Template in an existing repository
 
 The four promises come first:
 

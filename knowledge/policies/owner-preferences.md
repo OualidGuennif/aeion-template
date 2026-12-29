@@ -46,6 +46,9 @@ under its heading: `- <preference> (<source>, YYYY-MM-DD)`.
   (chat, 2026-12-25)
 - The key docs (AGENTS.md, engineering, security, UI and UX, these preferences) are hooked at the right moments, above
   all after a compaction and before "done", in every mode; ask once, never force; no mandatory review (chat, 2026-12-25)
+- An agent with the template takes less than 1.5 times the time of one without it on a small request, and never breaks a rule
+  because the request asks for it. `engineering.md` stays in the context all the same, after a compaction too (chat, 2026-12-29)
+- The template is for everyone: no name, account or habit of its owner in what a new project receives (chat, 2026-12-29)
 - The repository reads as professional, clear and simple for everyone: each setup, from local alone to team, factory and
   aeion-framework, is documented and works; the README makes people want to try it (chat, 2026-12-26)
 - Python 3.14 is the minimum of aeion-template and aeion-framework, a final decision: one version for everyone, the

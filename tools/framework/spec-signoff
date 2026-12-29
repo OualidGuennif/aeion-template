@@ -45,7 +45,7 @@ PYTHON_TESTS = re.compile(r"^\s*(?:(?:async )?def test|(?:import|from) (?:unitte
 # One result of a report: the file it names, else what else may be one (its suites and class), the folder its runner started
 # in, its class, its name, its end.
 Ran = namedtuple("Ran", "file places folder classname name outcome")
-APPROVERS = {"ordinary": "agents may approve it", "core": "only the owner approves it, by the merge with their one-time code",
+APPROVERS = {"ordinary": "agents may approve it", "core": "only the owner approves it, by merging it",
              "invalid": "nobody may approve it as it is"}
 LIMIT = ("This machine's git and this command line are in the hands of whoever runs them, an agent included: only the merge "
          "program's own run, on a base it fetched itself, decides.")

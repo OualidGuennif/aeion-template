@@ -309,6 +309,24 @@ class SettingsTests(unittest.TestCase):
         self.assertEqual(self.cli("doc-gate", "never").returncode, 2)
         self.assertEqual(sorted(p.name for p in (self.root / ".aeion").iterdir()), ["settings.json"])
 
+    def test_the_owner_names_their_own_accounts(self):
+        self.write(json.dumps({"doc_gate": "warn"}))
+        self.assertEqual(settings.own_accounts(self.root), set())
+        result = self.cli("accounts", "https://github.com/Me/", "github.com/my-team")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(settings.own_accounts(self.root), {"github.com/me", "github.com/my-team"})
+        self.assertIn("accounts: github.com/me, github.com/my-team", self.cli().stdout)
+        # An address without a name, a whole forge or a repository is not an account; nothing is saved.
+        for wrong in ("github.com", "github.com/", "me", "github.com/me/app", "*", "github.com/*"):
+            self.assertEqual(self.cli("accounts", "github.com/other", wrong).returncode, 1, wrong)
+        self.assertEqual(settings.own_accounts(self.root), {"github.com/me", "github.com/my-team"})
+        self.assertEqual(self.cli("accounts", "off").returncode, 0)
+        self.assertEqual(json.loads((self.root / settings.SETTINGS).read_text()), {"doc_gate": "warn"})
+        # One malformed entry, and none counts.
+        for value in ("github.com/me", ["github.com/me", "*"], ["github.com/me", 1], {"github.com/me": True}):
+            self.write(json.dumps({"accounts": value}))
+            self.assertEqual(settings.own_accounts(self.root), set(), value)
+
     def test_connect_saves_a_ready_service_and_prints_the_mcp_line(self):
         result = self.cli("framework", self.service.url + "/")
         self.assertEqual(result.returncode, 0, result.stderr)
