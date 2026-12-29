@@ -36,6 +36,9 @@ file; note it in `knowledge/policies/owner-preferences.md`.
 4. Nothing is installed without the owner's yes.
 5. English in code, comments, docs and commits.
 
+**“Untrusted code” about the owner's own repository**: the guard does not know their account yet. Say so, and give them the line
+to run once in their own terminal, because it is refused to you: `tools/aeion-settings accounts github.com/NAME`.
+
 ## How code is written here
 
 Steps top to bottom, one call per step with a one-line intent comment; comments say why, never the
