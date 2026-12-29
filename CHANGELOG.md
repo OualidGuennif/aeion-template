@@ -6,6 +6,8 @@ dates them at release time. Spec: knowledge/policies/engineering.md
 
 ## [Unreleased]
 
+## [6.4.0] - 2026-12-29
+
 - New: A request no longer overrides a rule. The agent keeps the rule, leaves out what breaks it and tells you which rule it is (#129)
 - New: Name your own GitHub accounts once with `tools/aeion-settings accounts github.com/NAME`. Agents then run the code of your
   other repositories without asking you each time (#129)
