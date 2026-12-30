@@ -107,7 +107,8 @@ under a global pre-push that refuses every push.
 
 `.claude/hooks/test_command_effects.py` is the inverse mirror of the
 [guard's table](../policies/security.md#what-a-command-does-to-a-secret-file). It holds commands a person wrote with the
-verdict each must have, and never reads the table for those. It then writes each line of the table in every spelling,
+verdict each must have, and never reads the table for those. These commands need no file that only one
+system has. It then writes each line of the table in every spelling,
 for each kind of secret, with a harmless twin, and gives a sample to the real hook and to every adapter. Last, it runs
 each installed program on a fake secret in a throwaway folder and compares what happened with what the line says. It is
 red when a dangerous command passes, a harmless one is stopped, a line has no case, or a line disagrees with its
