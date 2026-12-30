@@ -307,7 +307,6 @@ rg '\.env' --glob '.env' ''
 rg -g '.env' ''
 rg --regexp='x' .env
 cd /tmp && cat .env
-cd /etc && cat shadow
 cat < .env | cat
 { x | cat; } < .env
 cd /var/tmp && cat .env | head -80
@@ -1805,7 +1804,15 @@ class CommandEffects(unittest.TestCase):
         self.assertEqual(wrong, [], "\n" + "\n".join(wrong[:40]))
 
     def test_a_command_that_reads_or_copies_a_secret_is_refused(self):
-        self.expect("deny", commands_of(DENY))
+        # The system's file of passwords, which only root may read: macOS has no /etc/shadow.
+        passwords = "shadow" if os.path.exists("/etc/shadow") else "master.passwd"
+        self.expect("deny", [*commands_of(DENY), f"cd /etc && cat {passwords}"])
+
+    def test_the_corpus_needs_no_file_that_only_one_system_has(self):
+        # /proc/self/environ is refused by its name, whether it exists or not.
+        named = [command for block in (DENY, ASK, PASS) for command in commands_of(block)
+                 if re.search(r"(?<![\w.~*}])/(etc|proc|sys|root|home|run|Users|Library|private)\b", command)]
+        self.assertEqual(named, ["cat /proc/self/environ"])
 
     def test_a_command_that_changes_or_deletes_a_secret_asks_a_person(self):
         self.expect("ask", commands_of(ASK))

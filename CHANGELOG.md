@@ -6,6 +6,8 @@ dates them at release time. Spec: knowledge/policies/engineering.md
 
 ## [Unreleased]
 
+- Fixed: On a Mac, the test suite of the command guard no longer fails on a file that only Linux has (#133)
+
 ## [6.4.1] - 2026-12-29
 
 - Improved: The question about “Untrusted code” gives the line that stops it for your own GitHub accounts, and `AGENTS.md` and
