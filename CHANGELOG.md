@@ -6,6 +6,8 @@ dates them at release time. Spec: knowledge/policies/engineering.md
 
 ## [Unreleased]
 
+- Fixed: On a Mac, the test suite of the command guard passes: it now gives `base64` its file the way macOS wants it (#135)
+
 ## [6.4.2] - 2026-12-30
 
 - Fixed: On a Mac, the test suite of the command guard no longer fails on a file that only Linux has (#133)
