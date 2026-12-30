@@ -1635,7 +1635,7 @@ def weigh_all(share):
 READ_IT = "{p} .env"
 RUNS = {
     "cat": READ_IT, "nl": READ_IT, "bat": READ_IT, "head": "{p} -n 5 .env", "cut": "{p} -c 1-80 .env", "sort": [READ_IT, "{p} -o .env notes.txt"],
-    "uniq": [READ_IT, "{p} notes.txt .env"], "od": "{p} -c .env", "xxd": [READ_IT, "{p} notes.txt .env"], "base64": READ_IT, "uuencode": "{p} .env x",
+    "uniq": [READ_IT, "{p} notes.txt .env"], "od": "{p} -c .env", "xxd": [READ_IT, "{p} notes.txt .env"], "base64": "{p} -i .env", "uuencode": "{p} .env x",
     "iconv": "{p} -f utf8 -t utf8 .env", "comm": "{p} .env notes.txt", "diff": "{p} .env notes.txt", "split": "{p} -l 1 .env part",
     "csplit": "{p} .env 1", "wc": READ_IT, "grep": ["{p} . .env", "{p} -r . vault", "{p} .env notes.txt"], "ack": "{p} . .env",
     "rg": ["{p} . .env", "{p} -uu . vault", "{p} .env notes.txt"], "jq": ["{p} -R . .env", "{p} .env package.json"], "sed": "{p} p .env",
