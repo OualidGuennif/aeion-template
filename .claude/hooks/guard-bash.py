@@ -511,10 +511,10 @@ def names_settings_tool(word):
 
 def changes_settings(args, fed):
     """Whether the settings tool, given these words, may change a setting. Its first word says so: one the shell still has to
-    expand may be any word, and so may what xargs or parallel feeds it."""
+    expand may be any word, and so may what xargs or parallel feeds it. A shortened --root is skipped like the whole one."""
     args = list(args)
-    while args and (args[0] == "--" or args[0].split("=", 1)[0] == "--root"):
-        args = args[2 if args[0] == "--root" else 1:]
+    while args and len(args[0]) > 1 and "--root".startswith(args[0].split("=", 1)[0]):
+        args = args[1 if args[0] == "--" or "=" in args[0] else 2:]
     if not args or args[0] in SETTINGS_READS:
         return fed and not args
     if fed and not args[0].startswith("-") or re.search(r"[$`]|\{\}", args[0]):

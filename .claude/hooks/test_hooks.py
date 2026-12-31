@@ -994,6 +994,7 @@ check_rules("interpreter options, settings", [f"{start} {command}" for command i
 check_rules("words of the tool the shell expands", [
     f"{TOOL} $S x", f"{TOOL} \"$S\"", f"{TOOL} `x` y", f"{TOOL} acc* x", f"{TOOL} {{accounts,x}} y", "tools/aeion-setting? accounts x",
     "tools/aeion-{settings,x} accounts x", "${T:-tools/aeion-settings} accounts x", f"{TOOL} --root /x accounts x", f"{TOOL} -- accounts x",
+    f"{TOOL} --roo . accounts x", f"{TOOL} --r=. accounts x", f"{TOOL} --ro . -- --root=. doc-gate off",
     f"{TOOL} --prof factory", "TOOLS/AEION-SETTINGS accounts x", f"xargs -I X {TOOL} X", f"echo a | xargs sh -c '{TOOL} \"$@\"' x",
     f"find . -exec {TOOL} {{}} x \\;", f"while read a; do {TOOL} $a; done < f"], True)
 check_rules("keys of git the shell still has to make", [
