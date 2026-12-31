@@ -6,6 +6,8 @@ dates them at release time. Spec: knowledge/policies/engineering.md
 
 ## [Unreleased]
 
+- Improved: A vulnerability `main` already has no longer stops the other pull requests; one that a change adds still does (#NNN)
+
 ## [6.4.4] - 2026-12-31
 
 - Fixed: In the team mode, the pre-push checks every push, whatever the name of the branch it comes from (#140)

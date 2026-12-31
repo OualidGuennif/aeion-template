@@ -320,6 +320,9 @@ credentials. Loops never deploy, restart, migrate data or change a setting.
   package has a known vulnerability, and when the scanner, its checksum or its answer is not as expected. A kind of file
   missing from the tables at the head of the program is not seen. CI first runs its `--self-test`, which shows in each log
   that an empty scan is refused, and that an accepted vulnerability counts for its own file only.
+- In CI, a vulnerability that the target of the pull request, or `main` before the push, already has in the same file and
+  package is a warning, not a refusal: only what a change adds stops it. It still has to be fixed. The warning names it on
+  each run, and any other run (by hand, on a schedule, or without the commit before) is red.
 - When the scan names a file that the scanner does not read, a project commits the same dependencies in a format it reads,
   or, when its tool offers none, scans that file with that tool in CI and takes the name out of the program's tables.
 - A vulnerability that cannot be fixed yet goes in `osv-scanner.toml` at the root, the only such file: its `id`, the one

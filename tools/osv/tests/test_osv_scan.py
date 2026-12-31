@@ -181,7 +181,7 @@ class Judge(Fixture):
 
     def test_an_entry_that_matches_nothing_is_reported_and_passes(self):
         entries = [("bun.lock", "GHSA-x"), ("bun.lock", "GHSA-old")]
-        problems, _, unused = self.answer(1, {"bun.lock": [("a", [FLAW])]}, entries=entries)
+        problems, _, unused, _ = self.answer(1, {"bun.lock": [("a", [FLAW])]}, entries=entries)
         self.assertEqual(([], ["GHSA-old"]), (problems, [entry["id"] for entry in unused]))
 
     def test_a_requirements_line_without_a_version_is_named(self):
@@ -271,6 +271,83 @@ sys.exit({code})
         said = self.scan(127)
         self.assertIn("exception GHSA-x in uv.lock until", said)
         self.assertNotIn("unused", said)
+
+
+class Change(Fixture):
+    """A repository of two commits. The stand-in finds one vulnerability, GHSA-<line>, for each line of a requirements file."""
+    SCANNER = f"""#!{sys.executable}
+import json, pathlib, sys
+tree, results = pathlib.Path(sys.argv[-1]), []
+for file in sorted(tree.rglob("*requirements.txt")):
+    results.append({{"source": {{"path": str(file)}}, "packages": [
+        {{"package": {{"name": line.split("==")[0], "version": "1"}},
+          "groups": [{{"ids": ["GHSA-" + line], "aliases": [], "max_severity": "7.5"}}]}} for line in file.read_text().split()]}})
+if "broken==1" in (tree / "requirements.txt").read_text():
+    sys.stderr.write("a file was not read")
+print(json.dumps({{"results": results}}))
+sys.exit(1)
+"""
+
+    def git(self, *words):
+        return osv.git(self.tree, "-c", "user.name=t", "-c", "user.email=t@example.test", *words).strip()
+
+    def commit(self, files):
+        self.write(files)
+        self.git("add", "--all")
+        self.git("commit", "-qm", "x")
+        return self.git("rev-parse", "HEAD")
+
+    def change(self, before, after):
+        """What the scan of a change says: its refusal, "" when it passes, and what it printed."""
+        self.git("init", "-q")
+        start = self.commit(before)
+        self.commit(after)
+        with tempfile.TemporaryDirectory() as folder, contextlib.redirect_stdout(io.StringIO()) as said:
+            binary = Path(folder) / "scanner"
+            binary.write_text(self.SCANNER, encoding="utf-8")
+            binary.chmod(0o700)
+            try:
+                osv.scan(self.tree, binary, TODAY, start)
+                return "", said.getvalue()
+            except osv.Refusal as refusal:
+                return str(refusal), said.getvalue()
+
+    def test_what_was_there_before_is_told_and_stops_nothing(self):
+        refused, said = self.change({"requirements.txt": "old==1"}, {"README.md": "x"})
+        self.assertEqual("", refused)
+        self.assertIn("::warning::requirements.txt: old 1: GHSA-old==1, severity 7.5: known before this change", said)
+        self.assertIn("known before this change: 1)", said)
+
+    def test_only_what_the_change_adds_is_refused(self):
+        # Another package, another vulnerability of the same package, and the same one in another file.
+        for added in ({"requirements.txt": "old==1 new==1"}, {"requirements.txt": "old==1 old==2"}, {"app/requirements.txt": "old==1"}):
+            with self.subTest(added=added):
+                self.setUp()
+                refused, _ = self.change({"requirements.txt": "old==1"}, added)
+                self.assertIn("a known vulnerability, named below", refused)
+                self.assertEqual(1, refused.count("GHSA-"))
+
+    def test_a_start_that_was_not_read_whole_excuses_nothing(self):
+        refused, _ = self.change({"requirements.txt": "old==1 broken==1"}, {"requirements.txt": "old==1"})
+        self.assertIn("GHSA-old==1", refused)
+
+    def test_only_ci_names_the_start_of_a_change(self):
+        self.git("init", "-q")
+        with mock.patch.dict(os.environ, {"GITHUB_EVENT_NAME": "push", "GITHUB_REF": "refs/heads/main", "GITHUB_SHA": "x"}):
+            self.assertIsNone(osv.start_of_change(self.tree))  # no commit yet
+        first, second = self.commit({"a": "1"}), self.commit({"a": "2"})
+        merge = self.git("commit-tree", "HEAD^{tree}", "-p", first, "-p", second, "-m", "m")
+        pull, main = "refs/pull/7/merge", "refs/heads/main"
+        for head, event, ref, sha, start in (
+                (merge, "pull_request", pull, merge, first), (second, "push", main, second, first),
+                # Another branch, another commit than the one CI judges, no merge, another event, nothing before.
+                (merge, "pull_request", "refs/heads/task", merge, None), (merge, "pull_request", pull, second, None),
+                (second, "pull_request", pull, second, None), (second, "push", "refs/heads/task", second, None),
+                (second, "schedule", main, second, None), (first, "push", main, first, None)):
+            with self.subTest(event=event, ref=ref, start=start):
+                self.git("checkout", "-q", "--detach", head)
+                with mock.patch.dict(os.environ, {"GITHUB_EVENT_NAME": event, "GITHUB_REF": ref, "GITHUB_SHA": sha}):
+                    self.assertEqual(start, osv.start_of_change(self.tree))
 
 
 class Fetch(Fixture):
