@@ -59,6 +59,49 @@ for name, event, code in (("guard-bash.py", {}, 2), ("guard-path.py", {}, 2), ("
     if "Traceback" in result.stderr:
         failures.append(f"{name} crashed on an odd event: {result.stderr!r}")
 
+# A guard whose time ends while Python shuts down keeps its answer: there SIGALRM has its default action again, which
+# kills the process. The probe arms a minute instead of the guard's two seconds, so that no slow machine reaches it, and
+# sends the alarm itself once the guard's own exit steps have run, if the timer still counts.
+LATE_ALARM = """import atexit, runpy, signal, sys
+def late():
+    if signal.getitimer(signal.ITIMER_REAL)[0]:
+        signal.signal(signal.SIGALRM, signal.SIG_DFL)
+        signal.raise_signal(signal.SIGALRM)
+atexit.register(late)
+arm = signal.setitimer
+signal.setitimer = lambda which, seconds, interval=0: arm(which, seconds and 60, interval)
+sys.path.insert(0, sys.argv[1].rsplit("/", 1)[0])
+runpy.run_path(sys.argv[1], run_name="__main__")
+"""
+LOGIN_FILE = {"tool_name": "Write", "tool_input": {"file_path": os.path.expanduser("~/.bashrc")}}
+# Each way out of each guard: the event, the profile, the exit code, and words of the answer ("" for no answer at all).
+WAYS_OUT = {
+    "guard-bash.py": [("refused", {"tool_input": {"command": "printenv"}}, "human", 2, "prints an environment"),
+                      ("allowed", {"tool_input": {"command": "git status"}}, "human", 0, ""),
+                      ("asked", {"tool_input": {"command": "ls -la .env"}}, "human", 0, '"ask"'),
+                      ("asked in the factory profile", {"tool_input": {"command": "ls -la .env"}}, "factory", 2, "Nobody can agree"),
+                      ("too long to check", {"tool_input": {"command": "git push " * 17_000}}, "human", 2, "cannot be checked in time"),
+                      ("unreadable", {}, "human", 2, "could not be read")],
+    "guard-path.py": [("refused", {"tool_input": {"file_path": "/x/.env"}}, "human", 2, "holds secrets"),
+                      ("allowed", {"tool_input": {"file_path": "VERSION"}}, "human", 0, ""),
+                      ("asked", LOGIN_FILE, "human", 0, '"ask"'),
+                      ("asked in the factory profile", LOGIN_FILE, "factory", 2, "Nobody can agree"),
+                      ("too large to read", {"tool_input": {"file_path": str(HOOKS / "test_hooks.py")}}, "human", 2, "bounded intake"),
+                      ("unreadable", {}, "human", 2, "must contain a tool_input")]}
+for name, ways in WAYS_OUT.items():
+    for way, event, profile, code, words in ways:
+        result = subprocess.run([sys.executable, "-c", LATE_ALARM, str(HOOKS / name)], input=json.dumps(event), capture_output=True,
+                                text=True, cwd=ROOT, env=os.environ | {"AEION_PROFILE": profile})
+        said = result.stdout + result.stderr
+        expect(f"{name} keeps its answer when its time ends at exit: {way}", result, code)
+        if words not in said or said and not words:
+            failures.append(f"{name} changed its answer when its time ended at exit: {way}: {said!r}")
+# A hook that arms a timer has its ways out above.
+timed = {path.name for path in HOOKS.glob("*.py") if not path.name.startswith("test_")
+         and re.search(r"\b(setitimer|alarm)\(", path.read_text(encoding="utf-8"))}
+if timed != set(WAYS_OUT):
+    failures.append(f"WAYS_OUT names {sorted(WAYS_OUT)}, and the hooks that arm a timer are {sorted(timed)}")
+
 # A long command is answered within the three seconds .claude/settings.json gives the guard; past them it is refused.
 for label, command in (("harmless", "echo " + "QUJD" * 32_000 + " | base64 -d > x.bin"), ("push", "git push " * 14_000),
                        ("quoted", "rg 'x' " + "'\\.a' " * 20_000), ("cd", "cd /usr && " * 6_000 + "ls"), ("piped", "echo x | cat;" * 5_000)):

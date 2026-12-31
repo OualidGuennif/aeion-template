@@ -6,6 +6,7 @@ Input: the hook event as JSON on stdin; tool_input.command is the command. Outpu
 reason on stderr blocks it; a JSON "ask" decision asks a human, or blocks it in the factory profile; exit 0 lets it
 run. A seatbelt, not a guarantee: the rules are in knowledge/policies/security.md.
 """
+import atexit
 import fnmatch
 import functools
 import json
@@ -736,6 +737,8 @@ def oversized(paths, folder, moved):
 # Answers before the three seconds of .claude/settings.json are over, so that a refusal says why.
 signal.signal(signal.SIGALRM, lambda *_: deny("the command could not be checked in time; split it, or put its text in a file."))
 signal.setitimer(signal.ITIMER_REAL, 2)
+# Off before Python shuts down: there the alarm would kill the guard, and its exit code with it.
+atexit.register(signal.setitimer, signal.ITIMER_REAL, 0)
 try:
     event = json.load(sys.stdin)
     command = event["tool_input"].get("command", "")

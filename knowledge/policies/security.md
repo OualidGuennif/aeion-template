@@ -51,8 +51,8 @@ Requirements for a change, not claims about what production already satisfies.
 - A guard that cannot parse its event or validate its path returns exit 2 without logging the
   input. Policy PreToolUse hooks block on command failure or timeout (Claude Code 2.1.295+), and the shared
   adapter answers a refusal when its own check fails, a damaged transcript or saved state included.
-  Both guards answer within two seconds, so a refusal says why. They are a seatbelt, not a barrier
-  ([the limit](#what-a-command-does-to-a-secret-file)).
+  Both guards answer within two seconds, so a refusal says why, and an answer at the last moment keeps
+  its exit code. They are a seatbelt, not a barrier ([the limit](#what-a-command-does-to-a-secret-file)).
 - One list names secret files for the guards, doc-links, the context fingerprint and the
   architecture scope: `.claude/hooks/secret_names.py` (dotenv files `.env`, `.env.*`, `.env-*` and
   `*.env`, `env.local`, `.dev.vars`, credential and `auth.json` files, `.git-credentials`,
