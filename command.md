@@ -53,7 +53,7 @@ tools/agents/run antigravity                        # Google Antigravity CLI (ag
 tools/agents/run grok                               # Grok Build: .grok/hooks/template.json
 git config aeion.mode team                          # team flow: develop, review before push, release PR
 git config --unset aeion.mode                       # back to local mode, the default
-tools/aeion-settings                                # doc gate, profile and framework mode (owner only to change)
+tools/aeion-settings                                # doc gate, profile and framework mode; a change needs the owner's terminal
 tools/aeion-settings doc-gate enforce|warn|off      # the doc gate: refuse, remind, or nothing
 tools/aeion-settings framework [URL|off]            # framework mode: probes the service, 1.1 up to 2.0
 tools/aeion-settings --profile human|factory         # factory: headless workers; one worker: AEION_PROFILE=factory

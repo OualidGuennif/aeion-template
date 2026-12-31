@@ -47,11 +47,17 @@ class SettingsTests(unittest.TestCase):
         (self.root / ".aeion").mkdir(exist_ok=True)
         (self.root / settings.SETTINGS).write_text(text, encoding="utf-8")
 
-    def cli(self, *args, env=None):
+    def cli(self, *args, env=None, terminal=True):
+        """The tool as the owner runs it, in a terminal, or without one, as an agent's command does."""
         environment = {k: v for k, v in os.environ.items()
                        if k not in ("AEION_FRAMEWORK_URL", "AEION_FRAMEWORK_SNAPSHOT", "AEION_FRAMEWORK_TOKEN", "AEION_PROFILE")}
-        return subprocess.run([sys.executable, str(CLI), "--root", str(self.root), *args], capture_output=True, text=True,
-                              stdin=subprocess.DEVNULL, env={**environment, **(env or {})}, timeout=30)
+        ends = os.openpty() if terminal else ()
+        try:
+            return subprocess.run([sys.executable, str(CLI), "--root", str(self.root), *args], capture_output=True, text=True,
+                                  stdin=ends[1] if ends else subprocess.DEVNULL, env={**environment, **(env or {})}, timeout=30)
+        finally:
+            for end in ends:
+                os.close(end)
 
     def test_off_says_when_the_specification_of_the_project_still_applies(self):
         spec = {"project": {"id": "PROJECT-900"}, "release": {"version": "0.1.0"}, "nodes": [], "edges": []}
@@ -352,8 +358,15 @@ class SettingsTests(unittest.TestCase):
             self.assertIn("refused", result.stderr)
             self.assertFalse((self.root / settings.SETTINGS).exists(), args)
         # Without a terminal, no address is ever guessed.
-        result = self.cli("framework")
+        result = self.cli("framework", terminal=False)
         self.assertEqual(result.returncode, 2)
+        self.assertFalse((self.root / settings.SETTINGS).exists())
+
+    def test_a_ready_service_is_not_saved_without_a_terminal(self):
+        self.service.set("/health/ready", 200, {"status": "ready", "version": "1.1.11"})
+        result = self.cli("framework", self.service.url, terminal=False)
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("terminal", result.stderr)
         self.assertFalse((self.root / settings.SETTINGS).exists())
 
     def test_session_start_names_a_ready_service(self):

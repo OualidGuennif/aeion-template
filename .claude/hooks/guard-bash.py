@@ -6,7 +6,9 @@ Input: the hook event as JSON on stdin; tool_input.command is the command. Outpu
 reason on stderr blocks it; a JSON "ask" decision asks a human, or blocks it in the factory profile; exit 0 lets it
 run. A seatbelt, not a guarantee: the rules are in knowledge/policies/security.md.
 """
+import atexit
 import fnmatch
+import functools
 import json
 import os
 import posixpath
@@ -19,9 +21,10 @@ from command_effects import TOKEN_SPLIT, verdict
 from foreign_repo import refusal as foreign_refusal
 from loop_rules import loop_refusal, read_only_refusal
 from secret_names import brace_variants, shell_pattern
-from shell_commands import (GIT_VALUE_FLAGS, HEREDOC, INTERPRETER, QUOTED_GLOB, REDIRECT_CHARS, SEPARATOR_CHARS, base_name,
-                            directories, docker_subcommand, fed_commands, group_variants, program, shell_words, simple_commands,
-                            skip_options, tokens_of, with_defaults, without_inert_heredocs, without_written_text)
+from shell_commands import (GIT_VALUE_FLAGS, HEREDOC, INTERPRETER, QUOTED_GLOB, REDIRECT_CHARS, SEPARATOR_CHARS, TEXT_PROGRAMS,
+                            VALUE_FLAGS, base_name, calls, directories, docker_subcommand, fed_commands, group_variants, program,
+                            shell_words, simple_commands, skip_options, takes_next, tokens_of, with_defaults, without_inert_heredocs,
+                            without_written_text)
 
 MAX_INTAKE_BYTES, MAX_INTAKE_LINES = 65536, 400
 MAX_COMMAND = 150_000
@@ -253,94 +256,193 @@ SAFE_PROGRAM = {"", "cat", "true", "false", ":", "less"}
 PROGRAM_REASON = "{} names a program git runs later, out of this guard's sight; the user sets it."
 # Short options that take a value: in a cluster, the rest is that value, not more flags.
 SHORT_VALUE = {"commit": set("mFcCt"), "push": {"o"}}
+CONFIG_VERBS = {"list", "get", "set", "unset", "rename-section", "remove-section", "edit"}
+HOOKS_REASON = "overriding core.hooksPath skips the pre-commit checks."
+MODE_REASON = "aeion.mode is the user's switch between team and local flow; the user sets it."
+KEY_REASON = "a git config key the shell still has to expand cannot be checked; write the key as it is (git config --get reads any key)."
+# The variables that name a key, set as they are, added to (+=), or named alone by read, for or export.
+INJECTED_KEY = re.compile(r"(GIT_CONFIG_KEY_[\w${}`]*|GIT_CONFIG_PARAMETERS)(?:(\+?=)(.*))?", re.S)
+# Sections named after a branch or an address, so often held in a variable. This guard refuses no key of theirs.
+OPEN_SECTION = re.compile(r"(branch|http|url)\.", re.I)
+# What gives a terminal to the text it is handed.
+TERMINALS = {"tmux", "screen", "expect"}
 
 
+def text_run(words):
+    """The text a command, as program() gives it, runs as a command line of its own, or None."""
+    if words and words[0] == "<script>":
+        return words[1]
+    return " ".join(words[1:]) if words and base_name(words[0]) in TERMINALS else None
+
+
+def fed_words(given):
+    """Whether xargs or parallel runs a command, with words this guard does not see."""
+    return not {"xargs", "parallel"}.isdisjoint(map(base_name, given))
+
+
+def hides_key(key):
+    """Whether the shell may still make a refused key of this word."""
+    return bool(EXPANDED.search(key)) and not OPEN_SECTION.match(key)
+
+
+# A line may hand the same text to a shell thousands of times: each check reads it once.
+@functools.lru_cache(maxsize=None)
 def git_bypass(command):
     """The reason a git command skips the hooks or force-pushes, or None.
 
-    Covers short clusters, +refspecs, --mirror, git's unique-prefix long options and a
+    Covers short clusters, +refspecs, --mirror, git's unique-prefix long options, an editor on the config and a
     core.hooksPath override (-c, --config-env, GIT_CONFIG_* variables, or git config setting
     anything but the repository's hooks), and setting aeion.mode. Reading either stays allowed."""
-    hooks_reason = "overriding core.hooksPath skips the pre-commit checks."
-    for words in simple_commands(command):
-        # GIT_CONFIG_* variables inject configuration into every later git run.
-        if any(re.match(r"GIT_CONFIG_\w*=", w) and "core.hookspath" in w.lower() for w in words):
-            return hooks_reason
-        for w in words:
-            keys = [k for k in re.split(r"[\s'\"=]+", w.lower()) if PROGRAM_KEY.fullmatch(k)]
-            if re.match(r"GIT_CONFIG_\w*=", w) and keys:
-                return PROGRAM_REASON.format(keys[0])
-        words = program(words)
-        if words and words[0] == "<script>":
-            reason = git_bypass(words[1])
-            if reason:
-                return reason
+    for given in simple_commands(command):
+        words = program(given)
+        text = text_run(words)
+        reason = injected_config(given, words) or (git_bypass(text) if text is not None else None)
+        # Without an option, a + or `config` no git command is refused: a long line of them costs nothing.
+        if not reason and text is None and any(word[:1] in ("-", "+") or word == "config" for word in words):
+            # What xargs or parallel feeds stands at the end, and may be anything.
+            words = words + ["{}"] if fed_words(given) else words
+            reason = next(filter(None, map(git_refusal, calls(words, lambda word: base_name(word) == "git"))), None)
+        if reason:
+            return reason
+    return None
+
+
+def injected_config(given, words):
+    """The reason a GIT_CONFIG_* variable of a command, which every later git run reads, is refused, or None. `words` are those
+    of the program it runs."""
+    for word in given:
+        if not word.startswith("GIT_CONFIG_") or not re.match(r"GIT_CONFIG_\w*=", word):
             continue
-        if not words or base_name(words[0]) != "git":
+        if "core.hookspath" in word.lower():
+            return HOOKS_REASON
+        keys = [k for k in re.split(r"[\s'\"=]+", word.lower()) if PROGRAM_KEY.fullmatch(k)]
+        if keys:
+            return PROGRAM_REASON.format(keys[0])
+    # To these the name is text, or a variable to remove; what stands before them still counts.
+    if words and base_name(words[0]) in TEXT_PROGRAMS | {"git", "unset"} and words[:2] != ["printf", "-v"]:
+        given = given[:len(given) - len(words)]
+    for before, word in zip(["", *given], given):
+        found = INJECTED_KEY.fullmatch(word) if word.startswith("GIT_CONFIG_") else None
+        # env -u removes the variable it names.
+        if not found or found[2] is None and before in ("-u", "--unset"):
             continue
-        rest = list(words[1:])
-        while rest and rest[0].startswith("-"):
-            flag = rest.pop(0)
-            value = rest.pop(0) if flag in GIT_VALUE_FLAGS and rest else flag.partition("=")[2]
-            if flag.split("=", 1)[0] in ("-c", "--config-env") and "core.hookspath" in value.lower():
-                return hooks_reason
-            key, _, setting = value.partition("=")
-            # --config-env takes its value from a variable this guard cannot see.
-            if flag.split("=", 1)[0] in ("-c", "--config-env") and PROGRAM_KEY.fullmatch(key.lower()) and (
-                    flag.startswith("--config-env") or setting not in SAFE_PROGRAM):
-                return PROGRAM_REASON.format(key)
-        sub, args = (rest[0], rest[1:]) if rest else (None, [])
-        if sub == "config":
-            positional = [a for a in args if not a.startswith("-")]
-            keys = [i for i, a in enumerate(positional) if a.lower() == "core.hookspath"]
-            if keys:
-                values = positional[keys[0] + 1:]
-                unset = "unset" in positional[:keys[0]] or any(a.startswith("--unset") for a in args)
-                if unset or values and values[0] != HOOKS_PATH:
-                    return hooks_reason
-            # The mode turns the sign-off, the closure checkpoint and the push gate on or off, so only the user switches it.
-            modes = [i for i, a in enumerate(positional) if a.lower() == "aeion.mode"]
-            reads = {"get", "--get", "--get-all", "--get-regexp"} & set(args)
-            if modes and not reads and (positional[modes[0] + 1:] or "unset" in positional[:modes[0]]
-                          or any(a.startswith("--unset") for a in args)):
-                return "aeion.mode is the user's switch between team and local flow; the user sets it."
-            # Renaming another section to aeion (or removing it) switches the mode without naming the key.
-            sections = {"--rename-section", "rename-section", "--remove-section", "remove-section"}
-            if sections & set(args) and any(a.lower() == "aeion" for a in positional):
-                return "aeion.mode is the user's switch between team and local flow; the user sets it."
-            programs = [i for i, a in enumerate(positional) if PROGRAM_KEY.fullmatch(a.lower())]
-            unsets = "unset" in positional[:programs[0]] if programs else False
-            if programs and not reads and not unsets and not any(a.startswith("--unset") for a in args):
-                values = positional[programs[0] + 1:]
-                if values and values[0] not in SAFE_PROGRAM:
-                    return PROGRAM_REASON.format(positional[programs[0]])
-        value_next = False
-        for arg in args:
-            if value_next:
-                value_next = False
-                continue
-            if arg == "--":
+        if found[2] != "=" or EXPANDED.search(found[1]) or hides_key(found[3]):
+            return KEY_REASON
+    return None
+
+
+def git_refusal(words):
+    """The reason one git call, from its `git` on, is refused, or None."""
+    rest = list(words[1:])
+    while rest and rest[0].startswith("-"):
+        flag = rest.pop(0)
+        value = rest.pop(0) if flag in GIT_VALUE_FLAGS and rest else flag.partition("=")[2]
+        if flag.split("=", 1)[0] not in ("-c", "--config-env"):
+            continue
+        if "core.hookspath" in value.lower():
+            return HOOKS_REASON
+        key, _, setting = value.partition("=")
+        if hides_key(key):
+            return KEY_REASON
+        # --config-env takes its value from a variable this guard cannot see.
+        if PROGRAM_KEY.fullmatch(key.lower()) and (flag.startswith("--config-env") or setting not in SAFE_PROGRAM):
+            return PROGRAM_REASON.format(key)
+    sub, args = (rest[0], rest[1:]) if rest else (None, [])
+    # Outside quotes the shell drops a word it expands to nothing, and an option then takes the next one: both readings count.
+    if sub == "config" and (reason := config_refusal(args) or config_refusal([a for a in args if a[:1] not in ("$", "`")])):
+        return reason
+    value_next = False
+    for arg in args:
+        if value_next:
+            value_next = False
+            continue
+        if arg == "--":
+            break
+        name = arg.split("=", 1)[0]
+        # git accepts any unambiguous prefix of a long option.
+        if len(name) >= len("--no-veri") and "--no-verify".startswith(name):
+            return "--no-verify skips the pre-commit checks."
+        if sub == "push" and (len(name) >= len("--force") and "--force-with-lease".startswith(name)
+                              or len(name) >= len("--mi") and "--mirror".startswith(name)):
+            return "force-pushing rewrites shared history."
+        if sub == "push" and arg.startswith("+") and len(arg) > 1:
+            return "force-pushing rewrites shared history."
+        if sub not in SHORT_VALUE or not re.fullmatch(r"-[a-zA-Z]+", arg):
+            continue
+        for index, flag in enumerate(arg[1:], start=1):
+            if flag in SHORT_VALUE[sub]:
+                # A value flag ending the cluster takes the next word as its value.
+                value_next = index == len(arg) - 1
                 break
-            name = arg.split("=", 1)[0]
-            # git accepts any unambiguous prefix of a long option.
-            if len(name) >= len("--no-veri") and "--no-verify".startswith(name):
-                return "--no-verify skips the pre-commit checks."
-            if sub == "push" and (len(name) >= len("--force") and "--force-with-lease".startswith(name)
-                                  or len(name) >= len("--mi") and "--mirror".startswith(name)):
+            if sub == "commit" and flag == "n":
+                return "-n (--no-verify) skips the pre-commit checks."
+            if sub == "push" and flag == "f":
                 return "force-pushing rewrites shared history."
-            if sub == "push" and arg.startswith("+") and len(arg) > 1:
-                return "force-pushing rewrites shared history."
-            if sub not in SHORT_VALUE or not re.fullmatch(r"-[a-zA-Z]+", arg):
-                continue
-            for index, flag in enumerate(arg[1:], start=1):
-                if flag in SHORT_VALUE[sub]:
-                    # A value flag ending the cluster takes the next word as its value.
-                    value_next = index == len(arg) - 1
-                    break
-                if sub == "commit" and flag == "n":
-                    return "-n (--no-verify) skips the pre-commit checks."
-                if sub == "push" and flag == "f":
-                    return "force-pushing rewrites shared history."
+    return None
+
+
+def config_words(args):
+    """(verb or None, options, operands) of a `git config`, in git's own order: options stand before the first other word, and
+    once more after a verb. All the rest are operands, even with a dash. The value of an option is in none of the three."""
+    # A first -- is dropped, and the options after it still count.
+    verb, options, left = None, [], list(args[1:] if args[:1] == ["--"] else args)
+    while left:
+        word = left.pop(0)
+        if word == "--":
+            if verb or CONFIG_VERBS.isdisjoint(left[:1]):
+                break
+        elif not verb and word in CONFIG_VERBS:
+            verb = word
+        elif word == "-" or not word.startswith("-"):
+            left.insert(0, word)
+            break
+        else:
+            options.append(word)
+            # git accepts any unambiguous prefix of a long option; it fails on an ambiguous one. More may follow a last {} of xargs.
+            if left and left != ["{}"] and (takes_next(word, "git config") or any(flag.startswith(word) for flag in VALUE_FLAGS["git config"])):
+                left.pop(0)
+    return verb, options, left
+
+
+def config_refusal(args):
+    """The reason a `git config` with these arguments is refused, or None."""
+    verb, options, named = config_words(args)
+    # An option whose name the shell still has to make may be any: one that writes, or one that takes the next word.
+    hidden = any(EXPANDED.search(a.partition("=")[0]) for a in options)
+    asks = verb in ("get", "list") or sets_letter(options, "l", "ft") or any(a.startswith(("--get", "--list")) for a in options)
+    if verb == "edit" or sets_letter(options, "e", "ft") or any(len(a) > 2 and "--edit".startswith(a) for a in options) \
+            or hidden and not named and not asks:
+        return "git config --edit opens every key at once, out of this guard's sight; set one key by its name."
+    reads = asks and not hidden
+    unsets = verb == "unset" or any(a.startswith("--unset") for a in options)
+    # git accepts any unambiguous prefix of --rename-section and --remove-section.
+    moves = hidden or verb in ("rename-section", "remove-section") or any(
+        len(a) > len("--re") and ("--rename-section".startswith(a) or "--remove-section".startswith(a)) for a in options)
+    if not reads and any(hides_key(f"{a}.") for a in (named if moves else named[:1])):
+        return KEY_REASON
+    # Renaming another section to aeion (or removing it) switches the mode without naming the key.
+    if moves and any(a.lower() == "aeion" for a in named):
+        return MODE_REASON
+    if moves and any(a.lower() == "core" for a in named):
+        return HOOKS_REASON
+    # The shell may drop a variable after an option: the option then takes the next word, and what looks like a read or an unset may write.
+    unsure = any(a[:1] == "-" and b[:1] in ("$", "`") for a, b in zip(args, args[1:]))
+    if reads and not unsure:
+        return None
+    keys = [i for i, a in enumerate(named) if a.lower() == "core.hookspath"]
+    if keys:
+        values = named[keys[0] + 1:]
+        if hidden or unsets or values and values[0] != HOOKS_PATH:
+            return HOOKS_REASON
+    # The mode turns the sign-off, the closure checkpoint and the push gate on or off, so only the user switches it.
+    modes = [i for i, a in enumerate(named) if a.lower() == "aeion.mode"]
+    if modes and (hidden or unsets or named[modes[0] + 1:]):
+        return MODE_REASON
+    programs = [i for i, a in enumerate(named) if PROGRAM_KEY.fullmatch(a.lower())]
+    if programs and (hidden or unsure or not unsets):
+        values = named[programs[0] + 1:]
+        if values and values[0] not in SAFE_PROGRAM:
+            return PROGRAM_REASON.format(named[programs[0]])
     return None
 
 
@@ -395,6 +497,31 @@ SETTINGS_REASON = ("the doc gate, profile, accounts and framework address are th
                    "the owner runs tools/aeion-settings.")
 # The settings tool's subcommands and flags that write; showing settings or skills stays allowed.
 SETTINGS_WRITES = {"doc-gate", "framework", "profile", "--profile", "accounts"}
+SETTINGS_READS = {"skills", "sign-off"}
+
+
+@functools.lru_cache(maxsize=None)
+def names_settings_tool(word):
+    """Whether a word names the settings tool, or may once the shell expanded its globs and braces; a bare * names nothing."""
+    if not EXPANDED.search(word):
+        return base_name(word).lower() == "aeion-settings"
+    names = (PurePosixPath(form).name for form in path_forms(with_defaults(word)))
+    return any(name.strip("*?") and fnmatch.fnmatchcase("aeion-settings", shell_pattern(name)) for name in names)
+
+
+def changes_settings(args, fed):
+    """Whether the settings tool, given these words, may change a setting. Its first word says so: one the shell still has to
+    expand may be any word, and so may what xargs or parallel feeds it. A shortened --root is skipped like the whole one."""
+    args = list(args)
+    while args and len(args[0]) > 1 and "--root".startswith(args[0].split("=", 1)[0]):
+        args = args[1 if args[0] == "--" or "=" in args[0] else 2:]
+    if not args or args[0] in SETTINGS_READS:
+        return fed and not args
+    if fed and not args[0].startswith("-") or re.search(r"[$`]|\{\}", args[0]):
+        return True
+    names = [form.split("=", 1)[0] for form in path_forms(args[0])]
+    return any(len(name) > 2 and "--profile".startswith(name) or fnmatch.fnmatchcase(write, shell_pattern(name))
+               for name in names for write in SETTINGS_WRITES)
 
 
 SETTINGS_FILE = re.compile(r"(^|[^\w.-])\.aeion/settings\.json(?![\w.-])")
@@ -426,21 +553,28 @@ def config_write(command):
 def settings_write(command):
     """The reason a command writes the owner's settings, or None: the doc gate the agent must pass
     and the framework address it reads are the owner's to change, like aeion.mode."""
-    for words in simple_commands(command):
-        words = program(words)
-        if words and words[0] == "<script>":
-            if settings_write(words[1]):
-                return SETTINGS_REASON
-            continue
-        names = [base_name(w) for w in words[:2]]
-        if "aeion-settings" in names and (
-            SETTINGS_WRITES & set(words)
-            or any(len(w.split("=", 1)[0]) >= 3 and "--profile".startswith(w.split("=", 1)[0]) for w in words)
-        ):
-            return SETTINGS_REASON
+    if runs_settings_change(command):
+        return SETTINGS_REASON
     return protected_write(command, names_settings, names_settings_directory, SETTINGS_REASON)
 
 
+@functools.lru_cache(maxsize=None)
+def runs_settings_change(command, fed=False):
+    """Whether a command runs the settings tool to change one; `fed` when xargs or parallel runs the command."""
+    for given in simple_commands(command):
+        words = program(given)
+        text = text_run(words)
+        if text is not None:
+            if runs_settings_change(text, fed or fed_words(given)):
+                return True
+        # To git the name of the tool is a file.
+        elif words and base_name(words[0]) != "git" and any(
+                changes_settings(call[1:], fed or fed_words(given)) for call in calls(words, names_settings_tool)):
+            return True
+    return False
+
+
+@functools.lru_cache(maxsize=None)
 def protected_write(command, names, directory, reason):
     """The reason a command writes a file the names test matches, or None."""
     # >, >>, >|, zsh >! and >& all write their target. A quoted span with spaces is prose (a commit
@@ -603,6 +737,8 @@ def oversized(paths, folder, moved):
 # Answers before the three seconds of .claude/settings.json are over, so that a refusal says why.
 signal.signal(signal.SIGALRM, lambda *_: deny("the command could not be checked in time; split it, or put its text in a file."))
 signal.setitimer(signal.ITIMER_REAL, 2)
+# Off before Python shuts down: there the alarm would kill the guard, and its exit code with it.
+atexit.register(signal.setitimer, signal.ITIMER_REAL, 0)
 try:
     event = json.load(sys.stdin)
     command = event["tool_input"].get("command", "")

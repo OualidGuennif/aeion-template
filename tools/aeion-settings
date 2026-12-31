@@ -24,8 +24,11 @@
                                                   checks /health/ready and the version, then saves it
     tools/aeion-settings framework off            no service; a specification kept in the project still applies
 
+A change needs a terminal (over ssh: ssh -t); showing, skills and sign-off need none. For one process without a
+terminal, AEION_PROFILE and AEION_FRAMEWORK_URL win over the saved values.
+
 Exit 0 when the setting is saved or shown, or the receipt is current; 1 when the service or the address
-is refused, or the receipt is missing, another session's, needs_fix or stale (also not the latest run's), the
+is refused, a change has no terminal, or the receipt is missing, another session's, needs_fix or stale (also not the latest run's), the
 session is unbound (a per-clone key without a native session id or nonce), or --run reported a finding; 2 on
 usage, and for --run outside the factory profile."""
 import argparse

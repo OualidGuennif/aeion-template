@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 # Spec: knowledge/policies/security.md
 """Refuse secret paths and unbounded large reads before native tool execution (exit 2)."""
+import atexit
 import json
 import os
 import posixpath
@@ -10,7 +11,7 @@ import subprocess
 import sys
 import time
 from pathlib import Path, PurePosixPath
-from project_files import IMAGE_SUFFIXES
+from project_files import IMAGE_SUFFIXES, named_path
 from secret_names import (account_file, glob_secret, grep_globs, inside_git, is_secret, named_secrets, named_stores,
                           pattern_reaches, rg_glob_variants, rg_patterns, secret_store, secret_under)
 
@@ -235,6 +236,8 @@ def check_intake(path, tool, data):
 # Answers before the three seconds of .claude/settings.json are over, so that a refusal says why.
 signal.signal(signal.SIGALRM, lambda *_: deny("the call could not be checked in time; name a smaller folder or file"))
 signal.setitimer(signal.ITIMER_REAL, 2)
+# Off before Python shuts down: there the alarm would kill the guard, and its exit code with it.
+atexit.register(signal.setitimer, signal.ITIMER_REAL, 0)
 try:
     event = json.load(sys.stdin)
 except (ValueError, OSError, RecursionError):
@@ -244,8 +247,7 @@ if not isinstance(event, dict) or not isinstance(event.get("tool_input"), dict):
 if not isinstance(event.get("tool_name", ""), str):
     deny("the tool name must be a string")
 tool_input = event["tool_input"]
-# Grok names the file target_file (read_file) or target_directory (list_dir). The Claude
-# settings hook sees that raw payload, so map those names before the path checks.
+# The Claude settings hook sees Grok's raw payload, so its tool names are mapped before the path checks.
 grok_tools = {
     "read_file": "Read",
     "search_replace": "Edit",
@@ -256,12 +258,10 @@ grok_tools = {
 }
 if event.get("tool_name") in grok_tools:
     event["tool_name"] = grok_tools[event["tool_name"]]
-if "file_path" not in tool_input and isinstance(tool_input.get("target_file"), str):
-    tool_input["file_path"] = tool_input["target_file"]
-if ("file_path" not in tool_input and "path" not in tool_input
-        and isinstance(tool_input.get("target_directory"), str)):
-    tool_input["file_path"] = tool_input["target_directory"]
-path = tool_input.get("file_path", tool_input.get("filePath", tool_input.get("path", tool_input.get("notebook_path"))))
+try:
+    path = named_path(tool_input)
+except ValueError as error:
+    deny(str(error))
 if path is None and event.get("tool_name") in {"Grep", "Glob"}:
     path = ""
 elif not isinstance(path, str) or (not path and event.get("tool_name") not in {"Grep", "Glob"}):
