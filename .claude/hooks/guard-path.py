@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 # Spec: knowledge/policies/security.md
 """Refuse secret paths and unbounded large reads before native tool execution (exit 2)."""
+import atexit
 import json
 import os
 import posixpath
@@ -235,6 +236,8 @@ def check_intake(path, tool, data):
 # Answers before the three seconds of .claude/settings.json are over, so that a refusal says why.
 signal.signal(signal.SIGALRM, lambda *_: deny("the call could not be checked in time; name a smaller folder or file"))
 signal.setitimer(signal.ITIMER_REAL, 2)
+# Off before Python shuts down: there the alarm would kill the guard, and its exit code with it.
+atexit.register(signal.setitimer, signal.ITIMER_REAL, 0)
 try:
     event = json.load(sys.stdin)
 except (ValueError, OSError, RecursionError):

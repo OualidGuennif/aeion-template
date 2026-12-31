@@ -6,6 +6,8 @@ dates them at release time. Spec: knowledge/policies/engineering.md
 
 ## [Unreleased]
 
+- Fixed: A guard that answers just before its time limit gives its answer, instead of stopping with an error (#139)
+
 ## [6.4.3] - 2026-12-30
 
 - Fixed: On a Mac, the test suite of the command guard passes: it now gives `base64` its file the way macOS wants it (#135)
