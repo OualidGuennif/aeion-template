@@ -17,8 +17,10 @@ sys.path.insert(0, str(ROOT / 'tools/context'))
 sys.path.insert(0, str(ROOT / '.claude/hooks'))
 import aeion_settings
 import budget
-from project_files import IMAGE_SUFFIXES
+from project_files import IMAGE_SUFFIXES, named_path
 
+# The harnesses this adapter knows; an event of any other is refused.
+PROVIDERS = {'codex', 'opencode', 'pi', 'dsh', 'devin', 'droid', 'antigravity', 'grok'}
 # Devin names its native tools in lowercase; the shared guards use Claude's names.
 DEVIN_TOOLS = {'exec': 'Bash', 'bash': 'Bash', 'shell': 'Bash', 'read': 'Read', 'grep': 'Grep',
                'edit': 'Edit', 'write': 'Write'}
@@ -245,7 +247,10 @@ def edit_paths(event, provider=None):
     if provider == 'antigravity':
         paths = event['antigravity_paths']
     else:
-        path = data.get('file_path', data.get('filePath', data.get('path')))
+        try:
+            path = named_path(data)
+        except ValueError as error:
+            raise GuardRefusal(f'Blocked by tools/agents/hook.py: {error} (knowledge/policies/security.md).') from None
         paths = [path] if path is not None else []
     if not paths and event.get('tool_name') in {'Read', 'Edit', 'Write'}:
         raise ValueError('the native file tool requires its supported path field')
@@ -401,13 +406,6 @@ def grok_event(event):
         if event.get('hook_event_name') == 'PreToolUse':
             raise ValueError('the Grok pre-tool payload requires a tool_input object')
         data = {}
-    else:
-        data = dict(data)
-    # The guards read file_path. Grok's read_file and list_dir use their own names.
-    if 'file_path' not in data and isinstance(data.get('target_file'), str):
-        data['file_path'] = data['target_file']
-    if 'file_path' not in data and isinstance(data.get('target_directory'), str):
-        data['file_path'] = data['target_directory']
     mapped = GROK_TOOLS.get(tool, tool)
     # An unknown tool that carries a command string is a shell call until proven otherwise.
     if mapped not in GROK_KNOWN and isinstance(data.get('command'), str):
@@ -716,7 +714,7 @@ def antigravity_stop(root, event, context_reason=None):
 
 
 def handle(root, provider, event):
-    if provider not in {'codex', 'opencode', 'pi', 'dsh', 'devin', 'droid', 'antigravity', 'grok'} or not isinstance(event, dict):
+    if provider not in PROVIDERS or not isinstance(event, dict):
         raise ValueError('invalid provider or event')
     if provider == 'grok':
         event = grok_event(event)

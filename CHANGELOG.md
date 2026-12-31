@@ -6,6 +6,8 @@ dates them at release time. Spec: knowledge/policies/engineering.md
 
 ## [Unreleased]
 
+- Fixed: The file guard refuses a call when it cannot tell which file the tool will open (#138)
+
 ## [6.4.3] - 2026-12-30
 
 - Fixed: On a Mac, the test suite of the command guard passes: it now gives `base64` its file the way macOS wants it (#135)

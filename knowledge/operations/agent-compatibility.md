@@ -57,7 +57,7 @@ sources:
     title: "OpenCode integration and its live note"
 generated:
   by: claude-code/opus-5.6
-  at: 2026-12-28
+  at: 2026-12-31
 verified:
   - at: 2026-12-20
     what: "tools/template-tests PASS (97 adapter tests); Codex 500k context window verified live on codex-cli 0.179.0 (475k on gpt-6.3-astra, native clamp elsewhere); Antigravity adaptive 340k/390k (CLI hard gate, Desktop/IDE advisory) and AEI-24 verified"
@@ -168,12 +168,12 @@ with one line naming a missing agent binary and the setup link, exit 1.
   Inside a git repository a subfolder such as `demo/` works: the hook commands resolve the git root,
   and the OpenCode and Pi extensions run the hooks three folders above their own file, never a
   `tools/agents/hook.py` found above a session's folder (one could be planted); with none there, every call is refused.
-- Patches and file filters, every harness: a patch header (`*** Add File:`, `Update File`,
-  `Delete File`, `Move to`) is read as harness parsers read it, trimmed, in any case. An empty path or
-  one with a colon, any other `*** Word:` header, or two patch texts is refused. On every non-shell tool,
-  each string at any depth under `include`, `glob`, `globPattern`, `filePattern` or `includePattern`
-  (any case, `_`/`-` ignored, plurals too; never `pattern`, the search regex) meets the Grep `glob`
-  check ([security](../policies/security.md)); OpenCode's grep filter is `include`.
+- Patches and file filters, every harness: a patch header (`*** Add File:`, `Update File`, `Delete File`, `Move to`) is read as
+  harness parsers read it, trimmed, in any case. An empty path or one with a colon, any other `*** Word:` header, or two patch
+  texts is refused. So is a call that names two different paths under the names harnesses give a file (`PATH_FIELDS` in
+  `.claude/hooks/project_files.py`); Antigravity's may name several, and each is judged. On every non-shell tool, each string at any
+  depth under `include`, `glob`, `globPattern`, `filePattern` or `includePattern` (any case, `_`/`-` ignored, plurals too; never
+  `pattern`, the search regex) meets the Grep `glob` check ([security](../policies/security.md)); OpenCode's grep filter is `include`.
 - A guard's question to a person, about a command or about an edit, cannot pass through the adapter: it is refused, with the guard's own reason (1,500 characters at most).
 - Both adapters enforce supported Bash/path refusals, edit feedback and a verified handover past 450k,
   and an OpenCode or native Pi compaction the checkpoint did not verify still runs and owes that closure after it
