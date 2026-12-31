@@ -5,7 +5,7 @@ description: "Secrets, untrusted input, SQL and commands, access boundaries, lea
 status: stable
 generated:
   by: claude-code/opus-5.6
-  at: 2026-12-29
+  at: 2026-12-31
 sources:
   - id: owasp
     resource: https://cheatsheetseries.owasp.org/cheatsheets/Secrets_Management_Cheat_Sheet.html
@@ -104,7 +104,8 @@ Requirements for a change, not claims about what production already satisfies.
   module matches them as the end of a path, normalized and case folded, for the guards only:
   `.config/gh/hosts.yml`, `.docker/config.json`, `.kube/config`. An Ansible `inventory/hosts.yml`
   or a project's `config.json` stays readable. The path guard judges the path and its resolved
-  target, a link included, and a Grep glob or a folder outside git the same way. The Bash guard
+  target, a link included, and a Grep glob or a folder outside git the same way. A call that names
+  two different paths is refused, since the guard cannot know which file the tool will open. The Bash guard
   judges a word ending in a store (`~/.kube/config`, `$HOME/.kube/config`), a glob whose last parts
   match one (`~/.kube/c*`, `~/.*/config`; a dot folder only through a pattern starting with a dot,
   as the shell expands it, so `*/config` is ordinary), a store's folder and what lies under it in

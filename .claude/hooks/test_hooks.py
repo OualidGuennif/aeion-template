@@ -5,6 +5,7 @@ Run with: python3 .claude/hooks/test_hooks.py
 """
 import importlib.util
 import io
+import itertools
 import json
 import os
 import re
@@ -30,6 +31,7 @@ sys.path[:0] = [str(HOOKS), str(ROOT / "tools")]
 import isolated_git  # noqa: E402, F401
 import aeion_settings  # noqa: E402
 import shell_commands  # noqa: E402
+from project_files import PATH_FIELDS  # noqa: E402
 RUN = str(abs(hash(tempfile.mkdtemp())))
 failures, passes = [], 0
 
@@ -641,6 +643,20 @@ for pattern in ["*.py", "*.{ts,tsx}", "*.md,*.py", "*.md *.py", "**/*.md", ".git
 expect("path deny: MultiEdit on a secret", run_hook("guard-path.py", {"file_path": "/repo/.env"}, tool_name="MultiEdit"), 2)
 expect("path deny: NotebookEdit names its file notebook_path",
        run_hook("guard-path.py", {"notebook_path": "/repo/.env"}, tool_name="NotebookEdit"), 2)
+# The guard cannot know which field a tool reads: two different paths are refused, and a null names nothing.
+for tool in ("Read", "Write", "NotebookEdit"):
+    for one, other in itertools.permutations(PATH_FIELDS, 2):
+        expect(f"path deny: {tool} names a secret in {one} and a page in {other}",
+               run_hook("guard-path.py", {one: "/repo/.env", other: "/repo/notes.md"}, tool_name=tool), 2,
+               stderr_has="names more than one path")
+    for field in PATH_FIELDS:
+        expect(f"path deny: {tool} names a secret in {field} beside nulls",
+               run_hook("guard-path.py", {**dict.fromkeys(PATH_FIELDS), field: "/repo/.env"}, tool_name=tool), 2,
+               stderr_has="holds secrets")
+    expect(f"path allow: {tool} names one page twice",
+           run_hook("guard-path.py", {field: "/repo/notes.md" for field in PATH_FIELDS}, tool_name=tool), 0)
+    expect(f"path allow: {tool} names one page beside nulls",
+           run_hook("guard-path.py", {**dict.fromkeys(PATH_FIELDS), PATH_FIELDS[-1]: "/repo/notes.md"}, tool_name=tool), 0)
 expect("sign-off ignores a session id that is a path", run_hook("sign-off.py", {}, session_id="../../etc/x"), 0)
 expect("sign-off ignores unreadable input", subprocess.run([sys.executable, str(HOOKS / "sign-off.py")], input="{",
                                                            capture_output=True, text=True), 0)

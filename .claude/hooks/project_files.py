@@ -18,6 +18,16 @@ SKIPPED_FILES = {".DS_Store", "Thumbs.db", "desktop.ini"}
 INTERFACE_SUFFIXES = (".tsx", ".jsx", ".vue", ".svelte", ".css", ".scss", ".html")
 # Images a Read shows as a picture, not as text: the path guard and the adapter share this one list.
 IMAGE_SUFFIXES = (".png", ".jpg", ".jpeg", ".gif", ".webp")
+# Every name a harness gives the file of a tool call: the path guard and the adapter read it through named_path only.
+PATH_FIELDS = ("file_path", "filePath", "path", "notebook_path", "target_file", "target_directory")
+
+
+def named_path(data):
+    """The one path a tool call names, or None. Two different ones raise: a guard cannot know which one the tool opens."""
+    named = [data[field] for field in PATH_FIELDS if data.get(field) is not None]
+    if any(path != named[0] for path in named):
+        raise ValueError("the call names more than one path; name one file")
+    return named[0] if named else None
 
 
 def git_active(root):

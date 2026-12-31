@@ -1,11 +1,17 @@
 #!/usr/bin/env python3
 """Exercise native adapter payloads against real guards and Git state, without model calls."""
+import ast
+import contextlib
 import importlib.machinery
 import importlib.util
+import io
+import itertools
 import json
 import os
 from pathlib import Path
+import re
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
@@ -29,6 +35,18 @@ loader = importlib.machinery.SourceFileLoader('aeion_agent_hook', str(ROOT / 'to
 spec = importlib.util.spec_from_loader('aeion_agent_hook', loader)
 hook = importlib.util.module_from_spec(spec)
 loader.exec_module(hook)
+from project_files import PATH_FIELDS  # noqa: E402  hook.py put the hooks' folder on the path.
+
+# The tools each adapter receives, with the shared name each one gets. A map of hook.py is read where there is one, so a
+# tool added there is tested too; the first four send the shared names themselves.
+FILE_TOOLS = {name: name for name in ('Read', 'Grep', 'Edit', 'Write')}
+ADAPTER_TOOLS = {'codex': FILE_TOOLS, 'opencode': FILE_TOOLS, 'pi': {**FILE_TOOLS, 'Glob': 'Glob', 'LS': 'LS'},
+                 'dsh': {**FILE_TOOLS, 'Glob': 'Glob'}, 'devin': hook.DEVIN_TOOLS,
+                 'droid': {**{name: name for name in hook.DROID_KNOWN}, **hook.DROID_TOOLS},
+                 'grok': hook.GROK_TOOLS, 'antigravity': hook.ANTIGRAVITY_TOOLS}
+READERS, WRITERS = {'Read', 'Grep', 'Glob', 'LS'}, {'Edit', 'MultiEdit', 'Write'}
+# Files the path guard refuses, with words of its reason; the last two are refused to a tool that writes.
+SECRETS = {'.env': 'holds secrets', '.git/config': 'changed with git config', '.aeion/settings.json': "the owner's settings"}
 
 
 class HookTests(unittest.TestCase):
@@ -2224,6 +2242,91 @@ class HookTests(unittest.TestCase):
             self.call('grok', tool_name='future_shell', tool_input={'command': 'cat .env'})
         self.assertEqual(self.call('grok', tool_name='run_terminal_command', tool_input={'command': 'git status --short'}), {})
         self.assertEqual(self.call('grok', tool_name='read_file', tool_input={'target_file': 'README.md', 'offset': 1, 'limit': 20}), {})
+
+    def path_guard_here(self, root, name, event):
+        """hook.script for the many generated calls: the real path guard, run in this process. The doc gate is left out."""
+        if name != 'guard-path.py':
+            return {}
+        guard = importlib.machinery.SourceFileLoader('aeion_guard_path', str(root / '.claude/hooks' / name))
+        said, alarm = io.StringIO(), signal.getsignal(signal.SIGALRM)
+        try:
+            with patch('sys.stdin', io.StringIO(json.dumps(event))), contextlib.redirect_stderr(said):
+                guard.exec_module(importlib.util.module_from_spec(importlib.util.spec_from_loader(guard.name, guard)))
+        except SystemExit as end:
+            if end.code:
+                raise hook.GuardRefusal(said.getvalue()) from None
+        finally:
+            # The guard's own time limit must not go off in the next call.
+            signal.setitimer(signal.ITIMER_REAL, 0)
+            signal.signal(signal.SIGALRM, alarm)
+        return {}
+
+    def judged(self, provider, tool, data):
+        """What the adapter answers to one call: '' when it passes, else the reason of its GuardRefusal."""
+        try:
+            result = self.agy(tool, data) if provider == 'antigravity' else self.call(provider, tool_name=tool, tool_input=data)
+        except hook.GuardRefusal as error:
+            return str(error)
+        except ValueError:
+            # The person would read "adapter verification unavailable", so the words of this error never count.
+            return 'refused without a clear reason'
+        return f'an unexpected answer with {sorted(result)}' if result else ''
+
+    def test_a_call_is_judged_on_the_one_file_it_names_on_every_harness(self):
+        # The guard cannot know which field a tool reads, so two different paths are refused and a null names nothing.
+        self.assertEqual(set(ADAPTER_TOOLS), hook.PROVIDERS, 'give each adapter its line in ADAPTER_TOOLS')
+        page = str(self.root / 'notes.md')
+        for provider, tools in ADAPTER_TOOLS.items():
+            # Antigravity judges each path it finds in a call, so there the reason is the secret's own.
+            every_path = provider == 'antigravity'
+            fields = ('AbsolutePath', 'TargetFile') if every_path else PATH_FIELDS
+            wrong, total = [], 0
+            for tool, shared in tools.items():
+                if shared not in READERS | WRITERS:
+                    continue
+                calls = [({field: page}, '') for field in fields]
+                for one, other in itertools.permutations(fields, 2):
+                    calls += [({one: page, other: page}, ''), ({one: None, other: page}, '')]
+                    for name, reason in SECRETS.items() if shared in WRITERS else [('.env', SECRETS['.env'])]:
+                        secret = str(self.root / name)
+                        # Both orders: a guard that takes the first or the last path of the call must fail.
+                        two = reason if every_path else 'names more than one path'
+                        calls += [({one: secret, other: page}, two), ({one: page, other: secret}, two),
+                                  ({one: None, other: secret}, reason)]
+                with patch.object(hook, 'script', self.path_guard_here):
+                    answers = [self.judged(provider, tool, data) for data, _ in calls]
+                total += len(calls)
+                wrong += [f'{tool} {data}: {answer or "passes"}' for (data, reason), answer in zip(calls, answers)
+                          if (reason not in answer if reason else answer)]
+            passed = sum(line.endswith(': passes') for line in wrong)
+            with self.subTest(provider=provider):
+                self.assertEqual(len(wrong), 0, f'{provider}: of {total} calls, {passed} pass that must be refused and '
+                                                f'{len(wrong) - passed} get another wrong answer; the first: {wrong[:1]}')
+            # The same through the hooks as they run, once for each adapter.
+            writer = next(tool for tool, shared in tools.items() if shared == 'Write')
+            with self.subTest(provider=provider, hooks='real'):
+                self.assertIn(SECRETS['.env'], self.judged(provider, writer, {fields[0]: None, fields[1]: str(self.root / '.env')}))
+                self.assertEqual(self.judged(provider, writer, {fields[1]: page}), '')
+
+    def test_the_file_of_a_call_is_read_through_named_path_only(self):
+        # Keys that hold a path but are not the file a tool call names.
+        others = {'transcript_path', 'transcriptPath', 'antigravity_paths', 'workdir', 'files'}
+        direct = []
+        for name in ('tools/agents/hook.py', '.claude/hooks/guard-path.py'):
+            for node in ast.walk(ast.parse((ROOT / name).read_text(encoding='utf-8'))):
+                match node:
+                    case ast.Call(func=ast.Attribute(attr='get' | 'pop' | 'setdefault'), args=[ast.Constant(value=str(key)), *_]):
+                        pass
+                    case ast.Subscript(slice=ast.Constant(value=str(key))):
+                        pass
+                    case ast.Compare(left=ast.Constant(value=str(key)), ops=[ast.In() | ast.NotIn(), *_]):
+                        pass
+                    case _:
+                        continue
+                if re.search('path|file|dir|folder|uri', key, re.IGNORECASE) and key not in others:
+                    direct.append(f'{name}:{node.lineno} reads {key!r}')
+        self.assertEqual(direct, [], 'read the file of a call with named_path() of .claude/hooks/project_files.py, and add a '
+                                     'new name for it to PATH_FIELDS there')
 
     def test_grok_usage_json_latches_the_shared_gate(self):
         session_id = 'grok-usage'
