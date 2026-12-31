@@ -19,8 +19,8 @@ are described in [setups](setups.md), plugins and loops in the [command referenc
 
 ## Prepare your agent
 
-Git and **Python 3.14+** for the checks and hooks, the same minimum as aeion-framework. The hooks run the
-`python3` your agent finds first in its `PATH`; check it with `python3 --version`. Many systems ship an older
+Git (2.26 or newer for the git hooks) and **Python 3.14+** for the checks and hooks, the same minimum as aeion-framework.
+The hooks run the `python3` your agent finds first in its `PATH`; check it with `python3 --version`. Many systems ship an older
 one: install 3.14 beside it from [python.org](https://www.python.org/downloads/) or your package manager, never in its
 place, and put it first in `PATH`. The session start names a version that is too old.
 Shell tools support macOS, Linux and WSL.

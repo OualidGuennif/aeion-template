@@ -41,9 +41,11 @@ def main():
     if mode != "team":
         return 0
     refused = []
-    for line in pushed.decode().split("\n"):
-        fields = line.split()
+    for line in filter(None, pushed.decode(errors="replace").split("\n")):
+        # Only the local name can hold a space: a branch may have a no-break one, and git passes HEAD^{/some words} as typed.
+        fields = line.rsplit(" ", 3)
         if len(fields) != 4:
+            refused.append("a line of the list git gives could not be read, so this push was not checked.")
             continue
         _, local_sha, remote_ref, _ = fields
         # A deletion carries no code to review.
