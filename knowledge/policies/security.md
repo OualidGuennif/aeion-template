@@ -126,12 +126,22 @@ Requirements for a change, not claims about what production already satisfies.
 - The doc gate's mode, execution profile, accounts and framework address in `.aeion/settings.json` are the owner's, like
   `aeion.mode`: guard-path refuses an agent's Edit or Write of that file, and guard-bash refuses a
   redirection, copy or interpreter writing it and `tools/aeion-settings doc-gate|framework|profile|--profile|accounts`, through
-  the same protected-write check as `.git/config`. Showing the settings and active skills stays allowed.
+  the same protected-write check as `.git/config`. Showing the settings and active skills stays allowed. The tool itself saves a
+  change only when its standard input is a terminal, which an agent's command has not: the owner runs it in their own
+  terminal (over ssh, `ssh -t`), and no option or variable turns that off.
+- For the settings tool and for the Git rules below, the guard finds the program at any place of a command: behind the launchers
+  and options it knows (`LAUNCHERS` and `VALUE_FLAGS` in `shell_commands.py`, `sudo`, `watch`, `flock`, `docker run`, ...), behind
+  those it does not, and in a text the line itself hands to a shell (`-c`, `eval`, `trap`, `<<<`, an `echo` piped to `sh`). A
+  program that takes its words as text (`grep`, `echo`, `gh`, a linter) runs none of them, so it passes. A word that decides,
+  such as the key of `git config` or the first word of the settings tool, is refused while the shell still has to
+  expand it. `test_hooks.py` writes each launcher, each of its options and each way to change a setting against each other:
+  a launcher added to the module without its line there turns the suite red.
 - The Bash guard refuses skipping Git hooks or force-pushing in its common spellings: `-n` in a
   commit cluster, any unambiguous prefix of `--no-verify`, a `core.hooksPath` override (`-c`,
   `--config-env`, `GIT_CONFIG_*`, or `git config` set to anything but `tools/git-hooks`; reading it
-  stays allowed), `-f`/`--force*`/`--mirror`/`+refspec` on push (its own flags: `git push && rm -f x` passes). It also refuses setting or
-  unsetting `aeion.mode`, and renaming or removing the `aeion` section, also behind `env`: the mode turns
+  stays allowed), a config key held in a variable (`git config --get "$KEY"` reads any key, and the sections `branch`, `http` and
+  `url` stay open), `git config --edit`, `-f`/`--force*`/`--mirror`/`+refspec` on push (its own flags: `git push && rm -f x` passes). It also refuses setting or
+  unsetting `aeion.mode`, and renaming or removing the `aeion` or `core` section: the mode turns
   the sign-off, the closure checkpoint and the push gate on or off, so the user switches it. It
   refuses setting a key whose value git runs as a program, through `git config`, `-c`,
   `--config-env` or `GIT_CONFIG_*`, because later git commands run it out of the guard's sight:
@@ -152,9 +162,9 @@ Requirements for a change, not claims about what production already satisfies.
   normalized and case folded (`.GIT//Config` is the same file on APFS); a quoted pattern (`-path
   './.git/*'`), prose with spaces (a commit message) and a heredoc fed to a program are not paths.
   Reading it stays allowed. The path guard also judges a symlink by its target, so a link with an
-  ordinary name to `.env` or `.git/config` is refused like the file itself. A text guard sees one call at a time, so
-  a path held in a variable set outside the command, and a script written in one call and run in a later
-  one, are not judged by what they do. CI repeats the checks, so it stays the gate a
+  ordinary name to `.env` or `.git/config` is refused like the file itself. A text guard reads one call at a time: what a
+  program does later with a text or a file it was given is out of its sight. For the settings, the tool's own refusal without a
+  terminal is the second line. CI repeats the checks, so it stays the gate a
   deliberate local bypass cannot pass.
 
 The same PreToolUse hooks also apply [bounded intake](bounded-intake.md) to recognized large

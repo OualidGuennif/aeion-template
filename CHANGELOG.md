@@ -6,6 +6,9 @@ dates them at release time. Spec: knowledge/policies/engineering.md
 
 ## [Unreleased]
 
+- Improved: After the update, `tools/aeion-settings` changes a setting only from your own terminal (over ssh: `ssh -t`) (#137)
+- Fixed: The guards refuse more of the ways an agent could change your settings or skip a Git hook (#137)
+
 ## [6.4.3] - 2026-12-30
 
 - Fixed: On a Mac, the test suite of the command guard passes: it now gives `base64` its file the way macOS wants it (#135)

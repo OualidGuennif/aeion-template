@@ -85,7 +85,8 @@ AEION_PROFILE=factory tools/agents/run codex exec "Use the factory-run skill to 
 ```
 
 Give each worker its own branch and worktree, and your agent's own permission flags. The variable covers one
-worker; `tools/aeion-settings --profile factory` covers the whole clone, and `--profile human` goes back.
+worker; `tools/aeion-settings --profile factory` covers the whole clone, and `--profile human` goes back. That command, like
+every change of a setting, needs your own terminal (over ssh, `ssh -t`); the variable does not.
 
 - What the profile changes here: `AEION_PROFILE=factory tools/aeion-settings` and `… tools/aeion-settings skills`.
 - Did a worker pass? `tools/aeion-settings sign-off <session>` exits 0 only for a current pass
