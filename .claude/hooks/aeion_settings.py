@@ -401,7 +401,10 @@ def load(root):
 
 
 def save(root, data):
-    """Write the settings whole: beside the old file, then swapped, so no reader sees half a file."""
+    """Write the settings whole: beside the old file, then swapped, so no reader sees half a file. Refused without a terminal."""
+    # An agent's command has no terminal, whatever name or program it comes under; the owner has one.
+    if not (sys.stdin and sys.stdin.isatty()):
+        raise SystemExit("aeion-settings: a setting is changed by the owner, from their own terminal (over ssh: ssh -t); nothing saved")
     path = Path(root) / SETTINGS
     path.parent.mkdir(parents=True, exist_ok=True)
     handle, temporary = tempfile.mkstemp(dir=path.parent, prefix=".settings-", suffix=".json")

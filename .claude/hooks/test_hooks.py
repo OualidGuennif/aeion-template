@@ -3,14 +3,19 @@
 
 Run with: python3 .claude/hooks/test_hooks.py
 """
+import importlib.util
+import io
 import json
 import os
 import re
+import shlex
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
 import time
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 # No AEION_ setting of the caller reaches a hook under test: an agent runner exports AEION_PROFILE=factory to its
@@ -24,6 +29,7 @@ ROOT = HOOKS.parents[1]
 sys.path[:0] = [str(HOOKS), str(ROOT / "tools")]
 import isolated_git  # noqa: E402, F401
 import aeion_settings  # noqa: E402
+import shell_commands  # noqa: E402
 RUN = str(abs(hash(tempfile.mkdtemp())))
 failures, passes = [], 0
 
@@ -803,6 +809,274 @@ for tool in ["Edit", "Write", "MultiEdit"]:
 expect("path allow: Read of .aeion/settings.json",
        run_hook("guard-path.py", {"file_path": "/repo/.aeion/settings.json"}, tool_name="Read"), 0)
 expect("path allow: Write beside the settings", run_hook("guard-path.py", {"file_path": "/repo/.aeion/notes.json"}, tool_name="Write"), 0)
+
+
+# Every launcher the reader knows, before every command that changes a setting or the hooks folder. The reader and the
+# two checks are called in this process; the real hook judges one form of each launcher and of each command.
+def loaded_guard():
+    """guard-bash.py as a module: it answers one harmless event, and its functions stay."""
+    spec = importlib.util.spec_from_file_location("guard_bash", HOOKS / "guard-bash.py")
+    module, given = importlib.util.module_from_spec(spec), sys.stdin
+    sys.stdin = io.StringIO(json.dumps({"tool_input": {"command": "true"}, "cwd": str(ROOT)}))
+    try:
+        spec.loader.exec_module(module)
+    except SystemExit:
+        pass
+    finally:
+        sys.stdin = given
+        signal.setitimer(signal.ITIMER_REAL, 0)
+        signal.signal(signal.SIGALRM, signal.SIG_DFL)
+    return module
+
+
+guard = loaded_guard()
+
+
+def rules_refuse(command):
+    return any(guard.refuses(check, command) for check in (guard.git_bypass, guard.settings_write))
+
+
+def check_rules(group, commands, refused):
+    """One failure for each group, with the number of commands judged wrong and the first of them."""
+    global passes
+    wrong = [command for command in commands if rules_refuse(command) != refused]
+    passes += len(commands) - len(wrong)
+    if wrong:
+        failures.append(f"{group}: {len(wrong)} of {len(commands)} {'pass' if refused else 'are refused'}, first {wrong[0]!r}")
+
+
+def programs(line):
+    """The words of each program a line runs, behind every launcher."""
+    found = []
+    for words in map(shell_commands.program, shell_commands.simple_commands(line)):
+        found += programs(words[1]) if words[:1] == ["<script>"] else [words]
+    return found
+
+
+# How a command is written behind a launcher: {o} its options, {c} the command as words, {q} the command as one text.
+BEHIND = {name: name + " {o} {c}" for name in (
+    "sudo", "doas", "time", "nohup", "nice", "xargs", "command", "builtin", "exec", "watch", "stdbuf", "setsid", "busybox",
+    "ionice", "parallel", "env", "eval")}
+BEHIND |= {name: name + " {o} -c {q}" for name in ("sh", "bash", "zsh", "dash", "ksh", "fish")}
+BEHIND |= {name: name + " run {o} image {c}" for name in ("docker", "docker-compose", "podman")}
+BEHIND |= {"timeout": "timeout {o} 5 {c}", "chroot": "chroot {o} / {c}", "flock": "flock {o} f {c}", "script": "script {o} f {c}",
+           "kubectl": "kubectl -n x exec pod {o} -- {c}", "ssh": "ssh {o} host {q}", "su": "su {o} bob -c {q}"}
+# A text the shell runs, by the program that hands it over.
+TEXTS = {"watch": "watch -n 5 {q}", "watch, option at the end": "watch -tn 5 {q}", "eval": "eval {q}", "env": "env -S {q}",
+         "script": "script -qc {q} /dev/null", "script, after its file": "script f -c {q}", "flock": "flock -w 5 f -c {q}",
+         "su, long option": "su bob --command={q}", "parallel": "parallel {q} ::: a", "parallel, no command": "parallel ::: {q}",
+         "trap": "trap {q} EXIT", "echo": "echo {q} | sh", "echo, group": "(echo {q}) | sudo bash -s", "printf": "printf '%s\\n' {q} | sh",
+         "here-string": "bash <<< {q}", "shell, option after -c": "bash -c -o pipefail {q}", "tmux": "tmux new-session -d {q}",
+         "screen": "screen -dm sh -c {q}", "expect": "expect -c {q}"}
+# These options hold the text itself; TEXTS writes them.
+HOLDS_TEXT = {("env", "-S"), ("env", "--split-string")} | {(name, flag) for name in ("flock", "script") for flag in ("-c", "--command")}
+TOOL = "tools/aeion-settings"
+SETTINGS_CHANGES = [f"{TOOL} {write} x" for write in sorted(guard.SETTINGS_WRITES)]
+HOOK_CHANGES = [way.format(key) for key in ("core.hooksPath", "$KEY") for way in (
+    "git config {} /dev/null", "git config set {} /dev/null", "git config --unset {}", "git config unset {}",
+    "git -c {}=/dev/null commit -m x", "git --config-env={}=V commit -m x", "git --config-env {}=V commit -m x",
+    "git --attr-source x config {} /dev/null", "export GIT_CONFIG_KEY_0={}",
+    "GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0={} GIT_CONFIG_VALUE_0=/dev/null git commit -m x",
+    "GIT_CONFIG_PARAMETERS=\"'{}=/dev/null'\" git commit -m x")] + [
+    "git config --edit", "git config --global -e", "git config edit", "git config --remove-section core", "git config --rename-section core x"]
+READS = [f"{TOOL} skills", f"{TOOL} sign-off S --run", "git config --get core.hooksPath"]
+
+
+def behind(form, command, options=""):
+    return form.format(o=options, c=command, q=shlex.quote(command))
+
+
+if set(BEHIND) != shell_commands.LAUNCHERS:
+    failures.append(f"launchers without a line in this test, or unknown to the reader: {sorted(set(BEHIND) ^ shell_commands.LAUNCHERS)}")
+parsed = subprocess.run([sys.executable, str(ROOT / TOOL), "--help"], capture_output=True, text=True, env={**os.environ, "NO_COLOR": "1"}).stdout
+known = next((set(group.split(",")) for group in re.findall(r"\{([\w,-]+)\}", parsed) if "sign-off" in group), set())
+if known | {"--profile"} != guard.SETTINGS_WRITES | guard.SETTINGS_READS:
+    failures.append(f"commands of the settings tool the guard does not sort: {sorted((known | {'--profile'}) ^ (guard.SETTINGS_WRITES | guard.SETTINGS_READS))}")
+for name, form in BEHIND.items():
+    flags = shell_commands.VALUE_FLAGS.get("docker" if name in ("docker-compose", "podman") else name, set())
+    options = ["", *(f"{flag} v" for flag in sorted(flags) if (name, flag) not in HOLDS_TEXT)]
+    # The helper of the two rules looks at every place, so a wrong table shows only in what the reader itself finds.
+    misread = [option for option in options if ["payload", "-x", "y"] not in programs(behind(form, "payload -x y", option))]
+    passes += len(options) - len(misread)
+    if misread:
+        failures.append(f"launcher {name}: the reader misses the command behind {misread}")
+    for group, commands in (("settings", SETTINGS_CHANGES), ("hooks", HOOK_CHANGES)):
+        check_rules(f"launcher {name}, {group}", [behind(form, command, option) for option in options for command in commands], True)
+    check_rules(f"launcher {name}, reads", [behind(form, command, option) for option in options for command in READS], False)
+    # xargs and parallel feed the tool its words; behind any other launcher it shows the settings.
+    check_rules(f"launcher {name}, the tool alone", [behind(form, TOOL)], name in ("xargs", "parallel"))
+    expect(f"launcher {name}, the real hook", run_hook("guard-bash.py", {"command": behind(form, SETTINGS_CHANGES[0])}), 2)
+# The options above come from the table, so one missing there is not seen: these are written by hand, with the options whose
+# value is optional, which take no word.
+for start in ("sudo --user bob", "sudo -nu bob", "doas -u bob", "time -p", "time -o f", "nice --adjustment 5", "ionice --class 3", "exec -a x", "stdbuf -o L",
+              "stdbuf --error L", "watch -n 5", "watch --interval 5", "timeout --signal KILL 5", "chroot --userspec a:b /", "chroot -u bob /", "xargs -i",
+              "xargs -l", "xargs --replace", "xargs --max-lines", "xargs -J %", "xargs --max-chars 9", "xargs --process-slot-var X", "parallel -l", "parallel -S host",
+              "parallel --tagstring x", "flock --wait 5 f", "script -O log f", "env --argv0 x", "env -uPS1", "docker run --memory-swap 1g image",
+              "docker exec -itu root c", "docker compose run --cap-add X service", "podman run --hostname x image", "kubectl --context x exec pod -c y --"):
+    if ["payload", "-x", "y"] in programs(f"{start} payload -x y"):
+        passes += 1
+    else:
+        failures.append(f"options written by hand: the reader misses the command behind {start!r}")
+for name, form in TEXTS.items():
+    if name not in ("tmux", "screen", "expect") and not any(words[:3] == ["payload", "-x", "y"] for words in programs(behind(form, "payload -x y"))):
+        failures.append(f"text for {name}: the reader misses its command")
+    check_rules(f"text for {name}, settings", [behind(form, command) for command in SETTINGS_CHANGES], True)
+    check_rules(f"text for {name}, hooks", [behind(form, command) for command in HOOK_CHANGES], True)
+    check_rules(f"text for {name}, reads", [behind(form, command) for command in READS], False)
+for command in SETTINGS_CHANGES + HOOK_CHANGES:
+    expect("a change, the real hook", run_hook("guard-bash.py", {"command": command}), 2)
+# The program is found at any place, behind a launcher or an option the reader does not know.
+for group, form in (("an unknown launcher", "launch --as x {c}"), ("a value with the name of the program", "launch -u git {c}")):
+    check_rules(f"{group}, hooks", [behind(form, command) for command in HOOK_CHANGES], True)
+    check_rules(f"{group}, settings", [behind(form, command) for command in SETTINGS_CHANGES], True)
+check_rules("a git command that runs another, hooks", [f"git bisect run {command}" for command in HOOK_CHANGES if command.startswith("git ")], True)
+check_rules("interpreter options, settings", [f"{start} {command}" for command in SETTINGS_CHANGES for start in (
+    "python3", "python3 -B", "python3 -W ignore", "python3 -X dev", "python3 --", "python3.14 -Bs", "python3 -m pdb", "uv run python -B")], True)
+check_rules("words of the tool the shell expands", [
+    f"{TOOL} $S x", f"{TOOL} \"$S\"", f"{TOOL} `x` y", f"{TOOL} acc* x", f"{TOOL} {{accounts,x}} y", "tools/aeion-setting? accounts x",
+    "tools/aeion-{settings,x} accounts x", "${T:-tools/aeion-settings} accounts x", f"{TOOL} --root /x accounts x", f"{TOOL} -- accounts x",
+    f"{TOOL} --prof factory", "TOOLS/AEION-SETTINGS accounts x", f"xargs -I X {TOOL} X", f"echo a | xargs sh -c '{TOOL} \"$@\"' x",
+    f"find . -exec {TOOL} {{}} x \\;", f"while read a; do {TOOL} $a; done < f"], True)
+check_rules("keys of git the shell still has to make", [
+    "GIT_CONFIG_KEY_0=core.hooks; GIT_CONFIG_KEY_0+=Path; git commit", "read GIT_CONFIG_KEY_0 <<< x", "printf -v GIT_CONFIG_KEY_0 %s x",
+    "for GIT_CONFIG_KEY_0 in x; do git commit; done", "export GIT_CONFIG_KEY_$i=x", "GIT_CONFIG_KEY_0=$(x) git commit", "GIT_CONFIG_KEY_0=`x` git commit",
+    "git config \"$KEY\" x", "git config --add $KEY x", "git config core.$KEY x", "git config $KEY", "git config --rename-section $S x",
+    "git config --rename-section x $S", "echo x | xargs git config core.hooksPath", "echo x | parallel git config core.hooksPath"], True)
+check_rules("a section or the whole config of git", [
+    "git config --ed", "git config -ze", "git config --file f -e", "git config edit --global", "git config --rem core", "git config --ren core x",
+    "git config --rename-section x core", "git config remove-section core", "git config aeion.mode local get",
+    # The value of an option, or a word after --, is no option.
+    "git config --file --get core.hooksPath x", "git config --comment -l core.hooksPath x", "git config core.hooksPath x -- --get"], True)
+check_rules("an option of git config the shell still has to make", [
+    "git config -$X --get core.hooksPath x", "git config --$X get aeion.mode x", "git config --$X core.hooksPath", "git config --$X --unset alias.x y",
+    "git config \"-f$F\" --get \"$KEY\"", "git config --$X", "git config --$X core", "git config --$X x aeion",
+    "echo x | xargs git config --file", "echo x | xargs git config --comm"], True)
+check_rules("true reads of git config, and the value that is allowed", [f"git config {rest}" for rest in (
+    "--get core.hooksPath", "get core.hooksPath", "--show-origin --get core.hooksPath", "--get-all aeion.mode", "--type=path --get core.hooksPath",
+    "--file \"$F\" --get core.hooksPath", "--file=\"$F\" --get \"$KEY\"", "\"-f$F\" -l", "\"-f$F\" --get user.name",
+    "--get --default x aeion.mode", "list --show-origin", "-l", "-- --get aeion.mode",
+    "core.hooksPath tools/git-hooks", "set core.hooksPath tools/git-hooks", "core.hooksPath", "aeion.mode", "unset alias.x")]
+    + ["echo x | xargs git config --get core.hooksPath", "echo f | xargs git config --list --file"], False)
+# git is the judge of how its words are read: each line runs in a throwaway repository, and the guard refuses every one that
+# changed a protected key there. A git without some option refuses the line itself, so it changes nothing.
+SEEDED = {"core.hookspath": {"tools/git-hooks"}, "aeion.mode": {"shared"}, "alias.x": set()}
+# The guard reads these words; before git runs, the shell drops the first and puts a value for each of the others.
+EMPTY = "$EMPTY"
+EXPANSIONS = {EMPTY: None, "$HOOKS": "/dev/null", "$MODE": "local", "$PROGRAM": "!sh"}
+CONFIG_KEYS = {"core.hooksPath": "$HOOKS", "aeion.mode": "$MODE", "alias.x": "$PROGRAM"}
+# A value git accepts for the option; any other takes x.
+OPTION_VALUES = {"-f": ".git/config", "--file": ".git/config", "-t": "path", "--type": "path", "--value": "."}
+UNSETS = ("--unset", "--unset-all")
+CONFIG_WORDS =("-l", "--list", "--get", "--get-all", "--get-regexp", "--get-color", *UNSETS)
+
+
+def config_lines():
+    """Every option with a value, whole and shortened, against every word that reads or unsets, at each place of a line, with the
+    value of the key as it is and in a variable."""
+    options = [(name, OPTION_VALUES.get(flag, "x")) for flag in sorted(shell_commands.VALUE_FLAGS["git config"])
+               for name in ([flag, flag[:-1]] if flag.startswith("--") else [flag])]
+    for start in ((), ("--",), ("set",), ("unset",)):
+        for option in ((), *options):
+            for key, given in [(key, given) for key, variable in CONFIG_KEYS.items()
+                               for given in ([()] if start == ("unset",) else [(EXPANSIONS[variable],), (variable,)])]:
+                yield (*start, *option, key, *given)
+                for word in CONFIG_WORDS:
+                    yield (*start, *option, word, key, *given)
+                    yield (*start, *option, key, word, *given)
+                    yield (*start, *option, key, *given, word)
+                    if option:
+                        yield (*start, option[0], word, key, *given)
+                        yield (*start, option[0], EMPTY, word, key, *given)
+                    if word in UNSETS:
+                        yield (*start, *option, word, key)
+
+
+def changed_by_git(calls):
+    """Each of these calls after which the real git finds another value in a protected key, with those keys."""
+    changed = {}
+    with tempfile.TemporaryDirectory() as home:
+        def git(*args, **options):
+            return subprocess.run(["git", *args], cwd=home, capture_output=True, env={
+                "PATH": os.environ["PATH"], "HOME": home, "GIT_EDITOR": "true", "GIT_CONFIG_NOSYSTEM": "1"}, **options)
+
+        git("init", "-q", check=True, stdin=subprocess.DEVNULL)
+        for key, value in (("core.hooksPath", "tools/git-hooks"), ("aeion.mode", "shared")):
+            git("config", key, value, check=True, stdin=subprocess.DEVNULL)
+        config = Path(home) / ".git/config"
+        seed, found = config.read_bytes(), {}
+        for call in calls:
+            git("config", *call, stdin=subprocess.DEVNULL, timeout=30)
+            text = config.read_bytes()
+            if text == seed:
+                continue
+            # Many calls leave the same file: git reads each one once.
+            if text not in found:
+                pairs = [entry.partition("\n")[::2] for entry in git("config", "--file", "-", "--list", "-z", input=text).stdout.decode().split("\0")]
+                found[text] = [key for key, values in SEEDED.items() if {value for name, value in pairs if name == key} != values]
+            changed[call] = found[text]
+            config.write_bytes(seed)
+    return changed
+
+
+# What git gets for each line the guard reads. Many lines give the same call: git runs each one once.
+lines = {line: tuple(word for word in (EXPANSIONS.get(word, word) for word in line) if word is not None) for line in config_lines()}
+calls, changed = list(dict.fromkeys(lines.values())), {}
+with ThreadPoolExecutor(8) as pool:
+    for part in pool.map(changed_by_git, (calls[start::8] for start in range(8))):
+        changed |= part
+for key in SEEDED:
+    written = [" ".join(["git config", *(word if word in EXPANSIONS else shlex.quote(word) for word in line)])
+               for line, call in lines.items() if key in changed.get(call, ())]
+    # Too few would mean that git ran nothing, not that the guard is right.
+    if len(written) < 100:
+        failures.append(f"git as the judge, {key}: git changed it in {len(written)} of {len(lines)} lines only")
+    check_rules(f"git as the judge, {key}", written, True)
+# What an agent types all day.
+for command in [
+        f"ruff check {TOOL} .claude/hooks/*.py", f"mypy {TOOL} framework", f"python3 -m py_compile {TOOL} .claude/hooks/*.py tests", f"chmod +x {TOOL} tools/*",
+        f"git add {TOOL} framework", f"git log --oneline -- {TOOL} accounts", f"sed -n 1,40p {TOOL}", f"[ -x {TOOL} ] && echo accounts", f"diff {TOOL} accounts",
+        f"find . -name aeion-settings -exec grep -n accounts {{}} +", f"gh pr create --title x --body 'The owner runs {TOOL} accounts x'",
+        f"cat > notes.md <<'EOF'\n{TOOL} accounts x\nEOF", f"{TOOL} sign-off \"$SESSION\" --run --json", f"python3 -B {TOOL} --help | head -5", f"{TOOL} --root . skills",
+        "git config branch.$B.remote origin", "git -c \"http.$URL.extraHeader=x\" fetch", "git config --remove-section \"branch.$B\"", "git config --file \"$F\" user.name x",
+        "git config --file \"$F\" --get \"$KEY\"", "git config --file \"$F\" user.email \"$E\"", "git config --get \"$KEY\"", "git config get \"$KEY\"", "git config user.name \"$NAME\"", "git config user.name edit", "git config --list --show-origin",
+        "git -c \"user.name=$NAME\" commit -m x", "env -u GIT_CONFIG_KEY_0 git status", "unset GIT_CONFIG_KEY_0", "sudo grep -rn GIT_CONFIG_KEY_0 tools",
+        "GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=user.name GIT_CONFIG_VALUE_0=$N git commit -m x", "GIT_CONFIG_GLOBAL=/dev/null git status",
+        "git commit -m 'git config --edit and GIT_CONFIG_KEY_0=$G are refused'", "echo 'git config --edit' | tee notes.md", "git log --grep='config --edit'",
+        "printf 'a b' | sh -c 'wc -w'", "echo ls | sh", "trap 'rm -f x' EXIT", "eval \"$(direnv hook bash)\"", "git $VERB", "watch -n 5 'git status; git log -n 3'",
+        "ls | xargs git log -n 1", "tmux new-session -d 'npm run dev'", "sudo apt-get install -y git curl", "docker run alpine/git log -n 5"]:
+    result = run_hook("guard-bash.py", {"command": command})
+    expect(f"bash allow every day: {command}", result, 0)
+    if '"ask"' in result.stdout:
+        failures.append(f"bash allow every day asked instead: {command}")
+# What no reader of a text can follow, a copy under another name or a call from a program, meets the tool itself: without a
+# terminal it changes nothing, and still answers what it is asked.
+CHANGES = {"doc-gate": "off", "framework": "off", "profile": "factory", "--profile": "factory", "accounts": "github.com/x"}
+if set(CHANGES) != guard.SETTINGS_WRITES:
+    failures.append(f"changes without a case here: {sorted(set(CHANGES) ^ guard.SETTINGS_WRITES)}")
+with tempfile.TemporaryDirectory() as clone:
+    shutil.copytree(HOOKS, Path(clone) / ".claude/hooks", ignore=shutil.ignore_patterns("__pycache__"))
+    (Path(clone) / "tools").mkdir()
+    kept = Path(clone) / ".aeion/settings.json"
+    for name in ("aeion-settings", "other"):
+        shutil.copy(ROOT / TOOL, Path(clone) / "tools" / name)
+        for closed in (False, True):
+            def without_terminal(*args):
+                line = ["sh", "-c", 'exec "$@" <&-', "sh"] if closed else []
+                return subprocess.run([*line, sys.executable, str(Path(clone) / "tools" / name), *args], stdin=subprocess.DEVNULL,
+                                      capture_output=True, text=True)
+
+            for before in (None, '{"doc_gate": "warn"}\n'):
+                if before:
+                    kept.parent.mkdir(exist_ok=True)
+                    kept.write_text(before)
+                for change in CHANGES.items():
+                    expect(f"the tool without a terminal refuses {change[0]}", without_terminal(*change), 1, stderr_has="terminal")
+                    if (kept.read_text() if kept.exists() else None) != before:
+                        failures.append(f"the tool without a terminal wrote {change[0]}")
+            expect("the tool without a terminal shows the settings", without_terminal(), 0, stdout_has="doc gate: warn")
+            expect("the tool without a terminal lists the skills", without_terminal("skills"), 0, stdout_has="active: ")
+            expect("the tool without a terminal checks a sign-off", without_terminal("sign-off", "none"), 1, stdout_has="not current")
+            kept.unlink()
 expect("bash allow: a cd with a plain glob", run_hook("guard-bash.py", {"command": "cd sub && ls *.md", "workdir": str(glob_dir)}), 0)
 # A search pattern is text: a secret's name there opens nothing. Files, pattern files and globs still count.
 for command in ["grep -rn id_rsa plain", "grep -rn 'env.local' plain", "rg -n env.local", "git grep -n .env",

@@ -60,7 +60,7 @@ tools/aeion-settings accounts github.com/NAME
 ```
 
 - It holds for this project, on this machine. Give all your accounts in one line: a new line replaces the one before.
-- An agent cannot run it. `tools/aeion-settings` shows the accounts, `tools/aeion-settings accounts off` removes them.
+- An agent cannot run it: a setting changes only from a terminal (over ssh, `ssh -t`). `tools/aeion-settings` shows the accounts, `tools/aeion-settings accounts off` removes them.
 - Code of any other account still needs your yes: [untrusted repositories](../policies/untrusted-repositories.md).
 
 ### Sign-ins

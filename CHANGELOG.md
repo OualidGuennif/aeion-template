@@ -7,6 +7,8 @@ dates them at release time. Spec: knowledge/policies/engineering.md
 ## [Unreleased]
 
 - Fixed: In the team mode, the pre-push checks every push, whatever the name of the branch it comes from (#140)
+- Improved: After the update, `tools/aeion-settings` changes a setting only from your own terminal (over ssh: `ssh -t`) (#137)
+- Fixed: The guards refuse more of the ways an agent could change your settings or skip a Git hook (#137)
 
 ## [6.4.3] - 2026-12-30
 
