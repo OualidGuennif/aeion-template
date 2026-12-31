@@ -6,6 +6,8 @@ dates them at release time. Spec: knowledge/policies/engineering.md
 
 ## [Unreleased]
 
+- Fixed: In the team mode, the pre-push checks every push, whatever the name of the branch it comes from (#140)
+
 ## [6.4.3] - 2026-12-30
 
 - Fixed: On a Mac, the test suite of the command guard passes: it now gives `base64` its file the way macOS wants it (#135)

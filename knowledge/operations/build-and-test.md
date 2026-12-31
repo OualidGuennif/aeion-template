@@ -85,6 +85,7 @@ The pre-commit (`git config core.hooksPath tools/git-hooks`) runs `knowledge-che
 and `repo-health`. The pre-push refuses a push of `develop` without a recorded `Review: OK`
 and any direct push to `main`. Each hook first runs the one of the same name in the folder your account or system
 names in its own `core.hooksPath`, and refuses what that one refuses (`tools/git-hooks/machine-hook`); the clone's `.git/hooks` stays off.
+This needs git 2.26 or newer: with an older one, the hooks refuse.
 Left out: `reference-transaction` and `post-index-change`, which git starts several times per command, `fsmonitor-watchman`, which has
 a setting of its own, and a server's `pre-receive`, `update`, `proc-receive`, `post-receive`, `post-update` and `push-to-checkout`.
 CI runs those three checks, `template-tests` and security scans on pushes to `main` or `develop` and pull requests targeting either.

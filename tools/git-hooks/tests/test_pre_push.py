@@ -37,10 +37,15 @@ class PrePushTests(unittest.TestCase):
         self.git("commit", "-q", "--allow-empty", "-m", message)
         return self.git("rev-parse", "HEAD")
 
-    def push(self, remote_ref, sha, remote_sha="0" * 40):
-        line = f"refs/heads/x {sha} {remote_ref} {remote_sha}\n"
-        return subprocess.run([sys.executable, str(HOOK), "origin", "url"], cwd=self.root, input=line,
-                              capture_output=True, text=True, timeout=10)
+    def push(self, remote_ref, sha, remote_sha="0" * 40, local=b"refs/heads/x"):
+        return self.hook(local + f" {sha} {remote_ref} {remote_sha}\n".encode())
+
+    def hook(self, given):
+        """The hook with these bytes as the list git gives; a name in it need not be UTF-8."""
+        done = subprocess.run([sys.executable, str(HOOK), "origin", "url"], cwd=self.root, input=given,
+                              capture_output=True, timeout=10)
+        done.stderr = done.stderr.decode(errors="replace")
+        return done
 
     def review(self, sha, text):
         folder = self.root / ".aeion/reviews"
@@ -87,6 +92,41 @@ class PrePushTests(unittest.TestCase):
         (self.root / ".aeion/reviews").mkdir(parents=True)
         (self.root / ".aeion/reviews" / f"{sha}.md").symlink_to(target)
         self.assertEqual(self.push("refs/heads/develop", sha).returncode, 1)
+
+    def test_no_space_in_the_local_name_hides_a_push_to_develop(self):
+        sha = self.commit("work")
+        spaces = [char for char in map(chr, range(sys.maxunicode + 1)) if char.isspace()]
+        names = [name for name in (f"refs/heads/a{char}b".encode() for char in spaces)
+                 if subprocess.run(["git", "check-ref-format", name], check=False).returncode == 0]
+        self.assertIn("refs/heads/a\u00a0b".encode(), names)
+        for name in names:
+            with self.subTest(name=ascii(name.decode())):
+                done = self.push("refs/heads/develop", sha, local=name)
+                self.assertEqual(done.returncode, 1, done.stderr)
+                self.assertIn("no 'Review: OK'", done.stderr)
+
+    def test_every_form_of_local_name_meets_the_same_rules(self):
+        sha = self.commit("work")
+        forms = ("refs/heads/a\u00a0b".encode(), b"HEAD^{/some more words}", b"refs/heads/caf\xe9")
+        for local in forms:
+            with self.subTest(local=local):
+                self.assertIn("no 'Review: OK'", self.push("refs/heads/develop", sha, local=local).stderr)
+                self.assertIn("release pull request", self.push("refs/heads/main", sha, local=local).stderr)
+                task = self.push("refs/heads/task/x", sha, local=local)
+                self.assertEqual((task.returncode, task.stderr), (0, ""))
+        self.review(sha, "Review: OK\n")
+        for local in forms:
+            with self.subTest(local=local, review="OK"):
+                self.assertEqual(self.push("refs/heads/develop", sha, local=local).returncode, 0)
+
+    def test_a_line_that_cannot_be_read_is_refused_and_no_line_passes(self):
+        sha = self.commit("work")
+        for given in (b"refs/heads/x\n", f"{sha} refs/heads/develop {sha}\n".encode()):
+            with self.subTest(given=given):
+                done = self.hook(given)
+                self.assertEqual(done.returncode, 1, done.stderr)
+                self.assertIn("could not be read", done.stderr)
+        self.assertEqual(self.hook(b"").returncode, 0)
 
 
 if __name__ == "__main__":

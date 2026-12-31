@@ -17,7 +17,8 @@ import isolated_git  # noqa: E402, F401
 ROOT = Path(__file__).resolve().parents[3]
 HOOKS = ROOT / "tools/git-hooks"
 DOC = ROOT / "knowledge/operations/build-and-test.md"
-# githooks(5) of git 2.53.
+# githooks(5) of this version of git: change both together.
+GIT_VERSION = "2.53"
 GIT_HOOKS = set("""applypatch-msg pre-applypatch post-applypatch pre-commit pre-merge-commit prepare-commit-msg commit-msg
 post-commit pre-rebase post-checkout post-merge pre-push pre-receive update proc-receive post-receive post-update
 reference-transaction push-to-checkout pre-auto-gc post-rewrite sendemail-validate fsmonitor-watchman p4-changelist
@@ -112,7 +113,26 @@ class EveryHookTests(Machine):
     @unittest.skipUnless(MANUAL, "the manual page of git's hooks is not installed")
     def test_the_list_of_this_suite_is_the_one_of_the_manual(self):
         page = (gzip.decompress(MANUAL.read_bytes()) if MANUAL.suffix == ".gz" else MANUAL.read_bytes()).decode()
-        self.assertEqual(set(re.findall(r'^\.SS "([^"]+)"', page.replace("\\-", "-"), re.M)), GIT_HOOKS)
+        self.compare_with_manual(page)
+
+    def compare_with_manual(self, page):
+        """The list against the text of a manual page; the page of another git may rightly name other hooks."""
+        text = page.replace("\\&", "").replace("\\-", "-")
+        found = re.search(r'^\.TH .*"Git (\d+\.\d+)', text, re.M)
+        version = found[1] if found else "an unknown version"
+        if version != GIT_VERSION:
+            self.skipTest(f"the manual page is the one of git {version}, the list of this suite the one of git {GIT_VERSION}")
+        self.assertEqual(set(re.findall(r'^\.SS "([^"]+)"', text, re.M)), GIT_HOOKS)
+
+    def test_only_the_manual_of_the_same_git_is_compared(self):
+        def page(version, hooks):
+            title = '.TH "GITHOOKS" "5" "11/30/2026" "Git %s\\&.0" "Git Manual"' % version.replace(".", "\\&.")
+            return "\n".join([title, *(f'.SS "{name}"'.replace("-", "\\-") for name in sorted(hooks))])
+        self.compare_with_manual(page(GIT_VERSION, GIT_HOOKS))
+        with self.assertRaisesRegex(self.failureException, "one-more-hook"):
+            self.compare_with_manual(page(GIT_VERSION, GIT_HOOKS | {"one-more-hook"}))
+        with self.assertRaisesRegex(unittest.SkipTest, rf"git 1\.0,.* git {re.escape(GIT_VERSION)}"):
+            self.compare_with_manual(page("1.0", GIT_HOOKS | {"one-more-hook"}))
 
 
 @unittest.skipIf((ROOT / ".aeion-template").exists(), "this repository adopted the template (.aeion-template): its hooks are its own")
@@ -152,6 +172,21 @@ class RealCommandTests(Machine):
         self.git("push", "origin", "develop", code=1)
         self.machine_hook("pre-push")
         self.git("push", "origin", "develop")
+
+    def test_the_review_gate_reads_a_local_name_with_a_space_as_git_gives_it(self):
+        self.account(self.folder)
+        self.machine_hook("pre-push")
+        self.git("config", "aeion.mode", "team")
+        self.git("commit", "-q", "--allow-empty", "-m", "some words")
+        self.git("branch", "a\u00a0b")
+        head = self.git("rev-parse", "HEAD").stdout.strip()
+        for source, local in (("a\u00a0b", "refs/heads/a\u00a0b"), ("HEAD^{/some words}", "HEAD^{/some words}")):
+            with self.subTest(source=ascii(source)):
+                refused = self.git("push", "--dry-run", "origin", f"{source}:refs/heads/develop", code=None)
+                self.assertEqual((self.seen / "pre-push.input").read_text(encoding="utf-8"),
+                                 f"{local} {head} refs/heads/develop {'0' * 40}\n")
+                self.assertEqual(refused.returncode, 1, "the push went through")
+                self.assertIn("no 'Review: OK'", refused.stderr)
 
 
 @unittest.skipIf((ROOT / ".aeion-template").exists(), "this repository adopted the template (.aeion-template): its hooks are its own")
