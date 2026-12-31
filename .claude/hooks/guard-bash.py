@@ -347,7 +347,8 @@ def git_refusal(words):
         if PROGRAM_KEY.fullmatch(key.lower()) and (flag.startswith("--config-env") or setting not in SAFE_PROGRAM):
             return PROGRAM_REASON.format(key)
     sub, args = (rest[0], rest[1:]) if rest else (None, [])
-    if sub == "config" and (reason := config_refusal(args)):
+    # Outside quotes the shell drops a word it expands to nothing, and an option then takes the next one: both readings count.
+    if sub == "config" and (reason := config_refusal(args) or config_refusal([a for a in args if a[:1] not in ("$", "`")])):
         return reason
     value_next = False
     for arg in args:
@@ -396,8 +397,8 @@ def config_words(args):
             break
         else:
             options.append(word)
-            # git accepts any unambiguous prefix of a long option; it fails on an ambiguous one.
-            if left and (takes_next(word, "git config") or any(flag.startswith(word) for flag in VALUE_FLAGS["git config"])):
+            # git accepts any unambiguous prefix of a long option; it fails on an ambiguous one. More may follow a last {} of xargs.
+            if left and left != ["{}"] and (takes_next(word, "git config") or any(flag.startswith(word) for flag in VALUE_FLAGS["git config"])):
                 left.pop(0)
     return verb, options, left
 
