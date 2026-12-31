@@ -21,8 +21,8 @@ from foreign_repo import refusal as foreign_refusal
 from loop_rules import loop_refusal, read_only_refusal
 from secret_names import brace_variants, shell_pattern
 from shell_commands import (GIT_VALUE_FLAGS, HEREDOC, INTERPRETER, QUOTED_GLOB, REDIRECT_CHARS, SEPARATOR_CHARS, TEXT_PROGRAMS,
-                            base_name, calls, directories, docker_subcommand, fed_commands, group_variants, program, shell_words,
-                            simple_commands, skip_options, takes_next, tokens_of, with_defaults, without_inert_heredocs,
+                            VALUE_FLAGS, base_name, calls, directories, docker_subcommand, fed_commands, group_variants, program,
+                            shell_words, simple_commands, skip_options, takes_next, tokens_of, with_defaults, without_inert_heredocs,
                             without_written_text)
 
 MAX_INTAKE_BYTES, MAX_INTAKE_LINES = 65536, 400
@@ -379,27 +379,43 @@ def git_refusal(words):
     return None
 
 
-def config_refusal(args):
-    """The reason a `git config` with these arguments is refused, or None."""
-    # Its options, and its words without them: the verb of the newer spelling, the key, the value.
-    options, operands, left = [], [], iter(args)
-    for word in left:
+def config_words(args):
+    """(verb or None, options, operands) of a `git config`, in git's own order: options stand before the first other word, and
+    once more after a verb. All the rest are operands, even with a dash. The value of an option is in none of the three."""
+    # A first -- is dropped, and the options after it still count.
+    verb, options, left = None, [], list(args[1:] if args[:1] == ["--"] else args)
+    while left:
+        word = left.pop(0)
         if word == "--":
-            operands += left
-        elif not word.startswith("-"):
-            operands.append(word)
+            if verb or CONFIG_VERBS.isdisjoint(left[:1]):
+                break
+        elif not verb and word in CONFIG_VERBS:
+            verb = word
+        elif word == "-" or not word.startswith("-"):
+            left.insert(0, word)
+            break
         else:
             options.append(word)
-            if takes_next(word, "git config"):
-                next(left, None)
-    verb = operands[0] if operands and operands[0] in CONFIG_VERBS else None
-    if verb == "edit" or sets_letter(options, "e", "ft") or any(len(a) > 2 and "--edit".startswith(a) for a in options):
+            # git accepts any unambiguous prefix of a long option; it fails on an ambiguous one.
+            if left and (takes_next(word, "git config") or any(flag.startswith(word) for flag in VALUE_FLAGS["git config"])):
+                left.pop(0)
+    return verb, options, left
+
+
+def config_refusal(args):
+    """The reason a `git config` with these arguments is refused, or None."""
+    verb, options, named = config_words(args)
+    # An option whose name the shell still has to make may be any: one that writes, or one that takes the next word.
+    hidden = any(EXPANDED.search(a.partition("=")[0]) for a in options)
+    asks = verb in ("get", "list") or sets_letter(options, "l", "ft") or any(a.startswith(("--get", "--list")) for a in options)
+    if verb == "edit" or sets_letter(options, "e", "ft") or any(len(a) > 2 and "--edit".startswith(a) for a in options) \
+            or hidden and not named and not asks:
         return "git config --edit opens every key at once, out of this guard's sight; set one key by its name."
-    reads = verb in ("get", "list") or sets_letter(options, "l", "ft") or any(a.startswith(("--get", "--list")) for a in options)
+    reads = asks and not hidden
+    unsets = verb == "unset" or any(a.startswith("--unset") for a in options)
     # git accepts any unambiguous prefix of --rename-section and --remove-section.
-    moves = verb in ("rename-section", "remove-section") or any(
+    moves = hidden or verb in ("rename-section", "remove-section") or any(
         len(a) > len("--re") and ("--rename-section".startswith(a) or "--remove-section".startswith(a)) for a in options)
-    named = operands[1:] if verb else operands
     if not reads and any(hides_key(f"{a}.") for a in (named if moves else named[:1])):
         return KEY_REASON
     # Renaming another section to aeion (or removing it) switches the mode without naming the key.
@@ -407,22 +423,22 @@ def config_refusal(args):
         return MODE_REASON
     if moves and any(a.lower() == "core" for a in named):
         return HOOKS_REASON
-    positional = [a for a in args if not a.startswith("-")]
-    unsets = any(a.startswith("--unset") for a in args)
-    keys = [i for i, a in enumerate(positional) if a.lower() == "core.hookspath"]
-    if keys and not reads:
-        values = positional[keys[0] + 1:]
-        if unsets or "unset" in positional[:keys[0]] or values and values[0] != HOOKS_PATH:
+    if reads:
+        return None
+    keys = [i for i, a in enumerate(named) if a.lower() == "core.hookspath"]
+    if keys:
+        values = named[keys[0] + 1:]
+        if hidden or unsets or values and values[0] != HOOKS_PATH:
             return HOOKS_REASON
     # The mode turns the sign-off, the closure checkpoint and the push gate on or off, so only the user switches it.
-    modes = [i for i, a in enumerate(positional) if a.lower() == "aeion.mode"]
-    if modes and not reads and (positional[modes[0] + 1:] or "unset" in positional[:modes[0]] or unsets):
+    modes = [i for i, a in enumerate(named) if a.lower() == "aeion.mode"]
+    if modes and (hidden or unsets or named[modes[0] + 1:]):
         return MODE_REASON
-    programs = [i for i, a in enumerate(positional) if PROGRAM_KEY.fullmatch(a.lower())]
-    if programs and not reads and not unsets and "unset" not in positional[:programs[0]]:
-        values = positional[programs[0] + 1:]
+    programs = [i for i, a in enumerate(named) if PROGRAM_KEY.fullmatch(a.lower())]
+    if programs and (hidden or not unsets):
+        values = named[programs[0] + 1:]
         if values and values[0] not in SAFE_PROGRAM:
-            return PROGRAM_REASON.format(positional[programs[0]])
+            return PROGRAM_REASON.format(named[programs[0]])
     return None
 
 

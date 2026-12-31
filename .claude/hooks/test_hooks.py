@@ -15,6 +15,7 @@ import subprocess
 import sys
 import tempfile
 import time
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 # No AEION_ setting of the caller reaches a hook under test: an agent runner exports AEION_PROFILE=factory to its
@@ -946,6 +947,80 @@ check_rules("a section or the whole config of git", [
     "git config --rename-section x core", "git config remove-section core", "git config aeion.mode local get",
     # The value of an option, or a word after --, is no option.
     "git config --file --get core.hooksPath x", "git config --comment -l core.hooksPath x", "git config core.hooksPath x -- --get"], True)
+check_rules("an option of git config the shell still has to make", [
+    "git config -$X --get core.hooksPath x", "git config --$X get aeion.mode x", "git config --$X core.hooksPath", "git config --$X --unset alias.x y",
+    "git config \"-f$F\" --get \"$KEY\"", "git config --$X", "git config --$X core", "git config --$X x aeion"], True)
+check_rules("true reads of git config, and the value that is allowed", [f"git config {rest}" for rest in (
+    "--get core.hooksPath", "get core.hooksPath", "--show-origin --get core.hooksPath", "--get-all aeion.mode", "--type=path --get core.hooksPath",
+    "--file \"$F\" --get core.hooksPath", "--file=\"$F\" --get \"$KEY\"", "\"-f$F\" -l", "\"-f$F\" --get user.name",
+    "--get --default x aeion.mode", "list --show-origin", "-l", "-- --get aeion.mode",
+    "core.hooksPath tools/git-hooks", "set core.hooksPath tools/git-hooks", "core.hooksPath", "aeion.mode", "unset alias.x")]
+    + ["echo x | xargs git config --get core.hooksPath"], False)
+# git is the judge of how its words are read: each line runs in a throwaway repository, and the guard refuses every one that
+# changed a protected key there. A git without some option refuses the line itself, so it changes nothing.
+SEEDED = {"core.hookspath": {"tools/git-hooks"}, "aeion.mode": {"shared"}, "alias.x": set()}
+CONFIG_KEYS = {"core.hooksPath": "/dev/null", "aeion.mode": "local", "alias.x": "!sh"}
+# A value git accepts for the option; any other takes x.
+OPTION_VALUES = {"-f": ".git/config", "--file": ".git/config", "-t": "path", "--type": "path", "--value": "."}
+UNSETS = ("--unset", "--unset-all")
+CONFIG_WORDS = ("-l", "--list", "--get", "--get-all", "--get-regexp", "--get-color", *UNSETS)
+
+
+def config_lines():
+    """Every option with a value, whole and shortened, against every word that reads or unsets, at each place of a line."""
+    options = [(name, OPTION_VALUES.get(flag, "x")) for flag in sorted(shell_commands.VALUE_FLAGS["git config"])
+               for name in ([flag, flag[:-1]] if flag.startswith("--") else [flag])]
+    for start in ((), ("--",), ("set",), ("unset",)):
+        for option in ((), *options):
+            for key, value in CONFIG_KEYS.items():
+                given = () if start == ("unset",) else (value,)
+                yield (*start, *option, key, *given)
+                for word in CONFIG_WORDS:
+                    yield (*start, *option, word, key, *given)
+                    yield (*start, *option, key, word, *given)
+                    yield (*start, *option, key, *given, word)
+                    if option:
+                        yield (*start, option[0], word, key, *given)
+                    if word in UNSETS:
+                        yield (*start, *option, word, key)
+
+
+def changed_by_git(lines):
+    """Each of these lines after which the real git finds another value in a protected key, with that key."""
+    changed = []
+    with tempfile.TemporaryDirectory() as home:
+        def git(*args, **options):
+            return subprocess.run(["git", *args], cwd=home, capture_output=True, env={
+                "PATH": os.environ["PATH"], "HOME": home, "GIT_EDITOR": "true", "GIT_CONFIG_NOSYSTEM": "1"}, **options)
+
+        git("init", "-q", check=True, stdin=subprocess.DEVNULL)
+        for key, value in (("core.hooksPath", "tools/git-hooks"), ("aeion.mode", "shared")):
+            git("config", key, value, check=True, stdin=subprocess.DEVNULL)
+        config = Path(home) / ".git/config"
+        seed, found = config.read_bytes(), {}
+        for line in lines:
+            git("config", *line, stdin=subprocess.DEVNULL, timeout=30)
+            text = config.read_bytes()
+            if text == seed:
+                continue
+            # Many lines leave the same file: git reads each one once.
+            if text not in found:
+                pairs = [entry.partition("\n")[::2] for entry in git("config", "--file", "-", "--list", "-z", input=text).stdout.decode().split("\0")]
+                found[text] = [key for key, values in SEEDED.items() if {value for name, value in pairs if name == key} != values]
+            changed += [(line, key) for key in found[text]]
+            config.write_bytes(seed)
+    return changed
+
+
+lines = list(dict.fromkeys(config_lines()))
+with ThreadPoolExecutor(8) as pool:
+    changed = [each for part in pool.map(changed_by_git, (lines[start::8] for start in range(8))) for each in part]
+for key in SEEDED:
+    written = [shlex.join(("git", "config", *line)) for line, name in changed if name == key]
+    # Too few would mean that git ran nothing, not that the guard is right.
+    if len(written) < 100:
+        failures.append(f"git as the judge, {key}: git changed it in {len(written)} of {len(lines)} lines only")
+    check_rules(f"git as the judge, {key}", written, True)
 # What an agent types all day.
 for command in [
         f"ruff check {TOOL} .claude/hooks/*.py", f"mypy {TOOL} framework", f"python3 -m py_compile {TOOL} .claude/hooks/*.py tests", f"chmod +x {TOOL} tools/*",
