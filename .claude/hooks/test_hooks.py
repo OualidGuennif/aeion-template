@@ -960,23 +960,25 @@ check_rules("true reads of git config, and the value that is allowed", [f"git co
 # git is the judge of how its words are read: each line runs in a throwaway repository, and the guard refuses every one that
 # changed a protected key there. A git without some option refuses the line itself, so it changes nothing.
 SEEDED = {"core.hookspath": {"tools/git-hooks"}, "aeion.mode": {"shared"}, "alias.x": set()}
-CONFIG_KEYS = {"core.hooksPath": "/dev/null", "aeion.mode": "local", "alias.x": "!sh"}
+# The guard reads these words; before git runs, the shell drops the first and puts a value for each of the others.
+EMPTY = "$EMPTY"
+EXPANSIONS = {EMPTY: None, "$HOOKS": "/dev/null", "$MODE": "local", "$PROGRAM": "!sh"}
+CONFIG_KEYS = {"core.hooksPath": "$HOOKS", "aeion.mode": "$MODE", "alias.x": "$PROGRAM"}
 # A value git accepts for the option; any other takes x.
 OPTION_VALUES = {"-f": ".git/config", "--file": ".git/config", "-t": "path", "--type": "path", "--value": "."}
 UNSETS = ("--unset", "--unset-all")
-# The guard reads this word; the shell drops it before git runs.
-EMPTY = "$EMPTY"
-CONFIG_WORDS = ("-l", "--list", "--get", "--get-all", "--get-regexp", "--get-color", *UNSETS)
+CONFIG_WORDS =("-l", "--list", "--get", "--get-all", "--get-regexp", "--get-color", *UNSETS)
 
 
 def config_lines():
-    """Every option with a value, whole and shortened, against every word that reads or unsets, at each place of a line."""
+    """Every option with a value, whole and shortened, against every word that reads or unsets, at each place of a line, with the
+    value of the key as it is and in a variable."""
     options = [(name, OPTION_VALUES.get(flag, "x")) for flag in sorted(shell_commands.VALUE_FLAGS["git config"])
                for name in ([flag, flag[:-1]] if flag.startswith("--") else [flag])]
     for start in ((), ("--",), ("set",), ("unset",)):
         for option in ((), *options):
-            for key, value in CONFIG_KEYS.items():
-                given = () if start == ("unset",) else (value,)
+            for key, given in [(key, given) for key, variable in CONFIG_KEYS.items()
+                               for given in ([()] if start == ("unset",) else [(EXPANSIONS[variable],), (variable,)])]:
                 yield (*start, *option, key, *given)
                 for word in CONFIG_WORDS:
                     yield (*start, *option, word, key, *given)
@@ -989,9 +991,9 @@ def config_lines():
                         yield (*start, *option, word, key)
 
 
-def changed_by_git(lines):
-    """Each of these lines after which the real git finds another value in a protected key, with that key."""
-    changed = []
+def changed_by_git(calls):
+    """Each of these calls after which the real git finds another value in a protected key, with those keys."""
+    changed = {}
     with tempfile.TemporaryDirectory() as home:
         def git(*args, **options):
             return subprocess.run(["git", *args], cwd=home, capture_output=True, env={
@@ -1002,25 +1004,29 @@ def changed_by_git(lines):
             git("config", key, value, check=True, stdin=subprocess.DEVNULL)
         config = Path(home) / ".git/config"
         seed, found = config.read_bytes(), {}
-        for line in lines:
-            git("config", *(word for word in line if word != EMPTY), stdin=subprocess.DEVNULL, timeout=30)
+        for call in calls:
+            git("config", *call, stdin=subprocess.DEVNULL, timeout=30)
             text = config.read_bytes()
             if text == seed:
                 continue
-            # Many lines leave the same file: git reads each one once.
+            # Many calls leave the same file: git reads each one once.
             if text not in found:
                 pairs = [entry.partition("\n")[::2] for entry in git("config", "--file", "-", "--list", "-z", input=text).stdout.decode().split("\0")]
                 found[text] = [key for key, values in SEEDED.items() if {value for name, value in pairs if name == key} != values]
-            changed += [(line, key) for key in found[text]]
+            changed[call] = found[text]
             config.write_bytes(seed)
     return changed
 
 
-lines = list(dict.fromkeys(config_lines()))
+# What git gets for each line the guard reads. Many lines give the same call: git runs each one once.
+lines = {line: tuple(word for word in (EXPANSIONS.get(word, word) for word in line) if word is not None) for line in config_lines()}
+calls, changed = list(dict.fromkeys(lines.values())), {}
 with ThreadPoolExecutor(8) as pool:
-    changed = [each for part in pool.map(changed_by_git, (lines[start::8] for start in range(8))) for each in part]
+    for part in pool.map(changed_by_git, (calls[start::8] for start in range(8))):
+        changed |= part
 for key in SEEDED:
-    written = [" ".join(["git config", *(word if word == EMPTY else shlex.quote(word) for word in line)]) for line, name in changed if name == key]
+    written = [" ".join(["git config", *(word if word in EXPANSIONS else shlex.quote(word) for word in line)])
+               for line, call in lines.items() if key in changed.get(call, ())]
     # Too few would mean that git ran nothing, not that the guard is right.
     if len(written) < 100:
         failures.append(f"git as the judge, {key}: git changed it in {len(written)} of {len(lines)} lines only")
@@ -1032,7 +1038,7 @@ for command in [
         f"find . -name aeion-settings -exec grep -n accounts {{}} +", f"gh pr create --title x --body 'The owner runs {TOOL} accounts x'",
         f"cat > notes.md <<'EOF'\n{TOOL} accounts x\nEOF", f"{TOOL} sign-off \"$SESSION\" --run --json", f"python3 -B {TOOL} --help | head -5", f"{TOOL} --root . skills",
         "git config branch.$B.remote origin", "git -c \"http.$URL.extraHeader=x\" fetch", "git config --remove-section \"branch.$B\"", "git config --file \"$F\" user.name x",
-        "git config --get \"$KEY\"", "git config get \"$KEY\"", "git config user.name \"$NAME\"", "git config user.name edit", "git config --list --show-origin",
+        "git config --file \"$F\" --get \"$KEY\"", "git config --file \"$F\" user.email \"$E\"", "git config --get \"$KEY\"", "git config get \"$KEY\"", "git config user.name \"$NAME\"", "git config user.name edit", "git config --list --show-origin",
         "git -c \"user.name=$NAME\" commit -m x", "env -u GIT_CONFIG_KEY_0 git status", "unset GIT_CONFIG_KEY_0", "sudo grep -rn GIT_CONFIG_KEY_0 tools",
         "GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=user.name GIT_CONFIG_VALUE_0=$N git commit -m x", "GIT_CONFIG_GLOBAL=/dev/null git status",
         "git commit -m 'git config --edit and GIT_CONFIG_KEY_0=$G are refused'", "echo 'git config --edit' | tee notes.md", "git log --grep='config --edit'",

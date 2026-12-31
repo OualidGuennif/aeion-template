@@ -424,7 +424,9 @@ def config_refusal(args):
         return MODE_REASON
     if moves and any(a.lower() == "core" for a in named):
         return HOOKS_REASON
-    if reads:
+    # The shell may drop a variable after an option: the option then takes the next word, and what looks like a read or an unset may write.
+    unsure = any(a[:1] == "-" and b[:1] in ("$", "`") for a, b in zip(args, args[1:]))
+    if reads and not unsure:
         return None
     keys = [i for i, a in enumerate(named) if a.lower() == "core.hookspath"]
     if keys:
@@ -436,7 +438,7 @@ def config_refusal(args):
     if modes and (hidden or unsets or named[modes[0] + 1:]):
         return MODE_REASON
     programs = [i for i, a in enumerate(named) if PROGRAM_KEY.fullmatch(a.lower())]
-    if programs and (hidden or not unsets):
+    if programs and (hidden or unsure or not unsets):
         values = named[programs[0] + 1:]
         if values and values[0] not in SAFE_PROGRAM:
             return PROGRAM_REASON.format(named[programs[0]])
