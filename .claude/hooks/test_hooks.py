@@ -1390,8 +1390,7 @@ with tempfile.TemporaryDirectory() as intake_dir:
 
 # The real bash judges the intake guard, in both directions: it runs lines generated from these parts, in folders where the
 # same name is small here and large there, and what it prints decides. No `|&`: the bash 3.2 of macOS does not know it.
-# Left out, two known limits: a cat that stands before a cd in a loop (`for i in 1 2; do cat f; cd sub; done`), and the
-# command glued to `function f {`, which the guard does not see.
+# Left out, a known limit: a cat that stands before a cd in a loop (`for i in 1 2; do cat f; cd sub; done`).
 MOVES = (":", "cd sub", "cd ./sub", "cd ..", "cd link", "cd link/..", "cd none", "pushd sub", "cd sub; cd ..", "(cd sub)", "cd $D", "cd -")
 SEPARATORS = ("; ", " && ", " || ", "\n", " | ", " & ")
 CATS = ("cat big", "cat f", "cat ../f", "cat $B", "cat < big", "cat big 2>/dev/null", "cat big 2>&1")
