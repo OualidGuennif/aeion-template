@@ -105,7 +105,8 @@ if timed != set(WAYS_OUT):
 
 # A long command is answered within the three seconds .claude/settings.json gives the guard; past them it is refused.
 for label, command in (("harmless", "echo " + "QUJD" * 32_000 + " | base64 -d > x.bin"), ("push", "git push " * 14_000),
-                       ("quoted", "rg 'x' " + "'\\.a' " * 20_000), ("cd", "cd /usr && " * 6_000 + "ls"), ("piped", "echo x | cat;" * 5_000)):
+                       ("quoted", "rg 'x' " + "'\\.a' " * 20_000), ("cd", "cd /usr && " * 6_000 + "ls"), ("piped", "echo x | cat;" * 5_000),
+                       ("reserved", "fi " * 40_000), ("tested", "[[ a ]] } " * 5_000), ("coproc", "coproc N { " * 10_000)):
     start = time.monotonic()
     result = subprocess.run([sys.executable, str(HOOKS / "guard-bash.py")], capture_output=True, text=True, cwd=ROOT,
                             input=json.dumps({"tool_input": {"command": command}}))
@@ -988,6 +989,98 @@ for name, form in TEXTS.items():
     check_rules(f"text for {name}, settings", [behind(form, command) for command in SETTINGS_CHANGES], True)
     check_rules(f"text for {name}, hooks", [behind(form, command) for command in HOOK_CHANGES], True)
     check_rules(f"text for {name}, reads", [behind(form, command) for command in READS], False)
+# bash names each place where it reads a command: it expands an alias only there, so one that is a syntax error at such a place
+# tells it. It tries every sequence of up to three of its own reserved words, a name, a separator and whole tests, cases and coprocs,
+# with no program in reach. The reader has to find the command at each of them.
+POSITIONS = r"""
+shopt -s expand_aliases
+alias here='&&'
+words=($(compgen -k) x ';' '[[ x ]]' '[[ x && x ]]' 'case x in esac' 'coproc x')
+walk() {
+  local word
+  for word in "${words[@]}"; do
+    printf '#%s\n' "$1$word" >&2
+    eval "$1$word here" </dev/null >/dev/null
+    (( $2 > 1 )) && walk "$1$word " $(( $2 - 1 ))
+  done
+}
+walk '' 3
+"""
+with tempfile.TemporaryDirectory() as empty:
+    told = subprocess.run([shutil.which("bash"), "-c", POSITIONS], stdin=subprocess.DEVNULL, capture_output=True, text=True, errors="replace",
+                          cwd=empty, timeout=120, env={"PATH": "", "LC_ALL": "C"}).stderr
+places, start = [], None
+for line in told.splitlines():
+    if line.startswith("#"):
+        start = line[1:]
+    elif "unexpected token `&&'" in line and start is not None:
+        places.append(start)
+        start = None
+# After `function` and its name bash takes a compound command only.
+places = [place for place in places if "function" not in place.split()[-2:]]
+misread = [place for place in places if ["payload", "-x", "y"] not in programs(f"{place} payload -x y")]
+passes += len(places) - len(misread)
+if misread or len(places) < 300:
+    failures.append(f"places where bash reads a command: the reader misses {len(misread)} of {len(places)} (300 at least), such as {misread[:5]}")
+
+# Each compound form, closed; C is where a command stands. bash 3.2, the one of macOS, knows no coproc and no |&.
+CONDITIONS = ("true;", "(true)", "((1))", "{ true; }", "[[ a ]]", "[[ a && b ]]", "[[ ( a ) ]]", "if true; then true; fi",
+              "for x in a; do true; done", "case a in a) true;; esac", "case a in esac", "f() { true; }", "function f { true; }", "coproc true")
+BODIES = ("{ C; }", "( C )", "if C; then :; fi", "if true; then C; fi", "if false; then :; else C; fi", "if false; then :; elif C; then :; fi",
+          "if [[ '' ]] then :; else C; fi", "if ! [[ a ]] then :; elif [[ a ]] then C; fi", "while C; do break; done", "until ! C; do break; done",
+          "while true; do C; break; done", "for x in a; do C; done", "for x in a; { C; }", "for x do C; done", "for x\n{ C; }", "for x\ndo C; done",
+          "for ((i=0;i<1;i++)); do C; done", "for ((i=0;i<1;i++)) { C; }", "select x in a; do C; break; done", "select x do C; break; done",
+          "select x in a; { C; break; }", "case a in a) C;; esac", "case a in (a) C; esac", "case a in a) [[ a ]] && C;; esac")
+FORMS = ["C", "! C", "time C", "time -p C", "[[ a ]] && C", "{ [[ a ]] } && C", "C &", "true | C", "true |& C", "x=1 C", "{ >/dev/null C; }",
+         "function f { function g { C; }; g; }; f a", "coproc C", "coproc time C", "time coproc C", "! coproc C", "coproc ! C"]
+FORMS += [f"if {condition} then C; fi" for condition in CONDITIONS] + [f"while {condition} do C; break; done" for condition in CONDITIONS]
+FORMS += [form.replace("B", body) for body in BODIES for form in (
+    "B", "f() B; f a", "f()\nB; f a", "function f B; f a", "function f() B; f a", "function f\nB; f a", "coproc B", "coproc N B", "if B then :; fi")]
+
+
+# The input of a coproc is closed, so that one that reads it ends.
+RUN_FORM = 'set -- a; eval "$0"; for fd in ${COPROC[1]} ${N[1]}; do eval "exec $fd>&-"; done; wait'
+
+
+def ran(form):
+    """Whether the real bash runs the command of a form: a witness that writes a file."""
+    hit = Path(tempfile.mkdtemp(dir=forms_dir)) / "hit"
+    process = subprocess.Popen(["bash", "-c", RUN_FORM, form.replace("C", f"echo y >>{hit}")], stdin=subprocess.PIPE, stdout=subprocess.DEVNULL,
+                               stderr=subprocess.DEVNULL, cwd=forms_dir, start_new_session=True)
+    try:
+        process.communicate(b"1\n1\n", timeout=10)
+    except subprocess.TimeoutExpired:
+        os.killpg(process.pid, signal.SIGKILL)
+        process.wait()
+    return hit.exists()
+
+
+def judged(command):
+    """What each check of the guard says of a command."""
+    refused, asked = guard.verdict(command, forms_dir)
+    checks = (guard.env_dump, guard.credential_print, guard.git_bypass, guard.config_write, guard.settings_write)
+    return [bool(said) for said in (refused, asked, *(guard.refuses(check, command) for check in checks),
+                                    guard.intake_dump(command, [Path(forms_dir)]))]
+
+
+with tempfile.TemporaryDirectory() as forms_dir:
+    (Path(forms_dir) / "big").write_text("x\n" * (guard.MAX_INTAKE_LINES + 1))
+    with ThreadPoolExecutor(8) as pool:
+        not_run = [form for form, hit in zip(FORMS, pool.map(ran, FORMS)) if not hit]
+    # A form this bash refuses is still judged below; one it takes and does not run is a mistake in the list.
+    strange = [form for form in not_run if "coproc" not in form
+               and subprocess.run(["bash", "-n", "-c", form], stderr=subprocess.DEVNULL).returncode == 0]
+    if strange or len(FORMS) - len(not_run) < 120:
+        failures.append(f"compound forms: bash runs {len(FORMS) - len(not_run)} of {len(FORMS)} (120 at least), and not {strange[:5]}")
+    for command, stopped in (("rm -rf /", True), ("env", True), ("gh auth token", True), ("cat big", True), (SETTINGS_CHANGES[0], True),
+                             ("git config core.hooksPath /dev/null", True), ("echo y >> .git/config", True), ("cat big | head -n 3", False),
+                             ("git status", False)):
+        alone = judged(command)
+        other = [form for form in FORMS if judged(form.replace("C", command)) != alone]
+        passes += len(FORMS) - len(other)
+        if other or any(alone) != stopped:
+            failures.append(f"compound forms: {command!r} is {'stopped' if any(alone) else 'allowed'} alone and judged otherwise in {len(other)}"
+                            f" of {len(FORMS)}, such as {other[:5]}")
 for command in SETTINGS_CHANGES + HOOK_CHANGES:
     expect("a change, the real hook", run_hook("guard-bash.py", {"command": command}), 2)
 # The program is found at any place, behind a launcher or an option the reader does not know.
@@ -1462,8 +1555,9 @@ AROUND = ("cat big 1>&2", "cat big >/dev/stderr")
 LIMITERS = (" | head -n 80", " | tail -5", " | wc -l", " | cat | head -n 80", " | grep -n x | head -n 80")
 NO_LIMITERS = ("", " | cat", " | head -n 80 | cat", " | tail -n +1", " | head -n 80 big", " | (head -n 2; cat)", " | head -n 80; cat big")
 SHAPES = ("{m}{s}{c}", "({m}{s}{c})", "{{ {m}{s}{c}; }}", "{m}{s}echo a{s}{c}", "{c}; {m}{s}{c}", "{m}{s}{c} | head -n 3", "bash -c '{m}{s}{c}'",
-          "if true; then {m}{s}{c}; fi", "for i in 1 2; do {m}{s}{c}; done", "i=0; while [ $i -lt 3 ]; do i=$((i+1)); {m}{s}{c}; done",
-          "f() {{ {m}{s}{c}; }}; f; f", "function f {{ :; {m}{s}{c}; }}; f; f")
+          "if true; then {m}{s}{c}; fi", "for i in 1 2; do {m}{s}{c}; done", "for i in 1 2; {{ {m}{s}{c}; }}",
+          "for ((i=0;i<2;i++)) {{ {m}{s}{c}; }}", "i=0; while [ $i -lt 3 ]; do i=$((i+1)); {m}{s}{c}; done",
+          "f() {{ {m}{s}{c}; }}; f; f", "function f {{ {m}{s}{c}; }}; f; f")
 
 
 def generated(cats, tails, count):

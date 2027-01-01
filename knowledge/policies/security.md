@@ -130,6 +130,8 @@ Requirements for a change, not claims about what production already satisfies.
   the same protected-write check as `.git/config`. Showing the settings and active skills stays allowed. The tool itself saves a
   change only when its standard input is a terminal, which an agent's command has not: the owner runs it in their own
   terminal (over ssh, `ssh -t`), and no option or variable turns that off.
+- A command is judged the same in every compound form of bash. `test_hooks.py` takes the places where a command may stand from
+  bash itself, and runs each form in it.
 - For the settings tool and for the Git rules below, the guard finds the program at any place of a command: behind the launchers
   and options it knows (`LAUNCHERS` and `VALUE_FLAGS` in `shell_commands.py`, `sudo`, `watch`, `flock`, `docker run`, ...), behind
   those it does not, and in a text the line itself hands to a shell (`-c`, `eval`, `trap`, `<<<`, an `echo` piped to `sh`). A
