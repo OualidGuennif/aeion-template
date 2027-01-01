@@ -20,6 +20,16 @@ check tools/knowledge/knowledge-check
 check tools/knowledge/doc-links
 # Caps on what makes the repository expensive for agents.
 check tools/repo-health/repo-health
+# A secret, before it enters the history: only where gitleaks is installed, CI looks for it everywhere.
+if command -v gitleaks >/dev/null; then
+    check gitleaks protect --staged --redact --no-banner
+fi
+# Code that changed without its doc, which a pull request refuses. Only told: a commit of work in progress may come first.
+base="$(git merge-base HEAD origin/HEAD 2>/dev/null)" || base=""
+if [[ -n "$base" ]] && ! late="$(tools/knowledge/doc-links --diff "$base" --worktree 2>&1)"; then
+    echo "pre-commit: before you push, update these docs (the commit goes on):"
+    grep "^RULE L3" <<<"$late" | tail -20
+fi
 # Add your project's fast checks here (formatter, linter).
 if [[ $status -ne 0 ]]; then
     echo "pre-commit: commit refused. Fix the findings above; never bypass with --no-verify."

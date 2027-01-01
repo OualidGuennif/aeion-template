@@ -24,7 +24,7 @@ from secret_names import brace_variants, shell_pattern
 from shell_commands import (GIT_VALUE_FLAGS, HEREDOC, INTERPRETER, QUOTED_GLOB, REDIRECT_CHARS, SEPARATOR_CHARS, TEXT_PROGRAMS,
                             VALUE_FLAGS, base_name, calls, directories, docker_subcommand, fed_commands, group_variants, program,
                             shell_words, simple_commands, skip_options, takes_next, tokens_of, with_defaults, without_inert_heredocs,
-                            without_written_text)
+                            without_written_text, may_vanish)
 
 MAX_INTAKE_BYTES, MAX_INTAKE_LINES = 65536, 400
 MAX_COMMAND = 150_000
@@ -246,11 +246,12 @@ def credential_print(command):
 HOOKS_PATH = "tools/git-hooks"
 # Config keys whose value git runs as a program or command line; once set, later git commands run it out of
 # this guard's sight. Keys are matched case folded, as git reads them.
-PROGRAM_KEY = re.compile(r"core\.(fsmonitor|sshcommand|pager|editor|askpass|gitproxy|alternaterefscommand)|alias\..+"
-                         r"|credential\.(.+\.)?helper|diff\.external|(diff|difftool|mergetool)\..+\.(textconv|command|cmd)"
-                         r"|filter\..+\.(clean|smudge|process)|merge\..+\.driver|gpg\.(.+\.)?program|sequence\.editor"
-                         r"|pager\..+|include\.path|includeif\..+\.path|remote\..+\.(uploadpack|receivepack)"
-                         r"|uploadpack\.packobjectshook|protocol\.(.+\.)?allow")
+PROGRAM_KEYS = {"core": r"fsmonitor|sshcommand|pager|editor|askpass|gitproxy|alternaterefscommand", "alias": r".+", "credential": r"(.+\.)?helper",
+                "diff": r"external|.+\.(textconv|command|cmd)", "difftool": r".+\.(textconv|command|cmd)", "mergetool": r".+\.(textconv|command|cmd)",
+                "filter": r".+\.(clean|smudge|process)", "merge": r".+\.driver", "gpg": r"(.+\.)?program", "sequence": r"editor", "pager": r".+",
+                "include": r"path", "includeif": r".+\.path", "remote": r".+\.(uploadpack|receivepack)", "uploadpack": r"packobjectshook",
+                "protocol": r"(.+\.)?allow"}
+PROGRAM_KEY = re.compile("|".join(rf"{section}\.({key})" for section, key in PROGRAM_KEYS.items()))
 # Values that run nothing of note: a pager or editor that only prints or exits.
 SAFE_PROGRAM = {"", "cat", "true", "false", ":", "less"}
 PROGRAM_REASON = "{} names a program git runs later, out of this guard's sight; the user sets it."
@@ -332,7 +333,12 @@ def injected_config(given, words):
 
 
 def git_refusal(words):
-    """The reason one git call, from its `git` on, is refused, or None."""
+    """The reason one git call, from its `git` on, is refused, or None. A word that vanishes moves the next ones: both readings count."""
+    kept = [word for word in words if not may_vanish(word)]
+    return refused_as_read(words) or (refused_as_read(kept) if len(kept) < len(words) else None)
+
+
+def refused_as_read(words):
     rest = list(words[1:])
     while rest and rest[0].startswith("-"):
         flag = rest.pop(0)
@@ -348,8 +354,7 @@ def git_refusal(words):
         if PROGRAM_KEY.fullmatch(key.lower()) and (flag.startswith("--config-env") or setting not in SAFE_PROGRAM):
             return PROGRAM_REASON.format(key)
     sub, args = (rest[0], rest[1:]) if rest else (None, [])
-    # Outside quotes the shell drops a word it expands to nothing, and an option then takes the next one: both readings count.
-    if sub == "config" and (reason := config_refusal(args) or config_refusal([a for a in args if a[:1] not in ("$", "`")])):
+    if sub == "config" and (reason := config_refusal(args)):
         return reason
     value_next = False
     for arg in args:
@@ -425,8 +430,13 @@ def config_refusal(args):
         return MODE_REASON
     if moves and any(a.lower() == "core" for a in named):
         return HOOKS_REASON
+    # A section that takes the name of one of these brings its own values there. Two of the same kind (branch.a, remote.a) keep theirs.
+    if moves and len(named) > 1:
+        old, new = (a.lower().partition(".") for a in named[-2:])
+        if new[0] in PROGRAM_KEYS and not (old[0] == new[0] and old[2] and new[2]):
+            return PROGRAM_REASON.format(named[-1])
     # The shell may drop a variable after an option: the option then takes the next word, and what looks like a read or an unset may write.
-    unsure = any(a[:1] == "-" and b[:1] in ("$", "`") for a, b in zip(args, args[1:]))
+    unsure = any(a[:1] == "-" and may_vanish(b) for a, b in zip(args, args[1:]))
     if reads and not unsure:
         return None
     keys = [i for i, a in enumerate(named) if a.lower() == "core.hookspath"]
@@ -509,18 +519,28 @@ def names_settings_tool(word):
     return any(name.strip("*?") and fnmatch.fnmatchcase("aeion-settings", shell_pattern(name)) for name in names)
 
 
+def names_option(word, option):
+    """Whether a word is this long option of the settings tool, whole or shortened, with or without =value."""
+    name = word.split("=", 1)[0]
+    return len(name) > 2 and option.startswith(name)
+
+
 def changes_settings(args, fed):
     """Whether the settings tool, given these words, may change a setting. Its first word says so: one the shell still has to
     expand may be any word, and so may what xargs or parallel feeds it. A shortened --root is skipped like the whole one."""
     args = list(args)
-    while args and len(args[0]) > 1 and "--root".startswith(args[0].split("=", 1)[0]):
-        args = args[1 if args[0] == "--" or "=" in args[0] else 2:]
+    while args and (args[0] == "--" or names_option(args[0], "--root")):
+        taken = 1 if args[0] == "--" or "=" in args[0] else 2
+        # What the shell makes of this value may be no word, or several: then the next words are not the ones read here.
+        if EXPANDED.search(" ".join(args[:taken])):
+            return True
+        args = args[taken:]
     if not args or args[0] in SETTINGS_READS:
         return fed and not args
-    if fed and not args[0].startswith("-") or re.search(r"[$`]|\{\}", args[0]):
+    if fed and not args[0].startswith("-") or may_vanish(args[0]) or re.search(r"[$`]|\{\}", args[0]):
         return True
     names = [form.split("=", 1)[0] for form in path_forms(args[0])]
-    return any(len(name) > 2 and "--profile".startswith(name) or fnmatch.fnmatchcase(write, shell_pattern(name))
+    return any(names_option(name, "--profile") or fnmatch.fnmatchcase(write, shell_pattern(name))
                for name in names for write in SETTINGS_WRITES)
 
 

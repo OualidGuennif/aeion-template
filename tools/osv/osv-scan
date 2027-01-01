@@ -47,6 +47,10 @@ SCANNED = {lock for locks in MANIFESTS.values() for lock in locks} | {
     "deno.lock", "go.mod", "pom.xml", "conan.lock", "renv.lock", "stack.yaml.lock", "cabal.project.freeze"}
 # The scanner does not read the .lock ones; the scan then names them.
 REQUIREMENTS = re.compile(r"(?:.*/)?(?:[^/]*requirements[^/]*|requirements/[^/]+)\.(?:txt|lock)")
+# The one form of a requirement that says which version was scanned, with its extras and its marker.
+PINNED = re.compile(r"[A-Za-z0-9][\w.-]*\s*(?:\[[\w\s,.-]*\])?\s*==\s*[\w.!+-]+\s*(?:;.*)?")
+# The options of a requirements file that name a package or another file; the others name none.
+NAMES = re.compile(r"(-e|--editable|-r|--requirement)(?:[\s=]+|(?<=-[er]))(.+)")
 # These files also exist without a dependency; they count only when this text is in them.
 DECLARES = {"go.mod": re.compile(r"^\s*require\b", re.M), "pom.xml": re.compile(r"<dependency>")}
 EXIT = {
@@ -126,6 +130,26 @@ def inventory(tree, paths):
         raise Refusal("git tracks no dependency file, so there is nothing to scan")
     # A workspace may ask for its sibling by a plain version, like a package of the registry; no lockfile lists it.
     return scanned, {path: (locks, packages - local) for path, (locks, packages) in manifests.items()}
+
+
+def unpinned(tree, scanned):
+    """Each line of a requirements file that does not fix what is installed: the scanner drops it, or picks a version."""
+    problems = []
+    for path in filter(REQUIREMENTS.fullmatch, scanned):
+        first, line = 1, ""
+        for number, part in enumerate((tree / path).read_text(encoding="utf-8", errors="replace").splitlines(), 1):
+            line += part.removesuffix("\\")
+            if part.endswith("\\"):
+                continue
+            # What is left is the requirement alone: no comment, and no hash or other option behind it.
+            words = re.split(r"(?:^|\s)#|\s--", line)[0].strip()
+            named = NAMES.fullmatch(words)
+            included = named and "r" in named[1] and os.path.normpath(Path(path).parent / named[2].strip()) in scanned
+            if words and not (included or PINNED.fullmatch(words) or words.startswith("-") and not named):
+                problems.append(f"{path}:{first}: no exact version, so nothing was checked; pin it with ==, or name a "
+                                "requirements file that git tracks")
+            first, line = number + 1, ""
+    return problems
 
 
 def exceptions(tree, paths, today):
@@ -208,11 +232,6 @@ def judge(code, text, errors, tree, scanned, manifests, entries, before=frozense
     # Every file the scanner must read gave it a package.
     problems += [f"{path}: the scanner read no package in it; commit the same dependencies in a file it reads "
                  "(knowledge/policies/security.md, Scans and reviews)" for path in scanned if not packages.get(path)]
-
-    # A line without an exact version gives a package that the scanner did not look up.
-    problems += [f"{path}: {item['package']['name']} has no exact version, so nothing was checked; pin it with =="
-                 for path, items in packages.items() if REQUIREMENTS.fullmatch(path)
-                 for item in items if not item["package"].get("version")]
 
     # Every manifest has a lockfile, beside it or above it, that holds the packages it names.
     for manifest, (locks, needed) in manifests.items():
@@ -304,6 +323,7 @@ def scan(root, binary, today, start=None):
         before = vulnerable_at(root, binary, start) if start and result.returncode == 1 else frozenset()
         problems, counts, unused, older = judge(result.returncode, result.stdout, os.fsdecode(result.stderr), tree,
                                                 scanned, manifests, entries, before)
+        problems += unpinned(tree, scanned)
     for path, count in sorted(counts.items()):
         print(f"scanned {path}: packages: {count}")
     for path, package, flaw, severity in older:
@@ -335,6 +355,8 @@ SELF_TEST = (
      ["web/bun.lock: the scanner read no package"]),
     ("a package with a known vulnerability", {"requirements.txt": "pyyaml==5.3\n"},
      ["osv-scanner exit 1:", "requirements.txt: pyyaml 5.3", "GHSA-6757-jp84-gxfx"]),
+    ("a requirement without an exact version beside a good one", {"requirements.txt": CLEAN + "pyyaml>5.0\n"},
+     ["requirements.txt:2: no exact version"]),
     ("a clean lockfile", {"requirements.txt": CLEAN}, []),
     ("an advisory accepted for the one file that has it", ACCEPTED, []),
     ("the same package in a second file", ACCEPTED | {"app/requirements.txt": "confire==0.2.0\n"},

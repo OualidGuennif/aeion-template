@@ -35,6 +35,7 @@ run env AEION_PROFILE=factory python3 .claude/hooks/test_hooks.py
 run env AEION_PROFILE=factory python3 .claude/hooks/test_command_effects.py
 run python3 .claude/hooks/test_token_feedback.py
 run python3 tools/repo-health/tests/test_repo_health.py
+run python3 tools/git-hooks/tests/test_pre_commit.py
 run python3 tools/git-hooks/tests/test_pre_push.py
 run python3 tools/git-hooks/tests/test_host_hooks.py
 run python3 tools/git-hooks/tests/test_machine_hooks.py

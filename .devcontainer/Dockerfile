@@ -10,9 +10,13 @@ COPY --from=node /usr/local/bin/node /usr/local/bin/node
 COPY --from=node /usr/local/lib/node_modules/npm /usr/local/lib/node_modules/npm
 # The agents, as npm packages. Another choice: docker compose build --build-arg AGENTS="…"
 ARG AGENTS="@anthropic-ai/claude-code@2.1.346 @openai/codex@0.177.3 @earendil-works/pi-coding-agent@1.10.0"
+# Nothing published after this day is installed, the packages the agents ask for included. Two weeks old or more when you change it.
+ARG BEFORE=2026-12-18
 RUN ln -s ../lib/node_modules/npm/bin/npm-cli.js /usr/local/bin/npm \
     && ln -s ../lib/node_modules/npm/bin/npx-cli.js /usr/local/bin/npx \
-    && npm install --global --no-fund --no-audit --no-update-notifier $AGENTS \
+    && npm install --global --ignore-scripts --before="$BEFORE" --no-fund --no-audit --no-update-notifier $AGENTS \
+# The one install script that runs: it puts Claude Code's program for this machine in its place.
+    && claude="$(npm root --global)/@anthropic-ai/claude-code/install.cjs" && { [ ! -f "$claude" ] || node "$claude"; } \
     && npm cache clean --force
 # On Linux, files you share keep your user number: --build-arg UID=$(id -u)
 ARG UID=1000

@@ -234,6 +234,12 @@ def split_once(text):
     return tuple(out), whole
 
 
+def may_vanish(word):
+    """Whether the program may never get this word: a variable or a command may give nothing, and the {fd} of {fd}> is a word
+    to dash and none to bash. Quotes are gone here, so a quoted one counts too."""
+    return word[:1] in ("$", "`") or re.fullmatch(r"\{\w+(\[\w*\])?\}", word) is not None
+
+
 class Command(NamedTuple):
     """One simple command of a line, and what links it to the others."""
     words: list
@@ -302,29 +308,41 @@ FIND_WORD = re.compile(r"(?<=\s)\\([();])(?=\s|$)")
 FIND_MARK = {chr(0xE080 + ord(char)): char for char in "();"}
 
 
+# The 2 of 2> is no word; the 5 of `head -n 5 < x` is one, and so is all that stands in quotes.
+REDIRECT_FROM = re.compile(r"""('[^']*'|"(?:\\.|[^"\\])*"|\\.)|(?<![^\s;&|()<>])\d+(?=[<>])""", re.S)
+
+
 @functools.lru_cache(maxsize=None)
 def fed_commands(command):
     """Each simple command of a line; those of a $( ) stand before the command that uses their value."""
     text = FIND_WORD.sub(lambda found: chr(0xE080 + ord(found[1])), command.replace("\\\n", " "))
-    found, now, operator, outer = [], opened(), "", []
-    numbered = re.search(r"\d[<>]", text)
-    for w in tokens_of(without_inert_heredocs(text)):
+    found, now, operator, outer, groups = [], opened(), "", [], []
+    for w in tokens_of(REDIRECT_FROM.sub(lambda found: found[1] or "", without_inert_heredocs(text))):
         if w in FIND_MARK:
             now.words.append(FIND_MARK[w])
             continue
         chars = set(w)
         # $( ... ) is a command of its own; its value stands in the outer command.
-        if w == "(" and now.words and now.words[-1].endswith("$") and not operator:
+        if w[:1] == "(" and now.words and now.words[-1].endswith("$") and not operator:
             now.words[-1] += "(...)"
             outer.append((now, len(found)))
-            now = opened(nested=True)
-            continue
+            groups.append(0)
+            now, w = opened(nested=True), w[1:]
+            if not w:
+                continue
+            chars = set(w)
         if outer and w[:1] == ")" and chars <= SEPARATOR_CHARS | REDIRECT_CHARS:
             while w[:1] == ")" and outer:
                 found.append(now)
+                w = w[1:]
+                # It closes a ( ) that stands inside, as in $((1)), or the $( ) itself.
+                if groups[-1]:
+                    groups[-1] -= 1
+                    now = opened(before=")", nested=now.nested)
+                    continue
+                groups.pop()
                 now, start = outer.pop()
                 now.inner.append((start, len(found)))
-                w = w[1:]
             if not w:
                 continue
             chars = set(w)
@@ -333,13 +351,12 @@ def fed_commands(command):
             now.files.append((operator, w))
             operator = ""
         elif w and chars <= SEPARATOR_CHARS | REDIRECT_CHARS and chars & SEPARATOR_CHARS - {"&"}:
+            if outer:
+                groups[-1] += w.count("(")
             found.append(now._replace(reads=now.reads or "<" in w))
             now, operator = opened(piped=w.rstrip("\n") in ("|", "|&"), before=w, nested=now.nested), ""
         elif w and chars <= REDIRECT_CHARS and chars & {"<", ">"}:
             now, operator = now._replace(reads=now.reads or "<" in w), w
-            # The 2 of 2> is no word; the 5 of `head -n 5 < x` is one.
-            if numbered and now.words and now.words[-1].isdigit():
-                now.words.pop()
         elif w and chars <= {"&"}:
             found.append(now)
             now = opened(before=w, nested=now.nested)

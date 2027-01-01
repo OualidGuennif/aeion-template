@@ -1,7 +1,7 @@
 # A shell with Git, Python, Node, Claude Code, Codex and Pi, on this project only. From the project's folder:
 #   docker compose --project-directory . -f .devcontainer/compose.yaml run --rm dev
 # The container sees this folder and nothing else of your machine. Sign-ins, sessions and what you trusted stay in the volume
-# `agent-home`, one for each project: an agent never reads another project's.
+# `agent-home`, one for each name of folder: two projects whose folders have the same name share it.
 services:
   dev:
     build: .devcontainer

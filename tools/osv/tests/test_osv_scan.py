@@ -185,9 +185,19 @@ class Judge(Fixture):
         self.assertEqual(([], ["GHSA-old"]), (problems, [entry["id"] for entry in unused]))
 
     def test_a_requirements_line_without_a_version_is_named(self):
-        read = {"requirements.txt": ["pyyaml"]}
-        self.assertEqual([], self.judge(0, read, scanned=read))
-        self.assertIn("requirements.txt: pyyaml has no exact version", self.judge(0, read, scanned=read, version="")[0])
+        good = ("six==1.17.0", "a.b_c[x, y] == 1!2.0.post1+cu124 ; python_version < '3.15'  # why", "", "# a word", "--index-url https://x.test/simple",
+                "-c limits.txt", "six==1.17.0 \\\n    --hash=sha256:aa \\\n    --hash=sha256:bb", "-r base-requirements.txt", "--requirement=base-requirements.txt")
+        bad = ("pyyaml", "pyyaml>5.0", "pyyaml>=5.1", "pyyaml<5.4", "pyyaml!=6.0", "pyyaml~=6.0", "pyyaml==5.*", "pyyaml===6.0", "pyyaml==6.0,>5", "pyyaml==6.0 six==1.17.0",
+               "pyyaml @ git+https://x.test/y", "git+https://x.test/y", "https://x.test/y.whl", "./local", "-e .", "-e.", "--editable=.", "-r absent.txt", "-rabsent.txt",
+               "-r ../app/other.txt", "pyyaml==${V}", "pyyaml \\\n    --hash=sha256:aa", "pyyaml \\\n  ==6.0 \\\n  ,>5")
+        paths = self.write({"app/requirements.txt": "\n".join(good), "app/base-requirements.txt": "six==1.17.0", "uv.lock": "nothing of it is read here"})
+        self.assertEqual([], osv.unpinned(self.tree, paths))
+        for line in bad:
+            with self.subTest(line=line):
+                self.write({"app/requirements.txt": f"six==1.17.0 \\\n  --hash=sha256:aa\n{line}\nsix==1.17.0\n"})
+                problems = osv.unpinned(self.tree, paths)
+                self.assertEqual(1, len(problems), problems)
+                self.assertTrue(problems[0].startswith("app/requirements.txt:3: no exact version"), problems)
         # A lockfile may hold the project itself, which has none.
         self.assertEqual([], self.judge(0, {"uv.lock": ["mine"]}, scanned=("uv.lock",), version=""))
 
@@ -320,12 +330,16 @@ sys.exit(1)
 
     def test_only_what_the_change_adds_is_refused(self):
         # Another package, another vulnerability of the same package, and the same one in another file.
-        for added in ({"requirements.txt": "old==1 new==1"}, {"requirements.txt": "old==1 old==2"}, {"app/requirements.txt": "old==1"}):
+        for added in ({"requirements.txt": "old==1\nnew==1"}, {"requirements.txt": "old==1\nold==2"}, {"app/requirements.txt": "old==1"}):
             with self.subTest(added=added):
                 self.setUp()
                 refused, _ = self.change({"requirements.txt": "old==1"}, added)
                 self.assertIn("a known vulnerability, named below", refused)
                 self.assertEqual(1, refused.count("GHSA-"))
+
+    def test_a_line_without_a_version_stops_the_scan(self):
+        refused, _ = self.change({"requirements.txt": "old==1"}, {"requirements.txt": "old==1\nnew>=1"})
+        self.assertIn("requirements.txt:2: no exact version", refused)
 
     def test_a_start_that_was_not_read_whole_excuses_nothing(self):
         refused, _ = self.change({"requirements.txt": "old==1 broken==1"}, {"requirements.txt": "old==1"})
