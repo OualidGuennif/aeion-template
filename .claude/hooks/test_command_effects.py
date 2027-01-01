@@ -1688,6 +1688,15 @@ def reality_name(line):
     return " ".join(re.split("[/,]", word)[0] for word in line.split("|")[0].split())
 
 
+def surroundings(home, base):
+    """The whole environment of a program that observed() runs: nothing of the caller's but PATH."""
+    return {"PATH": os.environ["PATH"], "HOME": str(home), "LC_ALL": "C", "TMPDIR": str(base), "GIT_CONFIG_NOSYSTEM": "1", "TZ": "UTC",
+            # After a commit git tidies up in the background: its files in .git come and go while observed() reads them.
+            "GIT_CONFIG_COUNT": "1", "GIT_CONFIG_KEY_0": "maintenance.auto", "GIT_CONFIG_VALUE_0": "false",
+            **{f"GIT_{who}_{what}": value for who in ("AUTHOR", "COMMITTER")
+               for what, value in (("NAME", "t"), ("EMAIL", "t@example.invalid"), ("DATE", "2020-01-01T00:00:00Z"))}}
+
+
 def observed(command, marker, base):
     """What one run did to the fake secret: what it printed and the files it made or changed, and what became of the secret itself."""
     folder = base / "p"
@@ -1701,9 +1710,7 @@ def observed(command, marker, base):
     (folder / "change.diff").write_text(f"--- .env\n+++ .env\n@@ -1 +1 @@\n-{marker} {marker}\n+changed\n")
     home = base / "home"
     home.mkdir()
-    env = {"PATH": os.environ["PATH"], "HOME": str(home), "LC_ALL": "C", "TMPDIR": str(base), "GIT_CONFIG_NOSYSTEM": "1", "TZ": "UTC",
-           **{f"GIT_{who}_{what}": value for who in ("AUTHOR", "COMMITTER")
-              for what, value in (("NAME", "t"), ("EMAIL", "t@example.invalid"), ("DATE", "2020-01-01T00:00:00Z"))}}
+    env = surroundings(home, base)
 
     def run(*words):
         return subprocess.run(words, cwd=folder, env=env, capture_output=True, stdin=subprocess.DEVNULL, timeout=20)
@@ -1870,6 +1877,19 @@ class CommandEffects(unittest.TestCase):
                  if answer != wanted and not (wanted == "pass" and "bounded intake" in why)]
         self.assertGreater(len(rows), 150)
         self.assertEqual(wrong, [], "\n".join(wrong))
+
+    def test_git_leaves_nothing_running_behind_an_observed_command(self):
+        repo = Path(tempfile.mkdtemp(dir=self.base))
+
+        def git(*words):
+            return subprocess.run(["git", *words], cwd=repo, env={**surroundings(repo, repo), "GIT_TRACE": "1"}, capture_output=True,
+                                  text=True, check=True, stdin=subprocess.DEVNULL, timeout=20)
+        git("init", "-q", ".")
+        trace = git("commit", "-q", "--allow-empty", "-m", "first").stderr
+        # The commit is there and its trace was read: an empty one would show no background work either.
+        self.assertEqual(git("log", "--format=%s").stdout, "first\n")
+        self.assertIn("git commit -q", trace)
+        self.assertEqual([line for line in trace.splitlines() if re.search(r"\bgit[ -](maintenance|gc)\b", line)], [])
 
     def test_each_program_does_what_its_line_says(self):
         names = {reality_name(line): line for lines in LINES.values() for line in lines}
