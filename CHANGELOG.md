@@ -6,12 +6,14 @@ dates them at release time. Spec: knowledge/policies/engineering.md
 
 ## [Unreleased]
 
+## [6.5.0] - 2027-01-01
+
+- Improved: To sign, the advice is now P-384, then ML-DSA: NIST ends P-256 and Ed25519 for new use after 2027 (#145)
 - Improved: A vulnerability `main` already has no longer stops the other pull requests; one that a change adds still does (#142)
 - Improved: The dependency scan refuses each line of a requirements file that gives no exact version, and names the line (#142)
 - Improved: The pre-commit names the docs your change left behind, and looks for secrets where gitleaks is installed (#142)
 - Improved: The development container takes no npm package published after a fixed day, and runs one install script, Claude Code's (#142)
-- Fixed: The command guard reads the words of a line the way the shell hands them over, in more of its forms (#142)
-- Fixed: The command guard judges a git section that is renamed by its new name (#142)
+- Fixed: The command guard reads the words of a line as the shell does, and judges a renamed git section by its new name (#142)
 - Fixed: `repo-check` reads tags with `<` in a quoted value, and the text of a picture that holds another (#142)
 - Improved: Semgrep 1.190.0, and the test suites also run on a Mac in CI (#142)
 - Improved: The command guard accepts `cat file | head -n 80` beside other commands, and sizes a file after `cd folder` (#143)

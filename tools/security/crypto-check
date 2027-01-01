@@ -35,7 +35,7 @@ QUOTED_NONE = KEY + r"(?::=|=>|[:=(])\s*(?:(?:\[\])?\w*[\[({][^\])}\n]*?)?[\"'](
 BARE_NONE = KEY + r":\s*(?:\[[^\]\n]*?)?\bnone\b|JWSAlgorithm\.NONE\b|SigningMethodNone\b|\bAlgorithm\.none\("  # crypto-check: the pattern itself
 FORBIDDEN = (
     ("MD5", re.compile(EDGE + r"md[-_]?5(?![0-9])", re.I), f"{DIGEST}, argon2id for a password"),  # crypto-check: the pattern itself
-    ("SHA-1", re.compile(EDGE + r"sha[-_]?1(?![0-9])", re.I), f"{DIGEST}, Ed25519 or ES256 to sign"),  # crypto-check: the pattern itself
+    ("SHA-1", re.compile(EDGE + r"sha[-_]?1(?![0-9])", re.I), f"{DIGEST}, ES384 to sign"),  # crypto-check: the pattern itself
     ("alg: none", re.compile(f"{QUOTED_NONE}|{BARE_NONE}"), "a pinned algorithm per key (RFC 8725)"),  # crypto-check: the pattern itself
 )
 # The JOSE names, also as Go's golang-jwt spells them (a SigningMethod prefix), Auth0 java-jwt's (an RSA prefix),
@@ -163,7 +163,7 @@ def main(argv):
         for name in names:
             if not adr_covers(path, name, doc_links):
                 problems.append(f"RULE C2 {path}:{number}: {name} is for compatibility only "
-                                f"(knowledge/policies/crypto.md): use Ed25519 or ES256 for a signature and argon2id "
+                                f"(knowledge/policies/crypto.md): use ES384 for a signature and argon2id "
                                 f"for a password, or record why in an ADR that lists {path} in its sources and "
                                 f"names {name}.")
 
