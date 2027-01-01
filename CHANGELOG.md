@@ -6,6 +6,15 @@ dates them at release time. Spec: knowledge/policies/engineering.md
 
 ## [Unreleased]
 
+- Improved: A vulnerability `main` already has no longer stops the other pull requests; one that a change adds still does (#142)
+- Improved: The dependency scan refuses each line of a requirements file that gives no exact version, and names the line (#142)
+- Improved: The pre-commit names the docs your change left behind, and looks for secrets where gitleaks is installed (#142)
+- Improved: The development container takes no npm package published after a fixed day, and runs one install script, Claude Code's (#142)
+- Fixed: The command guard reads the words of a line the way the shell hands them over, in more of its forms (#142)
+- Fixed: The command guard judges a git section that is renamed by its new name (#142)
+- Fixed: `repo-check` reads tags with `<` in a quoted value, and the text of a picture that holds another (#142)
+- Improved: Semgrep 1.190.0, and the test suites also run on a Mac in CI (#142)
+
 ## [6.4.4] - 2026-12-31
 
 - Fixed: In the team mode, the pre-push checks every push, whatever the name of the branch it comes from (#140)

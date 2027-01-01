@@ -82,7 +82,8 @@ CI action revisions are pinned to upstream commit SHAs; review upstream changes 
 A valid knowledge directory with no dated documents still passes `stale`.
 
 The pre-commit (`git config core.hooksPath tools/git-hooks`) runs `knowledge-check`, `doc-links`,
-and `repo-health`. The pre-push refuses a push of `develop` without a recorded `Review: OK`
+and `repo-health`, then gitleaks on what is staged, where it is installed. It also names the docs that a change left behind since
+the default branch of `origin`; a pull request refuses those, the commit does not. The pre-push refuses a push of `develop` without a recorded `Review: OK`
 and any direct push to `main`. Each hook first runs the one of the same name in the folder your account or system
 names in its own `core.hooksPath`, and refuses what that one refuses (`tools/git-hooks/machine-hook`); the clone's `.git/hooks` stays off.
 This needs git 2.26 or newer: with an older one, the hooks refuse.
@@ -124,7 +125,7 @@ No suite of the template takes from Python's `random` anything but `random.Rando
 `tools/git-hooks/tests/test_host_hooks.py` refuses it, and is silent about the tests of a project that adopted the template.
 
 CI runs every check on Python 3.14, the minimum. In Æion Template's own repository a second job runs the
-suites on 3.15; a project made from the template does not pay for it.
+suites on 3.15 and a third on macOS; a project made from the template does not pay for them.
 
 The session start names a Python older than 3.14 and goes on: the guards still work there, and refusing to
 start would turn them off. It also names the doc gate's mode and framework mode, and, when the code carries

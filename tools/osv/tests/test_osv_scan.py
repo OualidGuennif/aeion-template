@@ -11,6 +11,7 @@ import os
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from datetime import date, timedelta
 from importlib.machinery import SourceFileLoader
@@ -181,13 +182,42 @@ class Judge(Fixture):
 
     def test_an_entry_that_matches_nothing_is_reported_and_passes(self):
         entries = [("bun.lock", "GHSA-x"), ("bun.lock", "GHSA-old")]
-        problems, _, unused = self.answer(1, {"bun.lock": [("a", [FLAW])]}, entries=entries)
+        problems, _, unused, _ = self.answer(1, {"bun.lock": [("a", [FLAW])]}, entries=entries)
         self.assertEqual(([], ["GHSA-old"]), (problems, [entry["id"] for entry in unused]))
 
     def test_a_requirements_line_without_a_version_is_named(self):
-        read = {"requirements.txt": ["pyyaml"]}
-        self.assertEqual([], self.judge(0, read, scanned=read))
-        self.assertIn("requirements.txt: pyyaml has no exact version", self.judge(0, read, scanned=read, version="")[0])
+        good = ("six==1.17.0", "a.b_c[x, y] == 1!2.0.post1+cu124 ; python_version < '3.15'  # why", "", "# a word", "--index-url https://x.test/simple",
+                "-c limits.txt", "six==1.17.0 \\\n    --hash=sha256:aa \\\n    --hash=sha256:bb", "-r base-requirements.txt", "--requirement=base-requirements.txt",
+                "  --index-url https://x.test/simple", "# a word \\", "six==1.17.0 \\\n  # a word \\", "six==1.17.0 \\")
+        bad = ("pyyaml", "pyyaml>5.0", "pyyaml>=5.1", "pyyaml<5.4", "pyyaml!=6.0", "pyyaml~=6.0", "pyyaml==5.*", "pyyaml===6.0", "pyyaml==6.0,>5", "pyyaml==6.0 six==1.17.0",
+               "pyyaml @ git+https://x.test/y", "git+https://x.test/y", "https://x.test/y.whl", "./local", "-e .", "-e.", "--editable=.", "-r absent.txt", "-rabsent.txt",
+               "-r ../app/other.txt", "pyyaml==${V}", "pyyaml \\\n    --hash=sha256:aa", "pyyaml \\\n  ==6.0 \\\n  ,>5",
+               "  --editable .", "\t--requirement absent.txt", "  -r absent.txt", "--edit .", "--pre -e .", "--index-url https://x.test/simple --requirement absent.txt",
+               "-r base-requirements.txt -e .")
+        paths = self.write({"app/requirements.txt": "\n".join(good), "app/base-requirements.txt": "six==1.17.0", "uv.lock": "nothing of it is read here"})
+        self.assertEqual([], osv.unpinned(self.tree, paths))
+        for line in bad:
+            with self.subTest(line=line):
+                self.write({"app/requirements.txt": f"six==1.17.0 \\\n  --hash=sha256:aa\n{line}\nsix==1.17.0\n"})
+                problems = osv.unpinned(self.tree, paths)
+                self.assertEqual(1, len(problems), problems)
+                self.assertTrue(problems[0].startswith("app/requirements.txt:3: no exact version"), problems)
+        for text, line in (("six==1.17.0\n# a word \\\npyyaml>=5.0\n", 3), ("six==1.17.0\npyyaml>=5.0 \\", 2)):
+            with self.subTest(text=text):
+                self.write({"app/requirements.txt": text})
+                self.assertEqual([f"app/requirements.txt:{line}"], [problem.split(": ")[0] for problem in osv.unpinned(self.tree, paths)])
+
+    def test_a_long_line_of_a_requirements_file_is_read_in_time(self):
+        for line in ("six" + " " * 200_000 + ">=1", "a" * 200_000, "-r" + " =" * 100_000, "six[" + "a, " * 70_000, "six==" + "1" * 200_000 + " " * 200_000 + "x"):
+            with self.subTest(line=line[:9]):
+                paths, start = self.write({"requirements.txt": line}), time.monotonic()
+                self.assertEqual(1, len(osv.unpinned(self.tree, paths)))
+                self.assertLess(time.monotonic() - start, 5)
+
+    def test_a_package_the_scanner_gives_no_version_is_named(self):
+        read = {"requirements.txt": ["six"]}
+        self.assertEqual(["requirements.txt: the scanner gives no version for six, so nothing was checked"],
+                         self.judge(0, read, scanned=read, version=""))
         # A lockfile may hold the project itself, which has none.
         self.assertEqual([], self.judge(0, {"uv.lock": ["mine"]}, scanned=("uv.lock",), version=""))
 
@@ -271,6 +301,100 @@ sys.exit({code})
         said = self.scan(127)
         self.assertIn("exception GHSA-x in uv.lock until", said)
         self.assertNotIn("unused", said)
+
+
+class Change(Fixture):
+    """A repository of two commits. The stand-in finds one vulnerability, GHSA-<line>, for each line of a requirements file."""
+    SCANNER = f"""#!{sys.executable}
+import json, pathlib, sys
+tree, results = pathlib.Path(sys.argv[-1]), []
+for file in sorted(tree.rglob("*requirements.txt")):
+    results.append({{"source": {{"path": str(file)}}, "packages": [
+        {{"package": {{"name": line.split("==")[0], "version": "1"}},
+          "groups": [{{"ids": ["GHSA-" + line], "aliases": [], "max_severity": "7.5"}}]}} for line in file.read_text().split()]}})
+if "broken==1" in (tree / "requirements.txt").read_text():
+    sys.stderr.write("a file was not read")
+print(json.dumps({{"results": results}}))
+sys.exit(1)
+"""
+
+    def git(self, *words):
+        return osv.git(self.tree, "-c", "user.name=t", "-c", "user.email=t@example.test", *words).strip()
+
+    def commit(self, files):
+        self.write(files)
+        self.git("add", "--all")
+        self.git("commit", "-qm", "x")
+        return self.git("rev-parse", "HEAD")
+
+    def change(self, before, after):
+        """What the scan of a change says: its refusal, "" when it passes, and what it printed."""
+        self.git("init", "-q")
+        start = self.commit(before)
+        self.commit(after)
+        with tempfile.TemporaryDirectory() as folder, contextlib.redirect_stdout(io.StringIO()) as said:
+            binary = Path(folder) / "scanner"
+            binary.write_text(self.SCANNER, encoding="utf-8")
+            binary.chmod(0o700)
+            try:
+                osv.scan(self.tree, binary, TODAY, start)
+                return "", said.getvalue()
+            except osv.Refusal as refusal:
+                return str(refusal), said.getvalue()
+
+    def test_what_was_there_before_is_told_and_stops_nothing(self):
+        refused, said = self.change({"requirements.txt": "old==1"}, {"README.md": "x"})
+        self.assertEqual("", refused)
+        self.assertIn("::warning::requirements.txt: old 1: GHSA-old==1, severity 7.5: known before this change", said)
+        self.assertIn("known before this change: 1)", said)
+
+    def test_only_what_the_change_adds_is_refused(self):
+        # Another package, another vulnerability of the same package, and the same one in another file.
+        for added in ({"requirements.txt": "old==1\nnew==1"}, {"requirements.txt": "old==1\nold==2"}, {"app/requirements.txt": "old==1"}):
+            with self.subTest(added=added):
+                self.setUp()
+                refused, _ = self.change({"requirements.txt": "old==1"}, added)
+                self.assertIn("a known vulnerability, named below", refused)
+                self.assertEqual(1, refused.count("GHSA-"))
+
+    def test_a_line_without_a_version_stops_the_scan(self):
+        refused, _ = self.change({"requirements.txt": "old==1"}, {"requirements.txt": "old==1\nnew>=1"})
+        self.assertIn("requirements.txt:2: no exact version", refused)
+
+    def test_a_start_that_was_not_read_whole_excuses_nothing(self):
+        refused, _ = self.change({"requirements.txt": "old==1 broken==1"}, {"requirements.txt": "old==1"})
+        self.assertIn("GHSA-old==1", refused)
+
+    def test_only_ci_names_the_start_of_a_change(self):
+        self.git("init", "-q")
+        told = tempfile.NamedTemporaryFile("w+", suffix=".json")
+        self.addCleanup(told.close)
+
+        def event_says(before):
+            Path(told.name).write_text(json.dumps({"before": before}), encoding="utf-8")
+
+        event_says("0" * 40)
+        with mock.patch.dict(os.environ, {"GITHUB_EVENT_NAME": "push", "GITHUB_REF": "refs/heads/main", "GITHUB_SHA": "x",
+                                          "GITHUB_EVENT_PATH": told.name}):
+            self.assertIsNone(osv.start_of_change(self.tree))  # no commit yet
+        first, second = self.commit({"a": "1"}), self.commit({"a": "2"})
+        merge = self.git("commit-tree", "HEAD^{tree}", "-p", first, "-p", second, "-m", "m")
+        pull, main = "refs/pull/7/merge", "refs/heads/main"
+        for head, event, ref, sha, start in (
+                (merge, "pull_request", pull, merge, first), (second, "push", main, second, first),
+                # Another branch, another commit than the one CI judges, no merge, another event, nothing before.
+                (merge, "pull_request", "refs/heads/task", merge, None), (merge, "pull_request", pull, second, None),
+                (second, "pull_request", pull, second, None), (second, "push", "refs/heads/task", second, None),
+                (second, "schedule", main, second, None), (first, "push", main, first, None)):
+            for before in (first, "0" * 40):
+                with self.subTest(event=event, ref=ref, start=start, before=before):
+                    self.git("checkout", "-q", "--detach", head)
+                    event_says(before)
+                    with mock.patch.dict(os.environ, {"GITHUB_EVENT_NAME": event, "GITHUB_REF": ref, "GITHUB_SHA": sha,
+                                                      "GITHUB_EVENT_PATH": told.name}):
+                        # A push of several commits started before the parent of the last one: no start is known.
+                        expected = None if event == "push" and before != first else start
+                        self.assertEqual(expected, osv.start_of_change(self.tree))
 
 
 class Fetch(Fixture):
