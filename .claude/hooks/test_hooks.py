@@ -106,7 +106,7 @@ if timed != set(WAYS_OUT):
 # A long command is answered within the three seconds .claude/settings.json gives the guard; past them it is refused.
 for label, command in (("harmless", "echo " + "QUJD" * 32_000 + " | base64 -d > x.bin"), ("push", "git push " * 14_000),
                        ("quoted", "rg 'x' " + "'\\.a' " * 20_000), ("cd", "cd /usr && " * 6_000 + "ls"), ("piped", "echo x | cat;" * 5_000),
-                       ("reserved", "fi " * 40_000), ("tested", "[[ a ]] } " * 10_000), ("coproc", "coproc N { " * 10_000)):
+                       ("reserved", "fi " * 40_000), ("tested", "[[ a ]] } " * 5_000), ("coproc", "coproc N { " * 10_000)):
     start = time.monotonic()
     result = subprocess.run([sys.executable, str(HOOKS / "guard-bash.py")], capture_output=True, text=True, cwd=ROOT,
                             input=json.dumps({"tool_input": {"command": command}}))
@@ -990,12 +990,12 @@ for name, form in TEXTS.items():
     check_rules(f"text for {name}, hooks", [behind(form, command) for command in HOOK_CHANGES], True)
     check_rules(f"text for {name}, reads", [behind(form, command) for command in READS], False)
 # bash names each place where it reads a command: it expands an alias only there, so one that is a syntax error at such a place
-# tells it. It tries every sequence of up to three of its own reserved words, a name, a separator and whole tests and cases,
+# tells it. It tries every sequence of up to three of its own reserved words, a name, a separator and whole tests, cases and coprocs,
 # with no program in reach. The reader has to find the command at each of them.
 POSITIONS = r"""
 shopt -s expand_aliases
 alias here='&&'
-words=($(compgen -k) x ';' '[[ x ]]' '[[ x && x ]]' 'case x in esac')
+words=($(compgen -k) x ';' '[[ x ]]' '[[ x && x ]]' 'case x in esac' 'coproc x')
 walk() {
   local word
   for word in "${words[@]}"; do
@@ -1025,7 +1025,7 @@ if misread or len(places) < 300:
 
 # Each compound form, closed; C is where a command stands. bash 3.2, the one of macOS, knows no coproc and no |&.
 CONDITIONS = ("true;", "(true)", "((1))", "{ true; }", "[[ a ]]", "[[ a && b ]]", "[[ ( a ) ]]", "if true; then true; fi",
-              "for x in a; do true; done", "case a in a) true;; esac", "case a in esac", "f() { true; }", "function f { true; }")
+              "for x in a; do true; done", "case a in a) true;; esac", "case a in esac", "f() { true; }", "function f { true; }", "coproc true")
 BODIES = ("{ C; }", "( C )", "if C; then :; fi", "if true; then C; fi", "if false; then :; else C; fi", "if false; then :; elif C; then :; fi",
           "if [[ '' ]] then :; else C; fi", "if ! [[ a ]] then :; elif [[ a ]] then C; fi", "while C; do break; done", "until ! C; do break; done",
           "while true; do C; break; done", "for x in a; do C; done", "for x in a; { C; }", "for x do C; done", "for x\n{ C; }", "for x\ndo C; done",

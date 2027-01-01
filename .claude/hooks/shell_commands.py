@@ -319,8 +319,9 @@ def fed_commands(command):
     """Each simple command of a line; those of a $( ) stand before the command that uses their value."""
     text = FIND_WORD.sub(lambda found: chr(0xE080 + ord(found[1])), command.replace("\\\n", " "))
     found, now, operator, outer, groups = [], opened(), "", [], []
-    # Whether a [[ is open, the words where its ]] stands, and those whose first [[ was looked at.
-    testing, tested, seen = False, None, None
+    # Whether a [[ is open, the words where its ]] stands, and those that have a program already: looked at once, so that a
+    # long line stays cheap.
+    testing, tested, plain = False, None, None
     for w in tokens_of(REDIRECT_FROM.sub(lambda found: found[1] or "", without_inert_heredocs(text))):
         if w in FIND_MARK:
             now.words.append(FIND_MARK[w])
@@ -365,14 +366,18 @@ def fed_commands(command):
             found.append(now)
             now = opened(before=w, nested=now.nested)
         else:
-            if w == "[[" and seen is not now.words:
-                # Only as the program does it open a test; looked at once, so that a long line stays cheap.
-                seen = now.words
-                testing = testing or program((*seen, w)) == [w]
+            ends = tested is now.words
+            if w == "[[" and not testing and plain is not now.words:
+                # Only as the program does it open a test.
+                testing = program((*now.words, w)) == [w]
+                plain = None if testing else now.words
             elif w == "]]" and testing:
                 testing, tested = False, now.words
-            elif w in SHELL_KEYWORDS and tested is now.words:
-                # A reserved word needs no separator after a test: it starts the next command.
+            elif now.words[-2:-1] == ["coproc"] and w in SHELL_KEYWORDS - COMPOUND_OPENERS and plain is not now.words:
+                ends = len(program(now.words)) < 2
+                plain = None if ends else now.words
+            if ends and w in SHELL_KEYWORDS:
+                # After a test or the one word of a coproc, a reserved word needs no separator: it starts the next command.
                 found.append(now)
                 now = opened(before=";", nested=now.nested)
             now.words.append(w)
@@ -444,8 +449,10 @@ def unwrapped(words, containers):
     words = list(words)
     while words:
         w = base_name(words[0])
-        if ASSIGNMENT.fullmatch(words[0]) or words[0] in SHELL_KEYWORDS:
-            words.pop(0)
+        # All at once: each deletion moves the rest of the line.
+        ahead = next((at for at, word in enumerate(words) if word not in SHELL_KEYWORDS and not ASSIGNMENT.fullmatch(word)), len(words))
+        if ahead:
+            del words[:ahead]
         elif words[0] == "function" or words[0] in ("for", "select") and words[2:3] == ["do"]:
             del words[:2]
         elif words[0] == "case" and words[3:4] == ["esac"]:
