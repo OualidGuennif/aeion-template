@@ -6,6 +6,8 @@ dates them at release time. Spec: knowledge/policies/engineering.md
 
 ## [Unreleased]
 
+- Improved: The command guard accepts `cat file | head -n 80` beside other commands, and sizes a file after `cd folder` (#143)
+
 ## [6.4.4] - 2026-12-31
 
 - Fixed: In the team mode, the pre-push checks every push, whatever the name of the branch it comes from (#140)

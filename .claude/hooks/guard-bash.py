@@ -628,45 +628,72 @@ EXPANDED = re.compile(r"[$`*?\[{]")
 LIMIT = re.compile(r"-(?:([nc]) ?)?([0-9]{1,6})")
 
 
-def bounded_pipeline(command):
-    words = tokens_of(command)
-    # `cd <folder> &&` prints nothing, so the limiter of the one pipeline after it bounds the whole command.
-    if words[:1] == ["cd"] and words[2:3] == ["&&"] and not (words[1].startswith("-") or EXPANDED.search(words[1])):
-        words = words[3:]
-    if "|" not in words or any(w != "|" and set(w) <= SEPARATOR_CHARS | REDIRECT_CHARS for w in words):
-        return False
-    last = words[len(words) - 1 - words[::-1].index("|") + 1:]
-    if last and last[0] == "wc" and (len(last) == 1 or len(last) == 2 and last[1] in {"-l", "-c", "-w", "-m"}):
+def limits(words):
+    """Whether a command prints at most one intake of what feeds it: a head or a tail within the limits, or a wc."""
+    if words and words[0] == "wc" and (len(words) == 1 or len(words) == 2 and words[1] in {"-l", "-c", "-w", "-m"}):
         return True
-    if not last or last[0] not in {"head", "tail"}:
+    if not words or words[0] not in {"head", "tail"}:
         return False
-    if len(last) == 1:
+    if len(words) == 1:
         return True
-    limit = LIMIT.fullmatch(" ".join(last[1:]))
+    limit = LIMIT.fullmatch(" ".join(words[1:]))
     return bool(limit) and 0 < int(limit[2]) <= (MAX_INTAKE_BYTES if limit[1] == "c" else MAX_INTAKE_LINES)
+
+
+def bounded(commands):
+    """For each command, whether a limiter ends its pipeline and nothing it prints goes around it (`1>&2`)."""
+    # None for a command that feeds no other.
+    within = [None] * len(commands)
+    for index in reversed(range(len(commands))):
+        part = commands[index]
+        if within[index] is None:
+            limited = limits(part.words)
+        else:
+            # The split drops the 2 of `2>`, so `>` and `2>` are judged the same.
+            limited = within[index] = within[index] and all(operator == "<" or word in ("/dev/null", "1")
+                                                            for operator, word in part.files)
+        if part.piped:
+            # The commands of its own $( ) stand between it and the command that feeds it.
+            within[min([index, *(start for start, _ in part.inner)]) - 1] = limited
+    return within
 
 
 # Each relative path is sized in each folder, so a command that moves through many is refused, not cut off.
 MAX_FOLDERS = 8
 
 
-def moved_to(words):
-    """The folders a cd or a pushd surely moves to: the one literal, absolute, readable folder it names, as the shell reads its
-    path (`link/..` is dropped first) and as the system does; none when that is not sure."""
+def wanders(command):
+    """Whether a relative cd may start where it led before (a loop or a function runs it again), or lead elsewhere (CDPATH)."""
+    words = tokens_of(without_inert_heredocs(command.replace("\\\n", " ")))
+    # `name ( )` is a function, `name= ( )` an empty array.
+    function = any((opening, closing) == ("(", ")") and not name.endswith("=")
+                   for name, opening, closing in zip(words, words[1:], words[2:]))
+    return function or not {"do", "function"}.isdisjoint(words) or "CDPATH" in command or "CDPATH" in os.environ
+
+
+def moved_to(words, folders):
+    """The folders a cd or a pushd surely moves to from these: the one literal, readable folder it names, as the shell reads
+    its path (`link/..` is dropped first) and as the system does; none when that is not sure."""
     target = words[1] if len(words) == 2 else ""
-    if not target.startswith("/") or EXPANDED.search(target) or not os.path.isdir(target) \
-            or not os.access(target, os.R_OK | os.X_OK):
+    if not target or target[0] in "-+~" or EXPANDED.search(target):
         return []
-    return [Path(os.path.normpath(target)), Path(target)]
+    moved = []
+    for path in dict.fromkeys(os.path.join(folder, target) for folder in folders):
+        if os.path.isdir(path) and os.access(path, os.R_OK | os.X_OK):
+            plain = os.path.normpath(path)
+            moved.append(Path(plain))
+            # Kept only when it is another folder: each one counts towards MAX_FOLDERS.
+            if os.path.realpath(plain) != os.path.realpath(path):
+                moved.append(Path(path))
+    return moved
 
 
 def intake_dump(command, folders, known=True):
     """Why the command dumps a file it cannot size, or "" when it does not; the reason names the cause,
     so a refusal for a variable path or a cd does not read like a missing limiter. `folders` are those the shell
     may be in, as a cd may fail or run in a subshell; `known` is false once a cd may lead somewhere else."""
-    if bounded_pipeline(command):
-        return ""
     commands, folders = list(fed_commands(command)), list(folders)
+    within, lost = bounded(commands), wanders(command)
     # The redirection of a group stands after it (`{ x | cat; } < f`), so it counts for every command before it.
     last_input = max((i for i, part in enumerate(commands) if part.reads), default=-1)
     for index, (given, piped, *_) in enumerate(commands):
@@ -674,10 +701,12 @@ def intake_dump(command, folders, known=True):
         if not words:
             continue
         name = base_name(words[0])
-        if name in ("cd", "pushd"):
-            moved = moved_to(words)
+        if name in ("cd", "pushd") and known:
+            moved = [] if lost and not words[-1].startswith("/") else moved_to(words, folders)
             folders += [folder for folder in dict.fromkeys(moved) if folder not in folders]
-            known = known and moved != [] and len(folders) <= MAX_FOLDERS
+            known = moved != [] and len(folders) <= MAX_FOLDERS
+        if within[index]:
+            continue
         if name == "<script>":
             reason = intake_dump(words[1], folders, known)
             if reason:
@@ -716,7 +745,7 @@ def oversized(paths, folder, moved):
         path = path if path.is_absolute() else folder / path
         shown = path if moved else raw
         if not path.exists():
-            if any(char in raw for char in "$*?["):
+            if any(char in raw for char in "$`*?["):
                 return f'cannot size "{raw}" (a variable or glob path); use head -n 80 or a literal path'
             continue
         if not path.is_file():
@@ -806,8 +835,8 @@ if owned:
 try:
     reason = intake_dump(command, [Path(workdir)])
     if reason:
-        # A limiter counts only when the whole command is one pipeline, so say which file failed and why.
-        deny(f"bounded intake: {reason}. A limiter counts only when the whole command is one pipeline, after one cd at most; "
+        # A limiter elsewhere in the line does not bound this file, so say which file failed and why.
+        deny(f"bounded intake: {reason}. A limiter counts only for its own pipeline, when no output goes around it (1>&2); "
              + INTAKE_REASON.removeprefix("bounded intake: "))
 except (OSError, TypeError, RecursionError):
     deny("the dump size could not be verified; " + INTAKE_REASON)

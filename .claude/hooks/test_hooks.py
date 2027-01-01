@@ -8,6 +8,7 @@ import io
 import itertools
 import json
 import os
+import random
 import re
 import shlex
 import shutil
@@ -1265,7 +1266,8 @@ expect("path deny: Grok list_dir of a secret",
        run_hook("guard-path.py", {"target_directory": "/repo/.env"}, tool_name="list_dir"), 2)
 expect("path allow: Grep can use an empty default path", run_hook("guard-path.py", {"path": "", "pattern": "fixture"}, tool_name="Grep"), 0)
 
-# Intake decisions use public fixtures; no submitted command is executed.
+# Intake decisions use public fixtures; no submitted command is executed. With the caller's CDPATH no relative cd is followed.
+os.environ.pop("CDPATH", None)
 with tempfile.TemporaryDirectory() as intake_dir:
     intake = Path(intake_dir)
     small, many, wide = [intake / name for name in ("small.txt", "many.log", "wide.txt")]
@@ -1304,8 +1306,8 @@ with tempfile.TemporaryDirectory() as intake_dir:
             expect(f"intake rejects the limiter {prefix}{suffix}",
                    run_hook("guard-bash.py", {"command": f"{prefix}cat '{many}' | {suffix}"}), 2, stderr_has="many.log")
     for prefix in ("cd $D &&", "cd - &&", "cd /usr;", "cd /usr ||", "cd /usr /bin &&", "cd /usr && cd /bin &&", "cd `x` &&"):
-        expect(f"intake counts a limiter only after one literal cd: {prefix}",
-               run_hook("guard-bash.py", {"command": f"{prefix} cat '{many}' | head -n 80"}), 2, stderr_has="many.log")
+        expect(f"intake counts a limiter for its own pipeline, whatever stands before it: {prefix}",
+               run_hook("guard-bash.py", {"command": f"{prefix} cat '{many}' | head -n 80"}), 0)
     for command in (f"head -n 80 '{small}'; cat '{many}'", f"cat '{many}'; head -n 80 '{small}'",
                     f"cat '{many}' | tail -n +1", f"cat '{many}' | head -n 999999", f"cat '{many}' | echo head",
                     f"cat '{many}' 1>&2 | head -n 80", f"cat < '{many}'", "find . -type f -exec cat {} \\;",
@@ -1329,16 +1331,31 @@ with tempfile.TemporaryDirectory() as intake_dir:
                             (f"cd '{intake}/sub' | cat many.log", "over 400 lines"), (f"cd '{intake}/sub' || cat many.log", "over 400 lines"),
                             (f"cd /usr && cd '{intake}' && cat many.log", "over 400 lines"),
                             (f"cd '{intake}/linked/..' && cat many.log", "over 400 lines"),
-                            (f"pushd '{intake}' && cat many.log", "over 400 lines"), ("pushd sub && cat small.txt", "after a cd"),
-                            ("cd /usr && pushd sub && cat small.txt", "after a cd"),
-                            ("cd sub && cat many.log", "after a cd"), ("cd $D && cat small.txt", "after a cd"),
+                            (f"pushd '{intake}' && cat many.log", "over 400 lines"),
+                            ("cd sub && cat many.log", "over 400 lines"), ("cd $D && cat small.txt", "after a cd"),
                             ("cd ~ && cat small.txt", "after a cd"), ("cd - && cat small.txt", "after a cd"), ("cd && cat small.txt", "after a cd"),
                             ("cd /usr /bin && cat small.txt", "after a cd"), (f"cd '{intake}/none' && cat small.txt", "after a cd"),
                             (f"cd '{small}' && cat small.txt", "after a cd"), (f"cd '{intake}/su'* && cat small.txt", "after a cd"),
-                            (f"cd /usr && cd sub && cat '{small}' small.txt", "after a cd"),
+                            ("for i in 1 2; do cd sub; cat small.txt; done", "after a cd"), ("f() (cd sub; cat small.txt); f", "after a cd"),
+                            ("CDPATH=/usr; cd sub && cat small.txt", "after a cd"), ("cd sub && cat `ls`", 'cannot size "`ls`"'),
                             (" && ".join(f"cd /usr/share/../../{name}" for name in os.listdir("/") if os.access(f"/{name}", os.X_OK))
                              + " && cd - && cat small.txt", "after a cd")):
         expect(f"intake refuses after cd: {command}", run_hook("guard-bash.py", {"command": command, "workdir": intake_dir}), 2, stderr_has=reason)
+    for command in ("cd sub && cat small.txt", "pushd sub && cat small.txt", "cd /usr && pushd sub && cat small.txt",
+                    f"cd /usr && cd sub && cat '{small}' small.txt", "x=(); cd sub && echo 'what to do next' && cat small.txt",
+                    f"for i in 1 2; do cd '{intake}/sub'; cat small.txt; done"):
+        expect(f"intake follows the cd: {command}", run_hook("guard-bash.py", {"command": command, "workdir": intake_dir}), 0)
+    os.environ["CDPATH"] = "/usr"
+    expect("intake follows no relative cd with a CDPATH set", run_hook("guard-bash.py", {"command": "cd sub && cat small.txt", "workdir": intake_dir}), 2, stderr_has="after a cd")
+    del os.environ["CDPATH"]
+    # A limiter bounds its own pipeline and no other, wherever that pipeline stands.
+    for command in ("echo x; cat $f | head -n 80", "cat $f 2>/dev/null | head -n 80; echo", "for f in *.log; do cat $f | tail -5; done",
+                    "cat many.log | grep $(echo x | head -n 1) | head -n 80; echo", 'cat "$S/serve03.pid" | head -n 1; echo'):
+        expect(f"intake allows a limiter beside other commands: {command}", run_hook("guard-bash.py", {"command": command, "workdir": intake_dir}), 0)
+    for command, reason in (("echo x; cat many.log | head -n 80; cat many.log", "over 400 lines"),
+                            ("cat many.log 1>&2 | head -n 80; echo", "over 400 lines"), ("cat many.log >/dev/stderr | head -n 80; echo", "over 400 lines"),
+                            ("echo x | grep $(cat many.log) | head -n 80", "over 400 lines"), ("cat .env | head -n 80; echo", "secret")):
+        expect(f"intake refuses what no limiter bounds: {command}", run_hook("guard-bash.py", {"command": command, "workdir": intake_dir}), 2, stderr_has=reason)
     # A cat a pipe feeds prints what the command before it prints, and that one is judged by itself.
     for command in ("git diff --stat | cat", "echo x | cat -n", "git log -3 | less", "ls | more", "echo x |& cat", "echo x | cat | cat",
                     f"cd '{intake}' && ls | cat", "wc -l < small.txt | cat"):
@@ -1357,7 +1374,7 @@ with tempfile.TemporaryDirectory() as intake_dir:
     # A cat that writes a small literal heredoc names no path, so a cd before it changes nothing (Droid, 2026-11-24).
     expect("intake allows a heredoc written by cat after cd", run_hook("guard-bash.py", {"command": f"cd '{intake}' && mkdir -p tmp && cat > tmp/payload.json <<'EOF'\n{{\"a\": 1}}\nEOF"}), 0)
     expect("intake still refuses cat's own standard input after cd", run_hook("guard-bash.py", {"command": f"cd '{intake}' && cat"}), 2, stderr_has="standard input")
-    expect("intake names a variable path as the cause", run_hook("guard-bash.py", {"command": 'cat "$S/serve03.pid" | head -n 1; echo'}), 2, stderr_has='cannot size "$S/serve03.pid" (a variable or glob path)')
+    expect("intake names a variable path as the cause", run_hook("guard-bash.py", {"command": 'cat "$S/serve03.pid"; echo'}), 2, stderr_has='cannot size "$S/serve03.pid" (a variable or glob path)')
     expect("intake names an oversized file", run_hook("guard-bash.py", {"command": f"cat '{many}'"}), 2, stderr_has='many.log" is over 400 lines')
     expect("intake keeps secret refusal ahead of limiter", run_hook("guard-bash.py", {"command": "cat .env | head -n 80"}), 2, stderr_has="secret")
     for count in ("²", "9" * 1000):
@@ -1370,6 +1387,64 @@ with tempfile.TemporaryDirectory() as intake_dir:
     expect("intake allows a bounded nested shell after cd", run_hook("guard-bash.py", {"command": f"cd '{intake}' && sh -c 'cat many.log | head -n 80'"}), 0)
     wide.write_text("x" * 65537 + "\nanswer\n")
     expect("intake skips a long line within scan budget", run_hook("guard-path.py", {"path": str(wide), "offset": 2, "limit": 1}, tool_name="Read"), 0)
+
+# The real bash judges the intake guard, in both directions: it runs lines generated from these parts, in folders where the
+# same name is small here and large there, and what it prints decides. No `|&`: the bash 3.2 of macOS does not know it.
+# Left out, two known limits: a cat that stands before a cd in a loop (`for i in 1 2; do cat f; cd sub; done`), and the
+# command glued to `function f {`, which the guard does not see.
+MOVES = (":", "cd sub", "cd ./sub", "cd ..", "cd link", "cd link/..", "cd none", "pushd sub", "cd sub; cd ..", "(cd sub)", "cd $D", "cd -")
+SEPARATORS = ("; ", " && ", " || ", "\n", " | ", " & ")
+CATS = ("cat big", "cat f", "cat ../f", "cat $B", "cat < big", "cat big 2>/dev/null", "cat big 2>&1")
+AROUND = ("cat big 1>&2", "cat big >/dev/stderr")
+LIMITERS = (" | head -n 80", " | tail -5", " | wc -l", " | cat | head -n 80", " | grep -n x | head -n 80")
+NO_LIMITERS = ("", " | cat", " | head -n 80 | cat", " | tail -n +1", " | head -n 80 big", " | (head -n 2; cat)", " | head -n 80; cat big")
+SHAPES = ("{m}{s}{c}", "({m}{s}{c})", "{{ {m}{s}{c}; }}", "{m}{s}echo a{s}{c}", "{c}; {m}{s}{c}", "{m}{s}{c} | head -n 3", "bash -c '{m}{s}{c}'",
+          "if true; then {m}{s}{c}; fi", "for i in 1 2; do {m}{s}{c}; done", "i=0; while [ $i -lt 3 ]; do i=$((i+1)); {m}{s}{c}; done",
+          "f() {{ {m}{s}{c}; }}; f; f", "function f {{ :; {m}{s}{c}; }}; f; f")
+
+
+def generated(cats, tails, count):
+    """So many of the lines these parts make; the seed is fixed, so every run judges the same ones."""
+    lines = [shape.format(m=move, s=separator, c=cat + tail)
+             for shape, move, separator, cat, tail in itertools.product(SHAPES, MOVES, SEPARATORS, cats, tails)]
+    return random.Random(293).sample(lines, count)
+
+
+def printed_lines(lines):
+    """How many lines each of these prints, its errors included, in one bash that starts in the judge's folder."""
+    script = "\n".join(f"( eval {shlex.quote(line)} ) 2>&1 </dev/null | wc -l" for line in lines)
+    told = subprocess.run(["bash"], input=script, capture_output=True, text=True, cwd=home, timeout=120,
+                          env={"PATH": os.environ["PATH"], "HOME": str(home / "none"), "B": "big"})
+    return [int(count) for count in told.stdout.split()]
+
+
+with tempfile.TemporaryDirectory() as judge_dir:
+    top = Path(judge_dir)
+    home = top / "up/here"
+    sizes = {home: 3, home / "sub": 3, home / "sub/sub": 401, home / "sub/sub/sub": 401, top / "up": 401, top / "far": 401, top / "far/deep": 3}
+    for folder, size in sizes.items():
+        folder.mkdir(parents=True, exist_ok=True)
+        for name, count in (("big", 401), ("small", 3), ("f", size)):
+            (folder / name).write_text("x\n" * count)
+    (home / "link").symlink_to(top / "far/deep")
+
+    # Too little refused: a line that prints more than one intake has to be refused.
+    lines = generated(CATS[:3] + AROUND, NO_LIMITERS + LIMITERS[:1], 1200)
+    with ThreadPoolExecutor(4) as pool:
+        counts = sum(pool.map(printed_lines, [lines[at:at + 300] for at in range(0, len(lines), 300)]), [])
+    dumps = [line for line, count in zip(lines, counts) if count > guard.MAX_INTAKE_LINES]
+    if len(counts) != len(lines) or len(dumps) < 300:
+        failures.append(f"intake judge: bash answered {len(counts)} of {len(lines)} lines and {len(dumps)} print over 400 lines, too few to judge")
+    missed = [line for line in dumps if not guard.intake_dump(line, [home])]
+    # Too much refused: each cat has its own limiter, or the cd is literal and the file small in every folder.
+    lines = generated(CATS, LIMITERS, 1500)
+    lines += [f"{program} {folder}{separator}cat small" for program in ("cd", "pushd") for separator in SEPARATORS
+              for folder in ("sub", "./sub", "sub/", "sub/..", "'sub'", '"sub"', "..", "../here", "link", "link/..", "sub/sub")]
+    refused = [line for line in lines if guard.intake_dump(line, [home])]
+    for label, wrong in (("too little refused", missed), ("too much refused", refused)):
+        passes += not wrong
+        if wrong:
+            failures.append(f"intake judge, {label}: {len(wrong)} lines, such as {wrong[:3]}")
 
 # Run after-edit against real child processes with controlled outcomes.
 after = Path(tempfile.mkdtemp())
