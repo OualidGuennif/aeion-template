@@ -11,6 +11,7 @@ import os
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from datetime import date, timedelta
 from importlib.machinery import SourceFileLoader
@@ -186,10 +187,13 @@ class Judge(Fixture):
 
     def test_a_requirements_line_without_a_version_is_named(self):
         good = ("six==1.17.0", "a.b_c[x, y] == 1!2.0.post1+cu124 ; python_version < '3.15'  # why", "", "# a word", "--index-url https://x.test/simple",
-                "-c limits.txt", "six==1.17.0 \\\n    --hash=sha256:aa \\\n    --hash=sha256:bb", "-r base-requirements.txt", "--requirement=base-requirements.txt")
+                "-c limits.txt", "six==1.17.0 \\\n    --hash=sha256:aa \\\n    --hash=sha256:bb", "-r base-requirements.txt", "--requirement=base-requirements.txt",
+                "  --index-url https://x.test/simple", "# a word \\", "six==1.17.0 \\\n  # a word \\", "six==1.17.0 \\")
         bad = ("pyyaml", "pyyaml>5.0", "pyyaml>=5.1", "pyyaml<5.4", "pyyaml!=6.0", "pyyaml~=6.0", "pyyaml==5.*", "pyyaml===6.0", "pyyaml==6.0,>5", "pyyaml==6.0 six==1.17.0",
                "pyyaml @ git+https://x.test/y", "git+https://x.test/y", "https://x.test/y.whl", "./local", "-e .", "-e.", "--editable=.", "-r absent.txt", "-rabsent.txt",
-               "-r ../app/other.txt", "pyyaml==${V}", "pyyaml \\\n    --hash=sha256:aa", "pyyaml \\\n  ==6.0 \\\n  ,>5")
+               "-r ../app/other.txt", "pyyaml==${V}", "pyyaml \\\n    --hash=sha256:aa", "pyyaml \\\n  ==6.0 \\\n  ,>5",
+               "  --editable .", "\t--requirement absent.txt", "  -r absent.txt", "--edit .", "--pre -e .", "--index-url https://x.test/simple --requirement absent.txt",
+               "-r base-requirements.txt -e .")
         paths = self.write({"app/requirements.txt": "\n".join(good), "app/base-requirements.txt": "six==1.17.0", "uv.lock": "nothing of it is read here"})
         self.assertEqual([], osv.unpinned(self.tree, paths))
         for line in bad:
@@ -198,6 +202,22 @@ class Judge(Fixture):
                 problems = osv.unpinned(self.tree, paths)
                 self.assertEqual(1, len(problems), problems)
                 self.assertTrue(problems[0].startswith("app/requirements.txt:3: no exact version"), problems)
+        for text, line in (("six==1.17.0\n# a word \\\npyyaml>=5.0\n", 3), ("six==1.17.0\npyyaml>=5.0 \\", 2)):
+            with self.subTest(text=text):
+                self.write({"app/requirements.txt": text})
+                self.assertEqual([f"app/requirements.txt:{line}"], [problem.split(": ")[0] for problem in osv.unpinned(self.tree, paths)])
+
+    def test_a_long_line_of_a_requirements_file_is_read_in_time(self):
+        for line in ("six" + " " * 200_000 + ">=1", "a" * 200_000, "-r" + " =" * 100_000, "six[" + "a, " * 70_000, "six==" + "1" * 200_000 + " " * 200_000 + "x"):
+            with self.subTest(line=line[:9]):
+                paths, start = self.write({"requirements.txt": line}), time.monotonic()
+                self.assertEqual(1, len(osv.unpinned(self.tree, paths)))
+                self.assertLess(time.monotonic() - start, 5)
+
+    def test_a_package_the_scanner_gives_no_version_is_named(self):
+        read = {"requirements.txt": ["six"]}
+        self.assertEqual(["requirements.txt: the scanner gives no version for six, so nothing was checked"],
+                         self.judge(0, read, scanned=read, version=""))
         # A lockfile may hold the project itself, which has none.
         self.assertEqual([], self.judge(0, {"uv.lock": ["mine"]}, scanned=("uv.lock",), version=""))
 
@@ -347,7 +367,15 @@ sys.exit(1)
 
     def test_only_ci_names_the_start_of_a_change(self):
         self.git("init", "-q")
-        with mock.patch.dict(os.environ, {"GITHUB_EVENT_NAME": "push", "GITHUB_REF": "refs/heads/main", "GITHUB_SHA": "x"}):
+        told = tempfile.NamedTemporaryFile("w+", suffix=".json")
+        self.addCleanup(told.close)
+
+        def event_says(before):
+            Path(told.name).write_text(json.dumps({"before": before}), encoding="utf-8")
+
+        event_says("0" * 40)
+        with mock.patch.dict(os.environ, {"GITHUB_EVENT_NAME": "push", "GITHUB_REF": "refs/heads/main", "GITHUB_SHA": "x",
+                                          "GITHUB_EVENT_PATH": told.name}):
             self.assertIsNone(osv.start_of_change(self.tree))  # no commit yet
         first, second = self.commit({"a": "1"}), self.commit({"a": "2"})
         merge = self.git("commit-tree", "HEAD^{tree}", "-p", first, "-p", second, "-m", "m")
@@ -358,10 +386,15 @@ sys.exit(1)
                 (merge, "pull_request", "refs/heads/task", merge, None), (merge, "pull_request", pull, second, None),
                 (second, "pull_request", pull, second, None), (second, "push", "refs/heads/task", second, None),
                 (second, "schedule", main, second, None), (first, "push", main, first, None)):
-            with self.subTest(event=event, ref=ref, start=start):
-                self.git("checkout", "-q", "--detach", head)
-                with mock.patch.dict(os.environ, {"GITHUB_EVENT_NAME": event, "GITHUB_REF": ref, "GITHUB_SHA": sha}):
-                    self.assertEqual(start, osv.start_of_change(self.tree))
+            for before in (first, "0" * 40):
+                with self.subTest(event=event, ref=ref, start=start, before=before):
+                    self.git("checkout", "-q", "--detach", head)
+                    event_says(before)
+                    with mock.patch.dict(os.environ, {"GITHUB_EVENT_NAME": event, "GITHUB_REF": ref, "GITHUB_SHA": sha,
+                                                      "GITHUB_EVENT_PATH": told.name}):
+                        # A push of several commits started before the parent of the last one: no start is known.
+                        expected = None if event == "push" and before != first else start
+                        self.assertEqual(expected, osv.start_of_change(self.tree))
 
 
 class Fetch(Fixture):

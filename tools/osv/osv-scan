@@ -48,9 +48,11 @@ SCANNED = {lock for locks in MANIFESTS.values() for lock in locks} | {
 # The scanner does not read the .lock ones; the scan then names them.
 REQUIREMENTS = re.compile(r"(?:.*/)?(?:[^/]*requirements[^/]*|requirements/[^/]+)\.(?:txt|lock)")
 # The one form of a requirement that says which version was scanned, with its extras and its marker.
-PINNED = re.compile(r"[A-Za-z0-9][\w.-]*\s*(?:\[[\w\s,.-]*\])?\s*==\s*[\w.!+-]+\s*(?:;.*)?")
-# The options of a requirements file that name a package or another file; the others name none.
-NAMES = re.compile(r"(-e|--editable|-r|--requirement)(?:[\s=]+|(?<=-[er]))(.+)")
+PINNED = re.compile(r"[A-Za-z0-9][\w.-]*+\s*+(?:\[[\w\s,.-]*+\]\s*+)?==\s*+[\w.!+-]++\s*+(?:;.*)?")
+# The options of a requirements file that name a package or another file, which pip also takes shortened.
+NAMES = r"(-[er]|--ed[a-z]*|--requirem[a-z]*)"
+NAMED = re.compile(NAMES + r"(?:[\s=]++|(?<=-[er]))(.+)")
+NAMING = re.compile(r"(?:^|\s)" + NAMES)
 # These files also exist without a dependency; they count only when this text is in them.
 DECLARES = {"go.mod": re.compile(r"^\s*require\b", re.M), "pom.xml": re.compile(r"<dependency>")}
 EXIT = {
@@ -137,15 +139,23 @@ def unpinned(tree, scanned):
     problems = []
     for path in filter(REQUIREMENTS.fullmatch, scanned):
         first, line = 1, ""
-        for number, part in enumerate((tree / path).read_text(encoding="utf-8", errors="replace").splitlines(), 1):
-            line += part.removesuffix("\\")
-            if part.endswith("\\"):
+        parts = (tree / path).read_text(encoding="utf-8", errors="replace").splitlines()
+        # The line added at the end closes a last one that goes on.
+        for number, part in enumerate([*parts, ""], 1):
+            # Like pip: a line that is only a comment never goes on.
+            comment = part.lstrip().startswith("#")
+            line += f" {part}" if comment else part.removesuffix("\\")
+            if part.endswith("\\") and not comment:
                 continue
-            # What is left is the requirement alone: no comment, and no hash or other option behind it.
-            words = re.split(r"(?:^|\s)#|\s--", line)[0].strip()
-            named = NAMES.fullmatch(words)
-            included = named and "r" in named[1] and os.path.normpath(Path(path).parent / named[2].strip()) in scanned
-            if words and not (included or PINNED.fullmatch(words) or words.startswith("-") and not named):
+            words = re.split(r"(?:^|\s)#", line)[0].strip()
+            if words.startswith("-"):
+                named = NAMED.fullmatch(words)
+                file = named and "r" in named[1] and os.path.normpath(Path(path).parent / named[2])
+                fixed = file in scanned or not NAMING.search(words)
+            else:
+                # Behind the requirement stand its hashes.
+                fixed = not words or PINNED.fullmatch(re.split(r"\s--", words)[0].strip())
+            if not fixed:
                 problems.append(f"{path}:{first}: no exact version, so nothing was checked; pin it with ==, or name a "
                                 "requirements file that git tracks")
             first, line = number + 1, ""
@@ -233,6 +243,11 @@ def judge(code, text, errors, tree, scanned, manifests, entries, before=frozense
     problems += [f"{path}: the scanner read no package in it; commit the same dependencies in a file it reads "
                  "(knowledge/policies/security.md, Scans and reviews)" for path in scanned if not packages.get(path)]
 
+    # Without a version the scanner looked up nothing.
+    problems += [f"{path}: the scanner gives no version for {item['package']['name']}, so nothing was checked"
+                 for path, items in packages.items() if REQUIREMENTS.fullmatch(path)
+                 for item in items if not item["package"].get("version")]
+
     # Every manifest has a lockfile, beside it or above it, that holds the packages it names.
     for manifest, (locks, needed) in manifests.items():
         lock = next((path for folder in Path(manifest).parents for path in (str(folder / lock) for lock in locks)
@@ -280,14 +295,17 @@ def run(binary, tree):
 
 def start_of_change(root):
     """In CI, the commit a change starts from: the target of a pull request, whose merge is checked out, or main before a
-    push to it. None anywhere else, and in a checkout without that commit: every vulnerability then counts."""
+    push of one commit or one merge. None anywhere else, and in a checkout without that commit: every vulnerability
+    then counts."""
     event, ref = os.environ.get("GITHUB_EVENT_NAME"), os.environ.get("GITHUB_REF", "")
     try:
         head, *parents = git(root, "rev-list", "--parents", "--max-count=1", "HEAD").split()
-    except Refusal:
+        # A push may bring several commits: only GitHub knows where main was.
+        before = json.loads(Path(os.environ["GITHUB_EVENT_PATH"]).read_text(encoding="utf-8")).get("before")
+    except (Refusal, KeyError, OSError, ValueError):
         return None
     merge = event == "pull_request" and re.fullmatch(r"refs/pull/\d+/merge", ref) and len(parents) == 2
-    pushed = event == "push" and ref == "refs/heads/main" and parents
+    pushed = event == "push" and ref == "refs/heads/main" and parents and parents[0] == before
     return parents[0] if head == os.environ.get("GITHUB_SHA") and (merge or pushed) else None
 
 

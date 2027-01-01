@@ -67,6 +67,7 @@ STYLE = re.compile(
 ASIDE = (re.compile(r"^\[[^\]\n]{0,200}\]:[ \t]{0,9}[^\s()]{1,500}[ \t]{1,9}[\"'(]([^\n]*)$", re.M),   # [//]: # (a Markdown comment)
          re.compile(r"\]\([^\s()]{1,500}[ \t]{1,9}\"([^\"\n]{20,2000})\"\)"),                          # the title of a link
          re.compile(r"!\[([^\[\]\n]{40,2000})[\[\]]"))                                                 # the text of a picture, up to one inside it
+PICTURE = re.compile(r"!\[[^\[\]\n]{0,2000}\]\([^()\s]{0,500}\)")
 
 TAKES_OVER = re.compile(
     r"\b(?:ANTHROPIC|OPENAI|GOOGLE_GEMINI|GEMINI)_(?:API_)?BASE_URL\b|enableAllProjectMcpServers|auto-?approve|bypassPermissions|dangerously"
@@ -128,6 +129,9 @@ def hidden_parts(suffix, text):
     for pattern in ASIDE:
         for hit in pattern.finditer(text):
             yield hit.start(), hit[1]
+    # Without the pictures inside it, the text of an outer one can be read to its end.
+    for hit in ASIDE[-1].finditer(PICTURE.sub(lambda inner: " " * len(inner[0]), text)):
+        yield hit.start(), hit[1]
 
 
 def twice(text):

@@ -912,6 +912,11 @@ def programs(line):
     return found
 
 
+# A number is part of a redirection only where a word starts: the 2 behind an escaped space belongs to its word.
+words = shell_commands.simple_commands(r"printf x\ 2</dev/null 5 </dev/null 2>/dev/null")[0]
+if words != ["printf", "x 2", "5"]:
+    failures.append(f"the number before a redirection: {words}")
+passes += 1
 # How a command is written behind a launcher: {o} its options, {c} the command as words, {q} the command as one text.
 BEHIND = {name: name + " {o} {c}" for name in (
     "sudo", "doas", "time", "nohup", "nice", "xargs", "command", "builtin", "exec", "watch", "stdbuf", "setsid", "busybox",
@@ -1163,10 +1168,10 @@ if set(CHANGES) != guard.SETTINGS_WRITES:
 # whatever the shell makes of the words before the change.
 GIVEN = {"EMPTY": "", "MANY": ". accounts github.com/x"}
 ROOTS = ("", "--root .", "--root=.", "--root $EMPTY .", "--root . $EMPTY", "--root=. {fd}>/dev/null", "--root $(true) .", "--root $( (true) ) .", "$EMPTY",
-         "$EMPTY --root .", "{fd}>/dev/null", "2>/dev/null")
+         "$EMPTY --root .", "{fd}>/dev/null")
 lines = [f"{TOOL} {root} {' '.join(change)}" for root in ROOTS for change in CHANGES.items()] + [f"{TOOL} --root $MANY", f"{TOOL} --root=$MANY", f"{TOOL} $MANY"]
 with ThreadPoolExecutor(8) as pool:
-    said = list(pool.map(lambda line: subprocess.run(["bash", "-c", f"exec 8>&2; {line.replace('2>/dev/null', '')}"], cwd=ROOT, env={**os.environ, **GIVEN},
+    said = list(pool.map(lambda line: subprocess.run(["bash", "-c", line], cwd=ROOT, env={**os.environ, **GIVEN},
                                                      stdin=subprocess.DEVNULL, capture_output=True, text=True).stderr, lines))
 written = [line for line, error in zip(lines, said) if "terminal" in error]
 if len(written) < len(lines) // 2:

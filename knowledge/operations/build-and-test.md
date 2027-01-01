@@ -125,7 +125,7 @@ No suite of the template takes from Python's `random` anything but `random.Rando
 `tools/git-hooks/tests/test_host_hooks.py` refuses it, and is silent about the tests of a project that adopted the template.
 
 CI runs every check on Python 3.14, the minimum. In Æion Template's own repository a second job runs the
-suites on 3.15; a project made from the template does not pay for it.
+suites on 3.15 and a third on macOS; a project made from the template does not pay for them.
 
 The session start names a Python older than 3.14 and goes on: the guards still work there, and refusing to
 start would turn them off. It also names the doc gate's mode and framework mode, and, when the code carries

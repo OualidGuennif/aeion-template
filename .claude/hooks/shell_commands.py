@@ -309,7 +309,7 @@ FIND_MARK = {chr(0xE080 + ord(char)): char for char in "();"}
 
 
 # The 2 of 2> is no word; the 5 of `head -n 5 < x` is one, and so is all that stands in quotes.
-REDIRECT_FROM = re.compile(r"""('[^']*'|"(?:\\.|[^"\\])*"|\\.)|(?<![^\s;&|()<>])\d+(?=[<>])""", re.S)
+REDIRECT_FROM = re.compile(r"""('[^']*'|"(?:\\.|[^"\\])*"|\\.[0-9]*)|(?<![^\s;&|()<>])[0-9]+(?=[<>])""", re.S)
 
 
 @functools.lru_cache(maxsize=None)
