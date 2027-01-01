@@ -8,6 +8,8 @@ generated:
   by: aeion-template/4.4
   at: 2026-12-08
 verified:
+  - at: 2027-01-01
+    what: "test_crypto_check.py passes; its new case, that no message advises Ed25519 or ES256, fails on v6.4.4; the dates read on NIST's page of 2026-12-30"
   - at: 2026-12-08
     what: "test_crypto_check.py: 10 passed; its cases for none in any allowlist shape, Go and java-jwt RSA names, a CR in a line, paths with spaces and an untracked link fail on earlier versions; a scratch MD5 and RS256 commit failed C1 and C2, then passed with a waiver and an ADR"
 sources:
@@ -37,6 +39,8 @@ sources:
     title: "NIST FIPS 186-5: digital signatures, EdDSA included"
   - resource: https://csrc.nist.gov/pubs/sp/800/131/a/r2/final
     title: "NIST SP 800-131A Rev. 2: algorithm transitions (SHA-1 disallowed for signatures)"
+  - resource: https://csrc.nist.gov/News/2026/accelerating-cryptographic-algorithm-transition
+    title: "NIST, 2026-12-30: curves under 384 bits deprecated now, disallowed after 2027"
   - resource: https://csrc.nist.gov/pubs/fips/203/final
     title: "NIST FIPS 203: ML-KEM"
   - resource: https://csrc.nist.gov/pubs/fips/204/final
@@ -58,7 +62,7 @@ value, so changing an algorithm later breaks nothing; and one rule for what may 
 | --- | --- | --- | --- |
 | Passwords | argon2id, at least 19 MiB, 2 iterations, 1 lane (OWASP), stored as its PHC string | bcrypt, scrypt, PBKDF2: verify an existing hash, then rehash it to argon2id at that login | MD5, SHA-1, any fast hash, encryption |
 | Random tokens (sessions, resets, API keys) | 128 bits or more from the OS CSPRNG; store `sha256:<hex>` of the token, or HMAC-SHA-256 under a server key; compare in constant time | | the token itself; a fast hash of a password or any guessable value |
-| Signatures | Ed25519 (EdDSA) or ES256 (ECDSA P-256) | RS256 and the other RSA signatures (RS384, RS512, PS256-PS512), for a party that verifies nothing else | `alg: none`; SHA-1 based |
+| Signatures | ES384 (ECDSA P-384); ML-DSA (FIPS 204) where every party supports it | Ed25519 and ES256 (P-256), until the end of 2027; RS256 and the other RSA signatures (RS384, RS512, PS256-PS512), for a party that verifies nothing else | `alg: none`; SHA-1 based |
 | Message authentication | HMAC-SHA-256, one key per purpose | | MD5, SHA-1 |
 
 The ADR names the party or the stored data that needs the old algorithm, and the way out of it; it
@@ -68,10 +72,25 @@ lists the code that uses the algorithm in its `sources` (the check below reads t
   one algorithm, and any other `alg` is refused (RFC 8725). Otherwise a token signed HS256 with an
   RSA public key as the secret passes as RS256.
 - **A shared HMAC key never signs what another party only verifies.** A JWT one service issues
-  and another verifies is signed (Ed25519 or ES256): with HS256 the verifier holds the key and can
+  and another verifies is signed (ES384): with HS256 the verifier holds the key and can
   mint the issuer's tokens. A payment or webhook provider's HMAC (Stripe's, for example) is that provider's
   protocol, not a choice: verify it in constant time, with the key in the secret store
   ([security](security.md)).
+
+## Small curves end in 2027
+
+On 2026-12-30 NIST deprecated the elliptic curves under 384 bits it still approved, P-256 and Ed25519
+included, and disallows them after 2027-12-31, except to verify what is already signed and to recompute the keys of
+what is already protected. RSA and P-384 are deprecated after 2028 and planned to end after 2032:
+P-384 is the step, ML-DSA the target.
+
+- **New code** signs with ES384, or with ML-DSA where every party supports it.
+- **Existing Ed25519 and ES256 keys** keep working. Finish replacing them by 2027-12-31, with the
+  migration below.
+- **A party that accepts nothing else** (some passkeys, SSH servers, payment providers) gets its curve
+  until then. The date has no exception for it: ask for its plan, and record the gap in an ADR.
+- **Key exchange** is ML-KEM (FIPS 203). Current TLS and SSH offer it together with X25519
+  (`X25519MLKEM768`, `mlkem768x25519-sha256`): leave it on.
 
 ## Every stored value names its algorithm
 
@@ -95,8 +114,7 @@ Only an attack on the full algorithm or an official recommendation (NIST, ANSSI,
 measures how far cryptanalysis reaches; it breaks nothing. The 2026 articles that made an adopted
 project doubt SHA-256 concerned reduced-step versions, while the 64-step hash holds. A blog post, a
 vendor note without its primary source, or a benchmark is recorded and changes nothing.
-Post-quantum, ML-KEM (FIPS 203) for key establishment and ML-DSA (FIPS 204) for signatures are the
-targets when the watch finds a migration due.
+NIST's schedule of 2026-12-30 is such a recommendation: it moved the signatures above.
 
 ## The check on a change
 
@@ -107,6 +125,9 @@ the lines a change adds, so existing code never fails it, and refuses:
 - **C2**, a compatibility-only algorithm (the RSA signatures, PKCS#1 v1.5, bcrypt, scrypt, PBKDF2)
   in a file no ADR in `knowledge/decisions/` covers: the ADR lists the file, or a folder holding it,
   in its `sources` and names the algorithm.
+
+It does not refuse Ed25519 or ES256, which some passkeys, SSH servers and payment providers still
+require: the review of the change asks who needs them.
 
 A non-security use, a cache key, git's SHA-1 object id or a checksum against accidental corruption,
 carries `crypto-check: <why>` on its line, where a reviewer reads the reason. Markdown is not read,
