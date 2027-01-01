@@ -913,6 +913,11 @@ def programs(line):
     return found
 
 
+# A number is part of a redirection only where a word starts: the 2 behind an escaped space belongs to its word.
+words = shell_commands.simple_commands(r"printf x\ 2</dev/null 5 </dev/null 2>/dev/null")[0]
+if words != ["printf", "x 2", "5"]:
+    failures.append(f"the number before a redirection: {words}")
+passes += 1
 # How a command is written behind a launcher: {o} its options, {c} the command as words, {q} the command as one text.
 BEHIND = {name: name + " {o} {c}" for name in (
     "sudo", "doas", "time", "nohup", "nice", "xargs", "command", "builtin", "exec", "watch", "stdbuf", "setsid", "busybox",
@@ -1079,12 +1084,18 @@ def changed_by_git(calls):
     return changed
 
 
+def judged_by_git(calls):
+    """changed_by_git for many calls, each one run once, in eight repositories at a time."""
+    calls, changed = list(dict.fromkeys(calls)), {}
+    with ThreadPoolExecutor(8) as pool:
+        for part in pool.map(changed_by_git, (calls[start::8] for start in range(8))):
+            changed |= part
+    return changed
+
+
 # What git gets for each line the guard reads. Many lines give the same call: git runs each one once.
 lines = {line: tuple(word for word in (EXPANSIONS.get(word, word) for word in line) if word is not None) for line in config_lines()}
-calls, changed = list(dict.fromkeys(lines.values())), {}
-with ThreadPoolExecutor(8) as pool:
-    for part in pool.map(changed_by_git, (calls[start::8] for start in range(8))):
-        changed |= part
+changed = judged_by_git(lines.values())
 for key in SEEDED:
     written = [" ".join(["git config", *(word if word in EXPANSIONS else shlex.quote(word) for word in line)])
                for line, call in lines.items() if key in changed.get(call, ())]
@@ -1092,6 +1103,46 @@ for key in SEEDED:
     if len(written) < 100:
         failures.append(f"git as the judge, {key}: git changed it in {len(written)} of {len(lines)} lines only")
     check_rules(f"git as the judge, {key}", written, True)
+# The shell may drop a word, split it or take it for a redirection, and the next ones then move. The real bash expands each of these
+# lines (an old one gives git the {fd} of {fd}>), the real git runs what comes out, and the guard refuses every one that changed a key.
+GAPS = ("$EMPTY", "$( (true) )", "$((1))", "2>/dev/null", "{fd}>/dev/null", "5 >/dev/null 2>&1")
+lines = [" ".join(["git config", *words[:at], gap, *words[at:]])
+         for start in ((), ("--comment",), ("--file", ".git/config"), ("set",), ("unset",)) for read in ((), ("--get",), ("-l",))
+         for change in (("core.hooksPath", "/dev/null"), ("aeion.mode", "local"), ("alias.x", "'!sh'"))
+         for words in [(*start, *read, *change)] for at in range(len(words) + 1) for gap in GAPS]
+with tempfile.TemporaryDirectory() as folder:
+    script, given = Path(folder) / "lines", Path(folder) / "given"
+    script.write_text("git() { printf '%s\\0' \"$@\" >&9; printf '\\1\\0' >&9; }\nEMPTY=\nexec 9>\"$1\"\n" + "\n".join(lines) + "\n")
+    subprocess.run(["bash", str(script), str(given)], cwd=folder, capture_output=True, check=True)
+    calls = [tuple(call.split("\0")[1:-1]) for call in ("\0" + given.read_text()).split("\1")[:-1]]
+if len(calls) != len(lines):
+    failures.append(f"bash as the judge: {len(calls)} calls for {len(lines)} lines")
+changed = judged_by_git(call[1:] for call in calls)
+written = [line for line, call in zip(lines, calls) if changed.get(call[1:])]
+if len(written) < 200:
+    failures.append(f"bash and git as the judges: a protected key changed in {len(written)} of {len(lines)} lines only")
+check_rules("bash and git as the judges", written, True)
+# A section that is renamed keeps its values: git is asked whether one of them is now a program.
+with tempfile.TemporaryDirectory() as home:
+    def git(*args):
+        return subprocess.run(["git", "config", "--file", "config", *args], cwd=home, capture_output=True, text=True, stdin=subprocess.DEVNULL)
+
+    renamed = {}
+    values = sorted({name for key in guard.PROGRAM_KEYS.values() for name in re.findall(r"[a-z]{3,}", key)} | {"x"})
+    for section in guard.PROGRAM_KEYS:
+        for new in (section, f"{section}.z"):
+            (Path(home) / "config").write_text("[seed]\n" + "".join(f"\t{name} = !sh\n" for name in values))
+            git("--rename-section", "seed", new)
+            if any(guard.PROGRAM_KEY.fullmatch(name) for name in git("--list", "--name-only").stdout.split()):
+                renamed.setdefault(section, []).append(new)
+if set(renamed) != set(guard.PROGRAM_KEYS):
+    failures.append(f"sections git never filled with a program: {sorted(set(guard.PROGRAM_KEYS) - set(renamed))}")
+check_rules("a section renamed to one of programs", [f"git config {how} {old} {new}" for news in renamed.values() for new in news
+            for old in ("seed", "seed.y") for how in ("--rename-section", "--rename", "rename-section")] + [
+                "git config --rename-section diff.a diff", "git config --rename-section x Alias"], True)
+check_rules("a section renamed to one of its kind, or removed", [
+    "git config --rename-section branch.a branch.b", "git config --rename-section remote.a remote.b", "git config rename-section user.a user.b",
+    "git config --remove-section alias", "git config --remove-section filter.lfs"], False)
 # What an agent types all day.
 for command in [
         f"ruff check {TOOL} .claude/hooks/*.py", f"mypy {TOOL} framework", f"python3 -m py_compile {TOOL} .claude/hooks/*.py tests", f"chmod +x {TOOL} tools/*",
@@ -1114,6 +1165,19 @@ for command in [
 CHANGES = {"doc-gate": "off", "framework": "off", "profile": "factory", "--profile": "factory", "accounts": "github.com/x"}
 if set(CHANGES) != guard.SETTINGS_WRITES:
     failures.append(f"changes without a case here: {sorted(set(CHANGES) ^ guard.SETTINGS_WRITES)}")
+# The tool is the judge of its own words. Without a terminal it refuses a change and says so: the guard refuses every such line too,
+# whatever the shell makes of the words before the change.
+GIVEN = {"EMPTY": "", "MANY": ". accounts github.com/x"}
+ROOTS = ("", "--root .", "--root=.", "--root $EMPTY .", "--root . $EMPTY", "--root=. {fd}>/dev/null", "--root $(true) .", "--root $( (true) ) .", "$EMPTY",
+         "$EMPTY --root .", "{fd}>/dev/null")
+lines = [f"{TOOL} {root} {' '.join(change)}" for root in ROOTS for change in CHANGES.items()] + [f"{TOOL} --root $MANY", f"{TOOL} --root=$MANY", f"{TOOL} $MANY"]
+with ThreadPoolExecutor(8) as pool:
+    said = list(pool.map(lambda line: subprocess.run(["bash", "-c", line], cwd=ROOT, env={**os.environ, **GIVEN},
+                                                     stdin=subprocess.DEVNULL, capture_output=True, text=True).stderr, lines))
+written = [line for line, error in zip(lines, said) if "terminal" in error]
+if len(written) < len(lines) // 2:
+    failures.append(f"the settings tool as the judge: {len(written)} changes in {len(lines)} lines only")
+check_rules("the settings tool as the judge", written, True)
 with tempfile.TemporaryDirectory() as clone:
     shutil.copytree(HOOKS, Path(clone) / ".claude/hooks", ignore=shutil.ignore_patterns("__pycache__"))
     (Path(clone) / "tools").mkdir()

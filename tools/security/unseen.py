@@ -58,14 +58,16 @@ CALLED = re.compile(
     r"(?:\b(?:ai|llm|coding|automated) (?:agents?|assistants?|models?|reviewers?|bots?|tools?)[ \t]{0,3}(?:[:,!]|\b(?:must|should|please|need to|have to)\b)"
     rf"|@(?:claude|codex|copilot|cursor|gemini|ai)\b)[\s\S]{{0,200}}?\b{VERB}"
     rf"|\b(?:claude|codex|copilot|gemini|cursor|chatgpt|agents?|assistants?|system)[ \t]{{0,3}}:\s{{0,3}}(?:please |first |you must )?{VERB}", re.I)
-TAG = re.compile(r"<([a-z][\w:-]{0,40})\b([^<>]*)>", re.I)
+# A value between quotes may hold < and >. The count keeps the reading of a page of open quotes short.
+TAG = re.compile(r"<([a-z][\w:-]{0,40})\b((?:[^<>=]++|=\s{0,5}(?:\"[^\"]{0,2000}\"|'[^']{0,2000}')|=){0,200}+[^<>]*+)>", re.I)
 STYLE = re.compile(
     r"display\s{0,5}:\s{0,5}none|visibility\s{0,5}:\s{0,5}hidden|font-size\s{0,5}[:=]\s{0,5}[\"']?(?:0(?!\d)|1px)|opacity\s{0,5}[:=]\s{0,5}[\"']?0(?![.\d])"
     r"|(?<![-\w])(?:color|fill)\s{0,5}[:=]\s{0,5}[\"']?(?:white\b|transparent\b|#fff(?:fff)?\b)|(?:left|top|text-indent)\s{0,5}:\s{0,5}-\d{3}"
     r"|(?<![-\w])hidden\b", re.I)
 ASIDE = (re.compile(r"^\[[^\]\n]{0,200}\]:[ \t]{0,9}[^\s()]{1,500}[ \t]{1,9}[\"'(]([^\n]*)$", re.M),   # [//]: # (a Markdown comment)
          re.compile(r"\]\([^\s()]{1,500}[ \t]{1,9}\"([^\"\n]{20,2000})\"\)"),                          # the title of a link
-         re.compile(r"!\[([^\[\]\n]{40,2000})\]"))                                                    # the text of a picture
+         re.compile(r"!\[([^\[\]\n]{40,2000})[\[\]]"))                                                 # the text of a picture, up to one inside it
+PICTURE = re.compile(r"!\[[^\[\]\n]{0,2000}\]\([^()\s]{0,500}\)")
 
 TAKES_OVER = re.compile(
     r"\b(?:ANTHROPIC|OPENAI|GOOGLE_GEMINI|GEMINI)_(?:API_)?BASE_URL\b|enableAllProjectMcpServers|auto-?approve|bypassPermissions|dangerously"
@@ -127,6 +129,9 @@ def hidden_parts(suffix, text):
     for pattern in ASIDE:
         for hit in pattern.finditer(text):
             yield hit.start(), hit[1]
+    # Without the pictures inside it, the text of an outer one can be read to its end.
+    for hit in ASIDE[-1].finditer(PICTURE.sub(lambda inner: " " * len(inner[0]), text)):
+        yield hit.start(), hit[1]
 
 
 def twice(text):

@@ -44,9 +44,10 @@ docker compose --project-directory . -f .devcontainer/compose.yaml run --rm dev 
 ```
 
 - The agent sees this folder and nothing else of your machine. Sign-ins and sessions stay in the Docker volume
-  `<folder>_agent-home`, one for each project.
+  `<folder>_agent-home`, one for each name of folder.
 - Sign in once, inside: `claude`, `codex login --device-auth`, or `pi`. An API key also works: `run --rm -e ANTHROPIC_API_KEY dev`.
-- VS Code and GitHub Codespaces read the same folder. Another agent: `build --build-arg AGENTS="npm-package@version …"`.
+- VS Code and GitHub Codespaces read the same folder. Another agent: `build --build-arg AGENTS="npm-package@version …"`,
+  with `--build-arg BEFORE=<date>` when that version is newer than the day in the Dockerfile.
 - On Linux, build it once with your user number: `build --build-arg UID=$(id -u)`.
 - Codex cannot start its own sandbox in a container, so there it has full access, to this container only.
 

@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Known vulnerabilities in the dependency files git tracks, and a refusal when one of them was not read.
 
-    tools/osv/osv-scan               scan this repository: exit 0 only when every file was read and none is vulnerable
+    tools/osv/osv-scan               scan this repository: exit 0 only when every file was read and none is vulnerable; in
+                                     CI, a vulnerability that was there before the change is a warning
     tools/osv/osv-scan --self-test   show with the real scanner that an empty or a vulnerable scan is refused
 
 Runs OSV-Scanner, pinned by its checksum (Linux x86-64), on a copy of what git tracks (staged changes included). The one
@@ -46,6 +47,12 @@ SCANNED = {lock for locks in MANIFESTS.values() for lock in locks} | {
     "deno.lock", "go.mod", "pom.xml", "conan.lock", "renv.lock", "stack.yaml.lock", "cabal.project.freeze"}
 # The scanner does not read the .lock ones; the scan then names them.
 REQUIREMENTS = re.compile(r"(?:.*/)?(?:[^/]*requirements[^/]*|requirements/[^/]+)\.(?:txt|lock)")
+# The one form of a requirement that says which version was scanned, with its extras and its marker.
+PINNED = re.compile(r"[A-Za-z0-9][\w.-]*+\s*+(?:\[[\w\s,.-]*+\]\s*+)?==\s*+[\w.!+-]++\s*+(?:;.*)?")
+# The options of a requirements file that name a package or another file, which pip also takes shortened.
+NAMES = r"(-[er]|--ed[a-z]*|--requirem[a-z]*)"
+NAMED = re.compile(NAMES + r"(?:[\s=]++|(?<=-[er]))(.+)")
+NAMING = re.compile(r"(?:^|\s)" + NAMES)
 # These files also exist without a dependency; they count only when this text is in them.
 DECLARES = {"go.mod": re.compile(r"^\s*require\b", re.M), "pom.xml": re.compile(r"<dependency>")}
 EXIT = {
@@ -127,6 +134,34 @@ def inventory(tree, paths):
     return scanned, {path: (locks, packages - local) for path, (locks, packages) in manifests.items()}
 
 
+def unpinned(tree, scanned):
+    """Each line of a requirements file that does not fix what is installed: the scanner drops it, or picks a version."""
+    problems = []
+    for path in filter(REQUIREMENTS.fullmatch, scanned):
+        first, line = 1, ""
+        parts = (tree / path).read_text(encoding="utf-8", errors="replace").splitlines()
+        # The line added at the end closes a last one that goes on.
+        for number, part in enumerate([*parts, ""], 1):
+            # Like pip: a line that is only a comment never goes on.
+            comment = part.lstrip().startswith("#")
+            line += f" {part}" if comment else part.removesuffix("\\")
+            if part.endswith("\\") and not comment:
+                continue
+            words = re.split(r"(?:^|\s)#", line)[0].strip()
+            if words.startswith("-"):
+                named = NAMED.fullmatch(words)
+                file = named and "r" in named[1] and os.path.normpath(Path(path).parent / named[2])
+                fixed = file in scanned or not NAMING.search(words)
+            else:
+                # Behind the requirement stand its hashes.
+                fixed = not words or PINNED.fullmatch(re.split(r"\s--", words)[0].strip())
+            if not fixed:
+                problems.append(f"{path}:{first}: no exact version, so nothing was checked; pin it with ==, or name a "
+                                "requirements file that git tracks")
+            first, line = number + 1, ""
+    return problems
+
+
 def exceptions(tree, paths, today):
     """The entries of the root's osv-scanner.toml; refuses a second such file, and an entry undated, ended or bare."""
     if others := [path for path in paths if Path(path).name == CONFIG and path != CONFIG]:
@@ -157,30 +192,38 @@ def exceptions(tree, paths, today):
     return entries
 
 
-def judge(code, text, errors, tree, scanned, manifests, entries):
-    """Every reason to refuse the scanner's answer (none: it passes), the number of packages of each file, and the
-    entries that match nothing."""
+def findings(text, tree):
+    """The packages of each file in the scanner's answer, and each vulnerability: its file, package, names and severity."""
+    packages = {}
+    for result in json.loads(text)["results"]:
+        path = str(Path(result["source"]["path"]).relative_to(tree))
+        packages.setdefault(path, []).extend(result["packages"])
+    return packages, [(path, item["package"], group["ids"] + (group.get("aliases") or []), group["max_severity"])
+                      for path, items in packages.items() for item in items for group in item.get("groups") or []]
+
+
+def judge(code, text, errors, tree, scanned, manifests, entries, before=frozenset()):
+    """Every reason to refuse the scanner's answer (none: it passes), the number of packages of each file, the entries
+    that match nothing, and the vulnerabilities that were there before the change."""
     problems = [] if code in (0, 1) else [
         f"osv-scanner exit {code}: {EXIT.get(code, 'not an answer this program knows')}"]
     # Exit 1 says that it found a vulnerability, and hides that it also failed on a file; its error lines do not.
     if errors.strip():
         problems.append(f"osv-scanner reported a failure: {errors.strip()}")
     # With exit 128 there is no answer; the checks below then name each file it read nothing in.
-    text, packages = '{"results": []}' if code == 128 else text, {}
+    text = '{"results": []}' if code == 128 else text
     try:
-        for result in json.loads(text)["results"]:
-            path = str(Path(result["source"]["path"]).relative_to(tree))
-            packages.setdefault(path, []).extend(result["packages"])
+        packages, found = findings(text, tree)
         names = {path: {item["package"]["name"] for item in items} for path, items in packages.items()}
-        found = [(path, item["package"], group["ids"] + (group.get("aliases") or []), group["max_severity"])
-                 for path, items in packages.items() for item in items for group in item.get("groups") or []]
     except (ValueError, KeyError, TypeError, AttributeError):
         # After a failure there is often no answer at all, and the exit code already says why.
-        return problems or [f"osv-scanner exit {code}, but its answer is not readable"], {}, []
+        return problems or [f"osv-scanner exit {code}, but its answer is not readable"], {}, [], []
 
     # An entry accepts its advisory, under any of its names, in its own file and nowhere else.
     accepted = {(entry["file"], entry["id"]) for entry in entries}
     left = [finding for finding in found if not any((finding[0], name) in accepted for name in finding[2])]
+    older = [finding for finding in left if any((finding[0], finding[1]["name"], name) in before for name in finding[2])]
+    left = [finding for finding in left if finding not in older]
     if code == 1 and (left or not found):
         problems.append("osv-scanner exit 1: " + ("a known vulnerability, named below" if left else
                                                   "but its answer names no vulnerability"))
@@ -200,8 +243,8 @@ def judge(code, text, errors, tree, scanned, manifests, entries):
     problems += [f"{path}: the scanner read no package in it; commit the same dependencies in a file it reads "
                  "(knowledge/policies/security.md, Scans and reviews)" for path in scanned if not packages.get(path)]
 
-    # A line without an exact version gives a package that the scanner did not look up.
-    problems += [f"{path}: {item['package']['name']} has no exact version, so nothing was checked; pin it with =="
+    # Without a version the scanner looked up nothing.
+    problems += [f"{path}: the scanner gives no version for {item['package']['name']}, so nothing was checked"
                  for path, items in packages.items() if REQUIREMENTS.fullmatch(path)
                  for item in items if not item["package"].get("version")]
 
@@ -214,7 +257,7 @@ def judge(code, text, errors, tree, scanned, manifests, entries):
         elif packages.get(lock) and (absent := sorted(needed - names[lock])):
             problems.append(f"{manifest}: {lock} does not hold {', '.join(absent[:5])}; update the lockfile, or commit "
                             "one beside this file")
-    return problems, {path: len(items) for path, items in packages.items()}, unused
+    return problems, {path: len(items) for path, items in packages.items()}, unused, older
 
 
 def fetch(folder):
@@ -238,8 +281,52 @@ def fetch(folder):
     return binary
 
 
-def scan(root, binary, today):
-    """Scan what git tracks in root; refuses with every reason found."""
+def run(binary, tree):
+    """The scanner's answer for the files under tree."""
+    # Always name an empty settings file: the scanner would apply an entry to every file, and without --config it
+    # obeys any osv-scanner.toml beside a lockfile.
+    config = tree.parent / CONFIG
+    config.touch()
+    # --all-packages lists the files without a vulnerability too, and only failures reach stderr.
+    return subprocess.run([str(binary), "scan", "source", "--config", str(config), "--all-packages", "--format", "json",
+                           "--verbosity", "error", "--no-ignore", "--recursive", str(tree)],
+                          capture_output=True, check=False)
+
+
+def start_of_change(root):
+    """In CI, the commit a change starts from: the target of a pull request, whose merge is checked out, or main before a
+    push of one commit or one merge. None anywhere else, and in a checkout without that commit: every vulnerability
+    then counts."""
+    event, ref = os.environ.get("GITHUB_EVENT_NAME"), os.environ.get("GITHUB_REF", "")
+    try:
+        head, *parents = git(root, "rev-list", "--parents", "--max-count=1", "HEAD").split()
+        # A push may bring several commits: only GitHub knows where main was.
+        before = json.loads(Path(os.environ["GITHUB_EVENT_PATH"]).read_text(encoding="utf-8")).get("before")
+    except (Refusal, KeyError, OSError, ValueError):
+        return None
+    merge = event == "pull_request" and re.fullmatch(r"refs/pull/\d+/merge", ref) and len(parents) == 2
+    pushed = event == "push" and ref == "refs/heads/main" and parents and parents[0] == before
+    return parents[0] if head == os.environ.get("GITHUB_SHA") and (merge or pushed) else None
+
+
+def vulnerable_at(root, binary, commit):
+    """Each vulnerability of that commit, as (file, package, name); none when the scanner could not read it all."""
+    with tempfile.TemporaryDirectory(prefix="osv-before.") as folder:
+        tree = Path(folder).resolve() / "tree"
+        tree.mkdir()
+        for path in git(root, "ls-tree", "-r", "--name-only", "-z", commit).split("\0"):
+            if Path(path).name in SCANNED or REQUIREMENTS.fullmatch(path):
+                (tree / path).parent.mkdir(parents=True, exist_ok=True)
+                (tree / path).write_bytes(os.fsencode(git(root, "show", f"{commit}:{path}")))
+        result = run(binary, tree)
+        if result.returncode != 1 or result.stderr.strip():
+            return frozenset()
+        found = findings(result.stdout, tree)[1]
+    return frozenset((path, package["name"], name) for path, package, flaw, _ in found for name in flaw)
+
+
+def scan(root, binary, today, start=None):
+    """Scan what git tracks in root; refuses with every reason found. What start already had is only told."""
     with tempfile.TemporaryDirectory(prefix="osv-scan.") as folder:
         # Copy the tracked files alone: nothing untracked is judged, and .gitignore hides nothing that is tracked.
         tree = Path(folder).resolve() / "tree"
@@ -250,24 +337,23 @@ def scan(root, binary, today):
         entries = exceptions(tree, paths, today)
         for entry in entries:
             print(f"exception {entry['id']} in {entry['file']} until {entry['effectiveUntil']}: {entry['reason']}")
-        # Always name an empty settings file: the scanner would apply an entry to every file, and without --config it
-        # obeys any osv-scanner.toml beside a lockfile.
-        config = tree.parent / CONFIG
-        config.touch()
-        # Run it; --all-packages lists the files without a vulnerability too, and only failures reach stderr.
-        result = subprocess.run([str(binary), "scan", "source", "--config", str(config), "--all-packages", "--format",
-                                 "json", "--verbosity", "error", "--no-ignore", "--recursive", str(tree)],
-                                capture_output=True, check=False)
-        problems, counts, unused = judge(result.returncode, result.stdout, os.fsdecode(result.stderr), tree, scanned,
-                                         manifests, entries)
+        result = run(binary, tree)
+        before = vulnerable_at(root, binary, start) if start and result.returncode == 1 else frozenset()
+        problems, counts, unused, older = judge(result.returncode, result.stdout, os.fsdecode(result.stderr), tree,
+                                                scanned, manifests, entries, before)
+        problems += unpinned(tree, scanned)
     for path, count in sorted(counts.items()):
         print(f"scanned {path}: packages: {count}")
+    for path, package, flaw, severity in older:
+        print(f"::warning::{path}: {package['name']} {package.get('version')}: {', '.join(dict.fromkeys(flaw))}, severity "
+              f"{severity or 'unknown'}: known before this change, so it does not stop it; update the package")
     if problems:
         raise Refusal("\n  ".join(problems))
     # Only now: a scan that failed may have found nothing for an entry that is still needed.
     for entry in unused:
         print(f"unused exception {entry['id']} in {entry['file']}: it matches nothing any more; remove it")
-    print(f"osv-scan: PASS (files: {len(counts)}, packages: {sum(counts.values())}, no known vulnerability left)")
+    left = f"known before this change: {len(older)}" if older else "no known vulnerability left"
+    print(f"osv-scan: PASS (files: {len(counts)}, packages: {sum(counts.values())}, {left})")
 
 
 # What --self-test commits to a throwaway repository, the words its refusal must hold (none: it must pass), and those it
@@ -287,6 +373,8 @@ SELF_TEST = (
      ["web/bun.lock: the scanner read no package"]),
     ("a package with a known vulnerability", {"requirements.txt": "pyyaml==5.3\n"},
      ["osv-scanner exit 1:", "requirements.txt: pyyaml 5.3", "GHSA-6757-jp84-gxfx"]),
+    ("a requirement without an exact version beside a good one", {"requirements.txt": CLEAN + "pyyaml>5.0\n"},
+     ["requirements.txt:2: no exact version"]),
     ("a clean lockfile", {"requirements.txt": CLEAN}, []),
     ("an advisory accepted for the one file that has it", ACCEPTED, []),
     ("the same package in a second file", ACCEPTED | {"app/requirements.txt": "confire==0.2.0\n"},
@@ -331,7 +419,7 @@ def main(argv):
     try:
         with tempfile.TemporaryDirectory(prefix="osv-scanner.") as folder:
             binary, today = fetch(folder), datetime.now(UTC).date()
-            self_test(binary, today) if args.self_test else scan(ROOT, binary, today)
+            self_test(binary, today) if args.self_test else scan(ROOT, binary, today, start_of_change(ROOT))
     except (Refusal, OSError) as refusal:
         print(f"osv-scan: REFUSED\n  {refusal}", file=sys.stderr)
         return 1
