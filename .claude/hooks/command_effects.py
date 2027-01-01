@@ -36,9 +36,10 @@ from project_files import SKIPPED, TOP_SKIPPED
 from secret_names import (EXAMPLES, HOME_FOLDERS, INSTALLED, WALK_LIMIT, account_file, brace_variants, glob_secret,
                           is_secret, joined_stores, named_secrets, named_stores, real_folder, real_path, secret_name, secret_store, secret_under,
                           shell_pattern)
-from shell_commands import (GIT_VALUE_FLAGS, QUOTED_GLOB, SHELLS, base_name, directories, fed_commands, group_variants, program,
-                            shell_words, simple_commands, split_once, unmarked, with_dollar_substitutions, with_text_marked,
-                            without_code_accessors, without_inert_heredocs, without_words, without_written_text)
+from shell_commands import (GIT_VALUE_FLAGS, GLUED, MARK, QUOTED_GLOB, SHELLS, base_name, directories, fed_commands, group_variants, place_of,
+                            program, shell_words, simple_commands, split_once, unmarked, with_text_marked, without_code_accessors,
+                            without_words, without_written_text)
+from substitutions import without_inert_heredocs
 
 TABLE = r"""
 cat,tac,rev,less,more,most,zcat,bzcat,xzcat,zless,md5,md5sum,sha1sum,sha256sum,sha512sum,shasum,b2sum,cksum,sum | read* | value: -a |
@@ -173,7 +174,7 @@ MAX_PATH, MAX_VALUES = 4096, 256
 FED_NAMES = {"xargs", "parallel", "read", "mapfile", "readarray", "eval", "source", "."} | SHELLS
 REMOTE = {"ssh", "docker", "podman", "docker-compose", "kubectl", "chroot"}
 ASSIGNED = re.compile(r"([A-Za-z_]\w*)\+?=(.*)", re.S)
-VARIABLE = re.compile(r"(\$\(\.\.\.\)|\$\{[^{}]*\}|\$\w+|\$[@*]|\{\})")
+VARIABLE = re.compile("(" + MARK.pattern.replace("([", "(?:[") + r"|\$\{[^{}]*\}|\$\w+|\$[@*]|\{\})")
 PARAMETER = re.compile(r"\$\{?(\w+|[@*])(?:\[[@*]\])?(?:(:?[-=+?]|%/)([^{}]*))?\}?")
 # A jq filter that only walks to a value opens and prints nothing else.
 JQ_PATH = re.compile(r'\s*(?:\.|(?:\.[A-Za-z_]\w*|\."[^"]*"|\.?\[(?:\d+|"[^"]*")?\])+)\s*')
@@ -352,10 +353,12 @@ def text_words(command):
     if re.search(r"`|<<", command) or not split_once(command)[1]:
         return []
     parts = fed_commands(with_text_marked(command))
+    # The commands of a substitution stand inside the pipe of the one that takes their value.
+    linked = {index for end, part in enumerate(parts) if part.piped for index in range(min([end, *(one.start for one in part.inner)]), end + 1)}
     harmless = [not p.words or quiet(p.words) and not FED_NAMES & set(map(base_name, p.words)) for p in parts]
     found, start = [], 0
     for end in range(1, len(parts) + 1):
-        if end < len(parts) and parts[end].piped:
+        if end in linked:
             continue
         safe = True
         # From the end of the pipe: what one command prints, the next ones read.
@@ -442,6 +445,8 @@ class Line:
         self.temporary = {os.path.realpath(path) for path in (*TEMPORARY, *self.values["TMPDIR"],
                                                               *(os.path.join(p, ".aeion/tmp") for p in self.projects))}
         self.refused, self.asked, self.later, self.traps = [], [], [], []
+        # For each substitution of the current command: what it lists, its text, and whether it stands in quotes.
+        self.held = []
         # Whether a substitution takes what the current command prints.
         self.captured = False
         # Whether the quotes of the line could not be told apart, so that a brace may be text.
@@ -453,21 +458,23 @@ class Line:
 
     # --- what a word stands for
 
-    def expand(self, word, inner=()):
-        """The strings a word may stand for, UNKNOWN in place of what only running the line could tell."""
-        inner, found = iter(inner), [""]
+    def expand(self, word, sure=False):
+        """The strings a word may stand for, UNKNOWN in place of what only running the line could tell. What a substitution
+        outside quotes gives is split and expanded again, so it is UNKNOWN too, unless the caller is `sure`."""
+        found = [""]
         if word[:1] == "~":
             head, slash, rest = word.partition("/")
             word = (self.folders[0] if head == "~+" else os.path.expanduser(head)) + slash + rest
         for piece in self.pieces(word):
-            if piece == "$(...)":
-                values = next(inner, None)
+            if mark := MARK.fullmatch(piece):
+                values, _, quoted, _ = self.held[place_of(mark)] if place_of(mark) < len(self.held) else (None, "", False, False)
+                values = values if values is None or sure or quoted else [*values, UNKNOWN]
             elif piece.startswith("$("):
                 values = self.nested(piece[2:-1])
             elif piece == "{}":
                 values = self.values.get("{}", ["{}"])
             elif piece[:1] == "$" and len(piece) > 1:
-                values = self.parameter(piece)
+                values = self.parameter(piece, sure)
             else:
                 values = [piece]
             values = [UNKNOWN] if values is None else values
@@ -480,16 +487,10 @@ class Line:
     def pieces(word):
         """The word cut around its variables and its substitutions."""
         while word:
-            start = word.find("$(")
-            if start < 0 or word.startswith("$(...)", start):
-                end = len(word) if start < 0 else start
-                yield from filter(None, VARIABLE.split(word[:end]))
-                if start < 0:
-                    return
-                yield "$(...)"
-                word = word[start + 6:]
-                continue
+            start = next((found.start() for found in re.finditer(r"\$\(", word) if not MARK.match(word, found.start())), len(word))
             yield from filter(None, VARIABLE.split(word[:start]))
+            if start == len(word):
+                return
             depth, end = 0, len(word)
             for match in re.finditer(r"[()]", word[start:]):
                 depth += 1 if match[0] == "(" else -1
@@ -499,13 +500,13 @@ class Line:
             yield word[start:end]
             word = word[end:]
 
-    def parameter(self, piece):
+    def parameter(self, piece, sure):
         name, operator, word = PARAMETER.match(piece).groups() if PARAMETER.fullmatch(piece) else ("", "", "")
         values = self.folders if name == "PWD" else self.values.get(name)
         if operator == "%/" and values:
             return [value.rstrip("/") for value in values]
         if operator and operator[-1] in "-=+" and (values is None or operator[-1] == "+"):
-            return self.expand(word)
+            return self.expand(word, sure)
         return values
 
     def assign(self, name, values):
@@ -524,10 +525,10 @@ class Line:
 
     # --- what a command does
 
-    def use(self, effect, word, tool="", folders=None, under=False, follow=False, leave=None, inner=(), remote=False, source=""):
+    def use(self, effect, word, tool="", folders=None, under=False, follow=False, leave=None, sure=False, remote=False, source=""):
         """Weighs one effect on the files a word names."""
         shown = unmarked(word) if word != "{}" else "the files it is given"
-        texts = list(dict.fromkeys(self.expand(word, inner)))
+        texts = list(dict.fromkeys(self.expand(word, sure)))
         # Known for all it names, and weighed here: the names in the line need not judge it again.
         if effect in ("write", "into", "delete") and not any(UNKNOWN in text for text in (*texts, *(folders or self.folders))):
             self.changed.append(unmarked(word))
@@ -617,43 +618,74 @@ class Line:
 
     def nested(self, script, values=None, remote=False):
         """What a script of its own lists; its folders and variables end with it."""
-        kept = self.folders, self.values, self.unsure
+        kept = self.folders, self.values, self.unsure, self.held
         self.values = {**self.values, **(values or {})}
         listed = self.run(unmarked(script), remote)
-        self.folders, self.values, self.unsure = kept
+        self.folders, self.values, self.unsure, self.held = kept
         return listed
 
     def run(self, command, remote=False):
         """Follows a command line; returns what its last command lists."""
-        plain = with_dollar_substitutions(command)
-        marked = with_text_marked(plain)
-        self.quoted, parts = marked == plain and bool(re.search("['\"]", plain)), fed_commands(marked)
+        marked = with_text_marked(command)
+        self.quoted, parts = marked == command and bool(re.search("['\"]", command)), fed_commands(marked)
         listings, states, saved, listing = [], [], [], None
         # What < <(...) feeds: each script inside, run where a command reads it.
         scripts = re.findall(r"<\(([^()]*)\)", command)
+        # Where the substitutions of a command start, but for those that are all a $( ) outside quotes: by then the shell has
+        # passed the separator before that command.
+        starts = {part.inner[0].start: part for part in parts if not all(one.plain for one in part.inner)}
         for index, part in enumerate(parts):
             for char in part.before:
                 if char == "(":
                     saved.append((self.folders, self.values))
                 elif char == ")" and saved:
                     self.folders, self.values = saved.pop()
-            if self.unsure and part.before not in ("", "&&", "|", "|&"):
+            if self.unsure and {part.before, starts.get(index, part).before} - {"", "&&", "|", "|&"}:
                 self.folders, self.unsure = list(dict.fromkeys(self.folders + self.unsure)), []
             states.append((self.folders, self.values))
             if part.inner:
-                self.folders, self.values = states[part.inner[0][0]]
-            after = parts[index + 1].before if index + 1 < len(parts) else ""
-            if after == "||" and parts[index + 1].words[:1] in (["exit"], ["return"]):
+                self.folders, self.values = states[part.inner[0].start]
+            following = parts[index + 1] if index + 1 < len(parts) else None
+            after = following.before or starts.get(index + 1, following).before.replace("&&", "") if following else ""
+            if after == "||" and following.words[:1] in (["exit"], ["return"]):
                 after = "exit"
             if part.words and not part.piped:
                 reading = scripts and (part.reads or {*map(base_name, program(part.words)[:1])} & FED_NAMES)
                 listing = [text for script in scripts for text in self.nested(f"({script})") or []] if reading else None
-            listing = self.perform(part, listing, after, remote,
-                                   [listings[end - 1] for _, end in part.inner])
+            self.held = [(self.told(one, parts[one.end - 1], listings[one.end - 1]), one.text, one.quoted,
+                          one.quoted and self.says_blanks(parts[one.end - 1].words)) for one in part.inner]
+            before, listing = listing, self.perform(part, listing, after, remote)
+            if any(map(GLUED.search, part.words)) or any(one.source.startswith("${") and not one.quoted for one in part.inner):
+                # What a substitution gives may be several words: the text behind it then belongs to the last one.
+                folders, values = self.folders, self.values
+                more = self.perform(part._replace(words=[piece for word in part.words for piece in self.apart(word, part.inner)]), before, after, remote)
+                listing = listing if more is None else [*(listing or []), *more]
+                self.folders, self.values = list(dict.fromkeys(folders + self.folders)), values
             listings.append(listing)
         return listing
 
-    def perform(self, part, listing, after, remote, inner):
+    @staticmethod
+    def told(one, last, listing):
+        """What a substitution lists. The names that find prints are one word between quotes, and a ${ ;} runs in this shell."""
+        sure = not one.source.startswith("${") and not (one.quoted and program(last.words)[:1] == ["find"])
+        return listing if listing is None or sure else [*listing, UNKNOWN]
+
+    def holds_blanks(self, word):
+        """Whether a text with blanks stands between quotes in a word: what the word gives when it is split is not known."""
+        return any(self.held[place_of(mark)][3] for mark in MARK.finditer(word) if place_of(mark) < len(self.held))
+
+    @staticmethod
+    def says_blanks(words):
+        """Whether a command prints a text with blanks. Its words are listed one by one, and between quotes it is one value."""
+        return program(words)[:1] in (["echo"], ["print"], ["printf"]) and bool(re.search(r"\s", "".join(words)))
+
+    def apart(self, word, inner):
+        """A word, cut after each substitution outside quotes; then the words in the text of a ${ ;}, which may be options."""
+        cuts = [found.end() for found in GLUED.finditer(word) if not self.held[place_of(MARK.match(found[0]))][2]]
+        texts = [one.text for one in (inner[place_of(mark)] for mark in MARK.finditer(word)) if one.source.startswith("${") and not one.quoted]
+        return [*(word[start:end] for start, end in itertools.pairwise([0, *cuts, len(word)])), *re.findall(r"[^\s;|&'\"]+", " ".join(texts))]
+
+    def perform(self, part, listing, after, remote):
         """Weighs what one command does, and returns the names it lists, None when it lists none."""
         for operator, target in part.files:
             if ">" in operator and not re.fullmatch(r"\d+|-", target):
@@ -665,7 +697,8 @@ class Line:
             words = [variant for word in words for variant in (brace_variants(word) if word.startswith("-") else [word])]
         if words and all(ASSIGNED.fullmatch(word) for word in words):
             for word in words:
-                self.assign(ASSIGNED.fullmatch(word)[1], self.expand(ASSIGNED.fullmatch(word)[2], inner))
+                value = self.expand(ASSIGNED.fullmatch(word)[2], not GLUED.search(word))
+                self.assign(ASSIGNED.fullmatch(word)[1], value + [UNKNOWN] * self.holds_blanks(word))
             return None
         given, words = words, program(words)
         if not words:
@@ -681,7 +714,7 @@ class Line:
             words = self.placed(wrapped, words)
             kept, self.values = self.values, {**self.values, "{}": [UNKNOWN] if listing is None else listing}
         try:
-            return self.act(given, words, listing, after, remote, inner, part.piped)
+            return self.act(given, words, listing, after, remote, part.piped)
         finally:
             if fed:
                 self.values = kept
@@ -707,7 +740,7 @@ class Line:
                 return [w.replace(marker, "{}") for w in words]
         return words if "parallel" in map(base_name, wrapped) and "{}" in words else words + ["{}"]
 
-    def act(self, given, words, listing, after, remote, inner, piped):
+    def act(self, given, words, listing, after, remote, piped):
         name, args = base_name(words[0]), words[1:]
         if name == "trap" and args:
             self.traps.append((args[0], remote))
@@ -719,20 +752,22 @@ class Line:
             values = {str(i): self.expand(word) for i, word in enumerate(rest)}
             values["@"] = values["*"] = [text for i, texts in values.items() if i != "0" for text in texts]
             script = args[0] if name == "<script>" else " ".join(args) or words[0]
+            # The text of a quoted substitution is part of the script.
+            script = MARK.sub(lambda mark: self.held[place_of(mark)][1] if self.held[place_of(mark)][2] else mark[0], script)
             return self.nested(script, values if rest else None, remote)
         if name == "for" and args[1:2] == ["in"]:
-            self.assign(args[0], [text for word in args[2:] for text in self.expand(word, inner)])
+            self.assign(args[0], [text for word in args[2:] for text in self.expand(word, not GLUED.search(word))])
             return None
         if name in ("export", "local", "declare", "typeset", "readonly"):
             for found in filter(None, map(ASSIGNED.fullmatch, args)):
-                self.assign(found[1], self.expand(found[2], inner))
+                self.assign(found[1], self.expand(found[2], True))
             return None
         if name in ("read", "mapfile", "readarray"):
             for word in args:
                 self.assign(word, listing or [UNKNOWN])
             return None
         if name in ("cd", "pushd"):
-            self.move([w for w in args if not w.startswith("-") or w == "-"], inner, after, piped)
+            self.move([w for w in args if not w.startswith("-") or w == "-"], after, piped)
             return None
         # After a mkdir a cd succeeds, and after set -e nothing follows one that fails.
         self.made = self.made or name == "mkdir" or name == "set" and any(re.match(r"-\w*e", word) for word in args)
@@ -750,14 +785,14 @@ class Line:
             ahead = args[:len(args) - len(subcommand(words))]
             moves += [ahead[i + 1] for i, word in enumerate(ahead[:-1]) if word == "-C"]
         for word in moves:
-            folders = [os.path.join(f, text) for f in folders for text in self.expand(word, inner)]
+            folders = [os.path.join(f, text) for f in folders for text in self.expand(word, True)]
         if not remote and any(UNKNOWN in folder for folder in folders):
             folders = [UNKNOWN]
         if name == "git" and not remote and self.git(subcommand(words)[0], uses, options, folders):
-            return self.lists(name, words, uses, options, listing, folders, inner)
+            return self.lists(name, words, uses, options, listing, folders)
         if name == "rg" and not remote:
             configured = any(word.startswith("RIPGREP_CONFIG_PATH=") for word in given) or os.environ.get("RIPGREP_CONFIG_PATH")
-            reached = self.rg(uses, options, folders, inner, configured)
+            reached = self.rg(uses, options, folders, configured)
             if "--files" in options:
                 return reached
         if listing and not {"xargs", "parallel"} & set(map(base_name, given)) and any(effect == "fed" and word in ("", "-") for effect, word, _ in uses):
@@ -776,13 +811,13 @@ class Line:
                 continue
             deep = under and effect not in ("into", "run") and (not option or name == "hdiutil")
             weighed = weighed or deep
-            self.use(effect, word, base_name(words[0]) if deep else "", folders, deep, follow, leave, inner, remote,
+            self.use(effect, word, base_name(words[0]) if deep else "", folders, deep, follow, leave, True, remote,
                      source if effect == "into" else "")
         if under and "." in row.under and not weighed and not remote:
             self.use("read", ".", name, folders, True, False, leave)
-        return self.lists(name, words, uses, options, listing, folders, inner)
+        return self.lists(name, words, uses, options, listing, folders)
 
-    def move(self, targets, inner, after, piped):
+    def move(self, targets, after, piped):
         """A cd: into the folder when it surely succeeds, else into either; a cd in a pipe moves nothing after it."""
         if piped or after in ("|", "|&"):
             return
@@ -790,7 +825,7 @@ class Line:
             self.folders = [UNKNOWN]
             return
         moved = []
-        for folder, text in itertools.product(self.folders, self.expand(targets[0], inner) if targets else [self.home]):
+        for folder, text in itertools.product(self.folders, self.expand(targets[0], True) if targets else [self.home]):
             moved += [os.path.normpath(p) if UNKNOWN not in p else UNKNOWN for p in self.places(text, [folder])]
         sure = self.made or after == "exit" or moved and all(os.path.isdir(p) or UNKNOWN in p for p in moved)
         kept, self.folders = self.folders, list(dict.fromkeys(moved)) or self.folders
@@ -844,7 +879,7 @@ class Line:
 
     # --- the programs whose reach is more than their operands
 
-    def rg(self, uses, options, folders, inner, configured):
+    def rg(self, uses, options, folders, configured):
         """ripgrep leaves ignored and hidden files out, until an option, a glob or a folder outside git says otherwise. With
         --files it reads none, and lists them."""
         listed = []
@@ -855,7 +890,7 @@ class Line:
         follow = any(effect == "follow" for effect, _, _ in uses)
         operands = [word for effect, word, option in uses if not option and (effect == "read" or "--files" in options)] or ["."]
         for word in operands:
-            for text in self.expand(word, inner):
+            for text in self.expand(word, True):
                 if UNKNOWN in text:
                     if everything:
                         listed.append(LARGE)
@@ -901,13 +936,16 @@ class Line:
                     self.weigh(effect, path, "the project", tool)
                     break
 
-    def lists(self, name, words, uses, options, listing, folders, inner):
+    def lists(self, name, words, uses, options, listing, folders):
         """The names a command prints for the next one: strings, UNKNOWN among them when they cannot be told."""
         operands = [word for _, word, option in uses if not option]
-        texts = [text for word in operands for text in self.expand(word, inner)] if name in PRINTS else []
+        if name in ("echo", "print"):
+            # To these an unknown option is text.
+            operands = list(itertools.dropwhile(re.compile(r"-[neE]+").fullmatch, words[1:]))
+        texts = [text for word in dict.fromkeys(operands) for text in self.expand(word, True)] if name in PRINTS else []
         if name in ("echo", "print", "printf"):
             texts = [t for text in texts for t in unmarked(text).replace("\\n", " ").replace("\\0", " ").split()]
-            return [UNKNOWN if "%" in text else text for text in texts]
+            return [UNKNOWN if "%" in text else text for text in texts] + [UNKNOWN] * any(map(self.holds_blanks, operands))
         if name == "pwd":
             return folders
         if name == "mktemp":
@@ -1016,7 +1054,7 @@ class Line:
             return
         kept, self.values = self.values, {**self.values, "{}": paths}
         words = words if placed else [*words, "{}"]
-        self.act(words, program(words) or ["true"], None, "", False, (), False)
+        self.act(words, program(words) or ["true"], None, "", False, False)
         self.values = kept
 
 

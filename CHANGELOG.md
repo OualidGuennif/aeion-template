@@ -6,6 +6,8 @@ dates them at release time. Spec: knowledge/policies/engineering.md
 
 ## [Unreleased]
 
+- Fixed: The command guard judges a command the same way in every substitution bash runs (#146)
+
 ## [6.5.0] - 2027-01-01
 
 - Improved: To sign, the advice is now P-384, then ML-DSA: NIST ends P-256 and Ed25519 for new use after 2027 (#145)

@@ -58,7 +58,7 @@ their existing secret guards; editing a large file is not a full read. Known lar
 and `more` calls, dynamic/glob dumps and `find -exec cat` are refused without a bounded terminal
 pipeline. Use `head -n 80` (or `-80`, `-n80`), `head -c 65536`, `tail -n 80` or a summary such as `wc -l`.
 The limiter ends the pipeline of the `cat` it bounds, wherever that pipeline stands in the command; it does not
-bound what goes around the pipe (`1>&2`), nor another `cat`. Use `cp` for file copies. The refusal names its
+bound what goes around the pipe (`1>&2`), nor another `cat`. A `cat` in a substitution is sized like any other. Use `cp` for file copies. The refusal names its
 cause: the file over the limit, a variable, backtick or glob path, or a `cat` of a relative path after a `cd` or
 `pushd` that may lead anywhere (a variable, `~`, `-`, missing or unreadable target, over eight folders, or a relative
 target in a line with a loop, a function or `CDPATH`). After a `cd` to a literal folder that exists, a relative path

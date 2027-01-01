@@ -18,6 +18,8 @@ sources:
     title: "command_effects.py, which names this doc as its spec"
   - resource: ../../.claude/hooks/shell_commands.py
     title: "shell_commands.py, which names this doc as its spec"
+  - resource: ../../.claude/hooks/substitutions.py
+    title: "substitutions.py, which names this doc as its spec"
   - resource: ../../.claude/hooks/test_command_effects.py
     title: "test_command_effects.py, which names this doc as its spec"
   - resource: ../../.claude/hooks/guard-path.py
@@ -130,8 +132,10 @@ Requirements for a change, not claims about what production already satisfies.
   the same protected-write check as `.git/config`. Showing the settings and active skills stays allowed. The tool itself saves a
   change only when its standard input is a terminal, which an agent's command has not: the owner runs it in their own
   terminal (over ssh, `ssh -t`), and no option or variable turns that off.
-- A command is judged the same in every compound form of bash. `test_hooks.py` takes the places where a command may stand from
-  bash itself, and runs each form in it.
+- A command is judged the same in every compound form of bash, and in every substitution bash runs. `test_hooks.py` takes the
+  places where a command may stand from bash itself, and runs each form in it. One reader, `.claude/hooks/substitutions.py`,
+  finds the substitutions, the comments and the heredocs of a line for every check; where it finds no end, the rest of the line
+  counts as commands. What bash takes as text (single quotes, a comment, a heredoc whose delimiter is quoted) stays text.
 - For the settings tool and for the Git rules below, the guard finds the program at any place of a command: behind the launchers
   and options it knows (`LAUNCHERS` and `VALUE_FLAGS` in `shell_commands.py`, `sudo`, `watch`, `flock`, `docker run`, ...), behind
   those it does not, and in a text the line itself hands to a shell (`-c`, `eval`, `trap`, `<<<`, an `echo` piped to `sh`). A

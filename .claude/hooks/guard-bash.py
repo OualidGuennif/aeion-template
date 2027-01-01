@@ -21,10 +21,11 @@ from command_effects import TOKEN_SPLIT, verdict
 from foreign_repo import refusal as foreign_refusal
 from loop_rules import loop_refusal, read_only_refusal
 from secret_names import brace_variants, shell_pattern
-from shell_commands import (GIT_VALUE_FLAGS, HEREDOC, INTERPRETER, QUOTED_GLOB, REDIRECT_CHARS, SEPARATOR_CHARS, TEXT_PROGRAMS,
+from shell_commands import (GIT_VALUE_FLAGS, HEREDOC, QUOTED_GLOB, REDIRECT_CHARS, SEPARATOR_CHARS, TEXT_PROGRAMS,
                             VALUE_FLAGS, base_name, calls, directories, docker_subcommand, fed_commands, group_variants, program,
-                            shell_words, simple_commands, skip_options, takes_next, tokens_of, with_defaults, without_inert_heredocs,
-                            without_written_text, may_vanish)
+                            shell_words, simple_commands, skip_options, takes_next, with_defaults, with_sources, without_marks,
+                            without_written_text, may_vanish, words_of)
+from substitutions import INTERPRETER, scripts_of, without_inert_heredocs
 
 MAX_INTAKE_BYTES, MAX_INTAKE_LINES = 65536, 400
 MAX_COMMAND = 150_000
@@ -464,10 +465,11 @@ TARGET_OPTIONS = {**{n: ("-t", "--target-directory") for n in ("cp", "mv", "inst
                   "tar": ("-C", "--directory"), "unzip": ("-d",)}
 
 
-def as_shell_sees(word, quoted=()):
+@functools.lru_cache(maxsize=None)
+def as_shell_sees(word, quoted=False):
     """The word as the shell expands it: glob characters inert where quotes held them, quotes and
     escapes dropped, parameter defaults as their word."""
-    word = word.translate(QUOTED_GLOB) if word in quoted else word
+    word = word.translate(QUOTED_GLOB) if quoted else word
     word = re.sub(r"'[^']*'|\"[^\"]*\"", lambda m: m.group(0).translate(QUOTED_GLOB), word)
     return with_defaults(re.sub(r"\\(.)", r"\1", re.sub(r"['\"]", "", word)))
 
@@ -601,7 +603,10 @@ def protected_write(command, names, directory, reason):
     # message) and a heredoc fed to a program is text; sh -c scripts are judged below on their own.
     shell_text = re.sub(r"'[^']*'|\"[^\"]*\"", lambda m: " " if re.search(r"\s", m.group(0)) else m.group(0),
                         without_inert_heredocs(command))
-    if any(names(as_shell_sees(t)) for t in re.findall(r">[|!]?&?\s*([^\s;&|<>]+)", shell_text)):
+    # The text shows a redirection with what stands around it, the commands those that stand in quotes.
+    targets = re.findall(r">[|!]?&?\s*([^\s;&|<>]+)", shell_text) + [
+        word for part in fed_commands(command) for operator, word in part.files if ">" in operator]
+    if any(names(as_shell_sees(t)) for t in targets):
         return reason
     quoted = {a or b for a, b in re.findall(r"'([^']*)'|\"([^\"]*)\"", command)}
     for words in simple_commands(command):
@@ -613,14 +618,17 @@ def protected_write(command, names, directory, reason):
         if not words:
             continue
         name = base_name(words[0])
+        # These write no file; git may, with --output.
+        if name in CONFIG_READERS - {"git"}:
+            continue
         # A word with spaces is prose (a title, a message) unless an interpreter runs it as code.
         code = re.match(r"(python|perl|ruby|node|php)", name)
-        args = [as_shell_sees(w, quoted) for w in words[1:] if code or not re.search(r"\s", w)]
+        args = [as_shell_sees(w, w in quoted) for w in words[1:] if code or not re.search(r"\s", w)]
         if name not in CONFIG_READERS and any(names(w) for w in args):
             return reason
         # git log --output writes any text it formats.
         outputs = [i for i, w in enumerate(words) if w.startswith("--output")]
-        if name == "git" and any(names(as_shell_sees(" ".join(words[i:i + 2]), quoted)) for i in outputs):
+        if name == "git" and any(names(as_shell_sees(text, text in quoted)) for text in (" ".join(words[i:i + 2]) for i in outputs)):
             return reason
         if name in {"cd", "pushd"} and any(directory(w, anywhere=True) for w in args):
             return reason
@@ -674,7 +682,7 @@ def bounded(commands):
                                                             for operator, word in part.files)
         if part.piped:
             # The commands of its own $( ) stand between it and the command that feeds it.
-            within[min([index, *(start for start, _ in part.inner)]) - 1] = limited
+            within[min([index, *(one.start for one in part.inner)]) - 1] = limited
     return within
 
 
@@ -684,7 +692,7 @@ MAX_FOLDERS = 8
 
 def wanders(command):
     """Whether a relative cd may start where it led before (a loop or a function runs it again), or lead elsewhere (CDPATH)."""
-    words = tokens_of(without_inert_heredocs(command.replace("\\\n", " ")))
+    words = [word for script in scripts_of(command) for word in words_of(script.text)]
     # `name ( )` is a function, `name= ( )` an empty array.
     function = any((opening, closing) == ("(", ")") and not name.endswith("=")
                    for name, opening, closing in zip(words, words[1:], words[2:]))
@@ -716,7 +724,8 @@ def intake_dump(command, folders, known=True):
     within, lost = bounded(commands), wanders(command)
     # The redirection of a group stands after it (`{ x | cat; } < f`), so it counts for every command before it.
     last_input = max((i for i, part in enumerate(commands) if part.reads), default=-1)
-    for index, (given, piped, *_) in enumerate(commands):
+    for index, part in enumerate(commands):
+        given, piped = part.words, part.piped
         words = program(given)
         if not words:
             continue
@@ -728,7 +737,7 @@ def intake_dump(command, folders, known=True):
         if within[index]:
             continue
         if name == "<script>":
-            reason = intake_dump(words[1], folders, known)
+            reason = intake_dump(without_marks(words[1]), folders, known)
             if reason:
                 return reason
             continue
@@ -736,7 +745,7 @@ def intake_dump(command, folders, known=True):
             return "find -exec cat dumps every file it finds"
         if name not in {"cat", "less", "more"}:
             continue
-        paths = [w for w in words[1:] if not w.startswith("-")]
+        paths = [with_sources(w, part.inner) for w in words[1:] if not w.startswith("-")]
         # An absolute path names the same file whatever the directory, so only a relative one needs the cwd; a cat
         # of its standard input (a heredoc written to a file) names no path, so a cd changes nothing for it.
         relative = any(not PurePosixPath(p).is_absolute() for p in paths)
@@ -747,7 +756,8 @@ def intake_dump(command, folders, known=True):
             if piped and index > last_input and words == given:
                 continue
             # Small literal heredocs construct prompt/body text; unknown stdin is not sized.
-            if HEREDOC.search(command) and len(command.encode()) <= MAX_INTAKE_BYTES and len(command.splitlines()) <= MAX_INTAKE_LINES:
+            literal = HEREDOC.search(command) or any(operator == "<<" for one in commands for operator, _ in one.files)
+            if literal and len(command.encode()) <= MAX_INTAKE_BYTES and len(command.splitlines()) <= MAX_INTAKE_LINES:
                 continue
             return f"cannot size {name}'s standard input"
         for folder in folders if relative else folders[:1]:

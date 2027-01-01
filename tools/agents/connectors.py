@@ -49,6 +49,7 @@ CONTRACT = (
     ".claude/hooks/session-start.py",
     ".claude/hooks/shell_commands.py",
     ".claude/hooks/sign-off.py",
+    ".claude/hooks/substitutions.py",
     ".claude/hooks/token-feedback.py",
     ".dsh/template.patch.yml",
     "tools/agents/connectors.py",
