@@ -15,6 +15,7 @@ dates them at release time. Spec: knowledge/policies/engineering.md
 - Fixed: `repo-check` reads tags with `<` in a quoted value, and the text of a picture that holds another (#142)
 - Improved: Semgrep 1.190.0, and the test suites also run on a Mac in CI (#142)
 - Improved: The command guard accepts `cat file | head -n 80` beside other commands, and sizes a file after `cd folder` (#143)
+- Fixed: The command guard judges a command the same way in every compound form of bash (#144)
 
 ## [6.4.4] - 2026-12-31
 

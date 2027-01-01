@@ -688,7 +688,7 @@ def wanders(command):
     # `name ( )` is a function, `name= ( )` an empty array.
     function = any((opening, closing) == ("(", ")") and not name.endswith("=")
                    for name, opening, closing in zip(words, words[1:], words[2:]))
-    return function or not {"do", "function"}.isdisjoint(words) or "CDPATH" in command or "CDPATH" in os.environ
+    return function or not {"do", "for", "select", "function"}.isdisjoint(words) or "CDPATH" in command or "CDPATH" in os.environ
 
 
 def moved_to(words, folders):

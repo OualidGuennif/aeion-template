@@ -122,7 +122,9 @@ VALUE_FLAGS = {tool: set(flags.split()) for tool, flags in {
 }.items()}
 # What a shell acts on in a text: with none of it, joining the words changes nothing.
 SHELL_TEXT = re.compile(r"[\s;&|<>()`$]")
-SHELL_KEYWORDS = {"do", "then", "else", "elif", "if", "while", "until", "{", "}", "!"}
+SHELL_KEYWORDS = {"do", "then", "else", "elif", "if", "while", "until", "{", "}", "!", "fi", "done", "esac"}
+# The words that open a compound command: only before one of them may a coproc have a name.
+COMPOUND_OPENERS = {"{", "if", "while", "until", "for", "select", "case", "[["}
 DOCKER_GLOBAL_VALUE_FLAGS = {"-f", "--file", "-p", "--project-name", "--project-directory", "--context",
                              "-c", "-H", "--host", "--env-file", "--profile", "--log-level", "--config",
                              "--ansi", "--progress", "--parallel"}
@@ -317,6 +319,8 @@ def fed_commands(command):
     """Each simple command of a line; those of a $( ) stand before the command that uses their value."""
     text = FIND_WORD.sub(lambda found: chr(0xE080 + ord(found[1])), command.replace("\\\n", " "))
     found, now, operator, outer, groups = [], opened(), "", [], []
+    # Whether a [[ is open, the words where its ]] stands, and those whose first [[ was looked at.
+    testing, tested, seen = False, None, None
     for w in tokens_of(REDIRECT_FROM.sub(lambda found: found[1] or "", without_inert_heredocs(text))):
         if w in FIND_MARK:
             now.words.append(FIND_MARK[w])
@@ -361,6 +365,16 @@ def fed_commands(command):
             found.append(now)
             now = opened(before=w, nested=now.nested)
         else:
+            if w == "[[" and seen is not now.words:
+                # Only as the program does it open a test; looked at once, so that a long line stays cheap.
+                seen = now.words
+                testing = testing or program((*seen, w)) == [w]
+            elif w == "]]" and testing:
+                testing, tested = False, now.words
+            elif w in SHELL_KEYWORDS and tested is now.words:
+                # A reserved word needs no separator after a test: it starts the next command.
+                found.append(now)
+                now = opened(before=";", nested=now.nested)
             now.words.append(w)
     return (*found, now, *(part for part, _ in reversed(outer)))
 
@@ -432,6 +446,14 @@ def unwrapped(words, containers):
         w = base_name(words[0])
         if ASSIGNMENT.fullmatch(words[0]) or words[0] in SHELL_KEYWORDS:
             words.pop(0)
+        elif words[0] == "function" or words[0] in ("for", "select") and words[2:3] == ["do"]:
+            del words[:2]
+        elif words[0] == "case" and words[3:4] == ["esac"]:
+            del words[:4]
+        elif words[0] == "coproc":
+            # Its name is optional, and stands only before a compound command.
+            named = len(words) > 2 and words[1] not in COMPOUND_OPENERS and words[2] in COMPOUND_OPENERS
+            del words[:2 if named else 1]
         elif w not in LAUNCHERS:
             break
         elif w == "command" and len(words) > 1 and words[1] in ("-v", "-V"):
