@@ -9,6 +9,7 @@ import re
 import shlex
 from pathlib import PurePosixPath
 from typing import NamedTuple
+from secret_names import Limit
 from substitutions import BODY, FIRST_MARK, HELD, INERT, WHOLE, Script, read
 
 # A line that moves through more folders than this is refused: each word is looked up in each of them.
@@ -648,7 +649,7 @@ def directories(command, base):
             current = os.path.join(current, os.path.expanduser(target))
             found[current] = None
         if len(found) > MAX_FOLDERS:
-            raise ValueError("the command moves through too many folders")
+            raise Limit("the command moves through too many folders")
     # Every word is looked up in each folder: a folder named a thousand times is looked in once.
     return list(found)
 

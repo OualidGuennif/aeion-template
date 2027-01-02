@@ -22,6 +22,7 @@ import time
 import unittest
 from concurrent.futures import ProcessPoolExecutor, ThreadPoolExecutor
 from pathlib import Path
+from unittest import mock
 
 for setting in [name for name in os.environ if name.startswith("AEION_") or name == "RIPGREP_CONFIG_PATH"]:
     del os.environ[setting]
@@ -1857,6 +1858,27 @@ class CommandEffects(unittest.TestCase):
         self.expect("deny", ["cat .env", "tar cf x.tar .", "cp -r . copy", "rg -g '*' KEY", "rg --hidden KEY", "grep -r KEY ."], self.plain, self.plain_home)
         self.expect("ask", ["rm .env", "rm -rf .", "find . -delete", "ls -A | xargs rm -rf"], self.plain, self.plain_home)
         self.expect("pass", ["rm -rf dist", "cp -r src x", "rg KEY src", "git clean -fdx", "git stash -a", "git add ."], self.plain, self.plain_home)
+
+    def test_a_folder_that_cannot_be_listed_stops_only_what_uses_its_names(self):
+        wanted = {"ls src": "pass", "ls src | cat": "pass", "ls src | head -5": "pass",
+                  "ls src | xargs rm": "ask", "sudo ls src | xargs rm": "ask", "rm $(ls src)": "ask",
+                  "ls src | xargs grep KEY": "deny", "head -n 5 $(ls src)": "deny"}
+        for error in (PermissionError, FileNotFoundError, NotADirectoryError):
+            # Failed in the process: root reads any folder.
+            with self.subTest(error=error.__name__), mock.patch.object(os, "listdir", side_effect=error):
+                self.assertEqual({command: weighed(command, str(self.project)) for command in wanted}, wanted)
+
+    def test_no_program_of_the_table_needs_a_folder_it_names_to_be_listed(self):
+        plain = {command.split()[0]: command for _, spelling, command, _ in cases() if spelling == "plain"}
+        self.assertGreater(len(plain), 100)
+        raised = []
+        with mock.patch.object(os, "listdir", side_effect=PermissionError), mock.patch.object(os, "scandir", side_effect=PermissionError):
+            for command in (*plain.values(), "ls", "find . -empty", "fd -u a"):
+                try:
+                    weighed(command, str(self.all_project))
+                except OSError as error:
+                    raised.append(f"{command!r} raises {type(error).__name__}")
+        self.assertEqual(raised, [])
 
     def test_every_line_and_every_spelling_reaches_the_same_verdict(self):
         items, project = [*cases(), *list_cases()], str(self.all_project)

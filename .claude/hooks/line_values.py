@@ -8,6 +8,7 @@ import itertools
 import re
 import shlex
 from typing import NamedTuple
+from secret_names import Limit
 from shell_commands import MARK, base_name, printed, program, unmarked
 from substitutions import INERT, WHOLE
 
@@ -263,7 +264,7 @@ class Values:
     def assign(self, name, texts):
         texts = [unmarked(text) for text in unique(texts) if len(text) <= MAX_TEXT]
         if sum(map(len, texts)) > MAX_TEXTS:
-            raise ValueError("too many values")
+            raise Limit("the variables of the command take too many values")
         self.assigned.append((name, texts, len(self.blocks) + len(self.lists)))
         self.texts = {**self.texts, name: texts}
 

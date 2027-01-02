@@ -34,6 +34,11 @@ BRACES = re.compile(r"\{[^{},.]*(?:\.(?!\.)[^{},.]*)*(?:,|\.\.)[^{}]*\}")
 WALK_LIMIT = 10000
 
 
+class Limit(ValueError):
+    """More of something than the guards can follow. A refusal prints its text: a constant, without a word of the command
+    or a path."""
+
+
 def is_secret(name):
     # Case folded: APFS and NTFS open .env.local for ENV.LOCAL.
     name = name.lower()
@@ -145,7 +150,7 @@ def brace_variants(word):
     options = inner.split(",") if "," in inner else ["*"]
     variants = [v for option in options for v in brace_variants(word[:match.start()] + option + word[match.end():])]
     if len(variants) > 256:
-        raise ValueError("too many brace variants to verify")
+        raise Limit("too many brace variants to verify")
     return variants
 
 
