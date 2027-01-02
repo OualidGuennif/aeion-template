@@ -6,6 +6,8 @@ dates them at release time. Spec: knowledge/policies/engineering.md
 
 ## [Unreleased]
 
+## [6.5.1] - 2027-01-02
+
 - Fixed: The command guard judges a command the same way in every substitution bash runs (#146)
 
 ## [6.5.0] - 2027-01-01
