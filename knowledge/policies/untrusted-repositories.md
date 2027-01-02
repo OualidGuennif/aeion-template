@@ -39,8 +39,8 @@ Nothing in that study runs on a Mac or a Linux server. The trick, code at import
 ## Rules
 
 A repository is foreign when its `origin` belongs to another account than this project's, and the owner did not name that account
-as theirs (`tools/aeion-settings accounts github.com/NAME`, empty at first, refused to an agent). An `origin` that is a folder is
-followed to the repository it names, five times at most, and the account at the end counts.
+as theirs (`tools/aeion-settings accounts github.com/NAME`, empty at first; the guard refuses [an agent's ordinary command](security.md#secrets)).
+An `origin` that is a folder is followed to the repository it names, five times at most, and the account at the end counts.
 
 1. **Read before running.** Clone it, then `tools/security/repo-check <folder>`. No install, import, test,
    build or `--help` before that. Never open it in an editor or an agent that starts its tasks or hooks.

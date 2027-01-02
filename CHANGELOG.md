@@ -6,6 +6,8 @@ dates them at release time. Spec: knowledge/policies/engineering.md
 
 ## [Unreleased]
 
+- Improved: The security page lists the places where the command guard follows a value of the line (#152)
+
 ## [6.5.3] - 2027-01-02
 
 - Fixed: The command guard allows an `ls` of a folder it cannot read, and still stops what would use its names (#150)
