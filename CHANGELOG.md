@@ -6,6 +6,8 @@ dates them at release time. Spec: knowledge/policies/engineering.md
 
 ## [Unreleased]
 
+## [6.5.4] - 2027-01-02
+
 - Improved: The security page lists the places where the command guard follows a value of the line (#152)
 
 ## [6.5.3] - 2027-01-02
