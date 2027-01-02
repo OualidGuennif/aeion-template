@@ -6,6 +6,8 @@ dates them at release time. Spec: knowledge/policies/engineering.md
 
 ## [Unreleased]
 
+## [6.5.2] - 2027-01-02
+
 - Fixed: The command guard judges a command with the values its own line gives to variables (#148)
 - Fixed: The command guard keeps the words after a `<( )` or a `>( )` with their command (#148)
 - Improved: The docs say what the guards and the terminal check of `tools/aeion-settings` stop, and what only a sandbox does (#148)
