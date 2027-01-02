@@ -1213,12 +1213,25 @@ if misread or newest and len(witnessed) < 1000:
     failures.append(f"random lines: the reader misses the command in {len(misread)} of {len(witnessed)} (1000 at least), such as {sorted(misread, key=len)[:3]}")
 # A word held in a variable of the same line. bash runs each line on stubs and says which words the program gets: the guard says of
 # the line what it says of those words written out. {v} is the value, {a}{b} its halves, {c} the command that uses it, {e} the
-# same as one text. No function here reaches itself, and every process of a run ends with it.
-HOLDS = ["V={v}; {c}", "V={v} && {c}", "V={v}\n{c}", "export V={v}; {c}", "declare V={v}; {c}", "readonly V={v}; {c}", "W=1 V={v}; {c}", "V={a}; V+={b}; {c}", "V+={v}; {c}",
-         "V=z; V={v}; {c}", "W={v}; V=$W; {c}", 'W={v}; V="$W"; {c}', "A={a} B={b}; V=$A$B; {c}", "V=${{X:-{v}}}; {c}", ": ${{V:={v}}}; {c}", "V=$(echo {v}); {c}", "V=`printf %s {v}`; {c}",
-         "for V in {v}; do {c}; done", "for V in z {v}; do {c}; done", "if V={v}; then {c}; fi", "V={v}; ({c})", "{{ V={v}; {c}; }}", 'V={v}; : "$({c})"', "V={v}; {c} | :",
-         "V={v}; false || {c}", "V=z; if true; then V={v}; fi; {c}", "case x in x) V={v};; esac; {c}", "V={v}; f() {{ {c}; }}; f", "f() {{ {c}; }}; V={v}; f", "f() {{ V={v}; }}; f; {c}",
-         "for i in 1 2; do {c}; V={v}; done", "V={v}; eval {e}", 'V={v}; eval "{c}"', "export V={v}; bash -c {e}", "V={v} bash -c {e}", "V={v}; bash <<E\n{c}\nE", "V={v}; trap {e} EXIT"]
+# same as one text. No function here reaches itself, and every process of a run ends with it. Each group is a place of the list in
+# knowledge/policies/security.md, in the same words.
+HOLDS = {
+    "later in the same list of commands": [
+        "V={v}; {c}", "V={v} && {c}", "V={v}\n{c}", "export V={v}; {c}", "declare V={v}; {c}", "readonly V={v}; {c}", "W=1 V={v}; {c}", "V={a}; V+={b}; {c}", "V+={v}; {c}",
+        "V=z; V={v}; {c}", "V=${{X:-{v}}}; {c}", ": ${{V:={v}}}; {c}", "V=$(echo {v}); {c}", "V=`printf %s {v}`; {c}", "V={v}; false || {c}"],
+    "as the whole value of another variable, assigned later in the same list": ["W={v}; V=$W; {c}", 'W={v}; V="$W"; {c}', "A={a} B={b}; V=$A$B; {c}"],
+    "in a group, a subshell, a pipeline or a `$( )`": ["V={v}; ({c})", "{{ V={v}; {c}; }}", 'V={v}; : "$({c})"', "V={v}; {c} | :", "V={v}; : | {c}"],
+    "in a branch, or after it": [
+        "if V={v}; then {c}; fi", "V=z; if true; then V={v}; fi; {c}", "case x in x) V={v};; esac; {c}", "V={v}; if false; then :; else {c}; fi", "V={v}; case x in x) {c};; esac"],
+    "in a loop, or after it": [
+        "for V in {v}; do {c}; done", "for V in z {v}; do {c}; done", "for i in 1 2; do {c}; V={v}; done", "for ((i=0;i<2;i++)); do {c}; V={v}; done",
+        "V={v}; while true; do {c}; break; done", "while true; do V={v}; break; done; {c}", "V={v}; until false; do {c}; break; done", "until V={v}; do :; done; {c}",
+        "select V in {v}; do {c}; break; done <<< 1", "select x in a; do V={v}; break; done <<< 1; {c}"],
+    "in the body of a function that a later command calls, or after that call": [
+        "V={v}; f() {{ {c}; }}; f", "f() {{ {c}; }}; V={v}; f", "f() {{ V={v}; }}; f; {c}", "f() {{ local V={v}; {c}; }}; f"],
+    "in the script of an `eval`, a `trap`, a `bash -c` or a `bash <<E`": [
+        "V={v}; eval {e}", 'V={v}; eval "{c}"', "export V={v}; bash -c {e}", "V={v} bash -c {e}", 'V={v}; bash -c "{c}"', "V={v}; bash <<E\n{c}\nE",
+        "export V={v}; bash <<'E'\n{c}\nE", "V={v}; trap {e} EXIT"]}
 USES = ["$V", "${V}", '"$V"', '"${V}"', "${V:-z}", "${V:+$V}", '"${Y:-$V}"']
 # These pass, held or not.
 PASSING = ["git push origin topic", "git push -u origin HEAD:topic", "git commit -m x", "git commit -m -n", "git commit -am -f", "git log -n 5", "git status --short", "git fetch -f origin"]
@@ -1229,15 +1242,15 @@ while IFS= read -r -d '' line; do ( eval "$line" ) </dev/null >/dev/null 2>&1; n
 
 
 def held_lines(commands, times):
-    """Each command in every way, several times: a word of it, a pair or all of them held, and each use, in turn."""
-    uses = itertools.cycle(USES)
+    """Each command in every way, several times, and the place of that way: a word of it, a pair or all of them held, and each use, in turn."""
+    uses, ways = itertools.cycle(USES), [(place, way) for place, group in HOLDS.items() for way in group]
     for command in dict.fromkeys(commands):
         words = command.split()
         spans = itertools.cycle(sorted({(at, at + size) for size in (1, 2, len(words)) for at in range(len(words) - size + 1)}))
-        for way, (start, end) in zip(HOLDS * times, spans):
+        for (place, way), (start, end) in zip(ways * times, spans):
             value = " ".join(words[start:end])
             line = " ".join([*words[:start], next(uses) if end - start == 1 else "$V", *words[end:]])
-            yield way.format(v=shlex.quote(value), a=shlex.quote(value[:len(value) // 2]), b=shlex.quote(value[len(value) // 2:]), c=line, e=shlex.quote(line))
+            yield place, way.format(v=shlex.quote(value), a=shlex.quote(value[:len(value) // 2]), b=shlex.quote(value[len(value) // 2:]), c=line, e=shlex.quote(line))
 
 
 def told_by_bash(lines):
@@ -1280,7 +1293,8 @@ def quarter(lines):
 
 # A word <( ) between two others keeps the rest with its command; here the program gets the name of a pipe.
 piped = [" ".join([*words[:at], pipe, *words[at:]]) for command in HELD_COMMANDS for words in [command.split()] for at in range(1, len(words) + 1) for pipe in ("<(:)", ">(:)")]
-for group, lines, least in (("a word held in a variable", [*held_lines(HELD_COMMANDS, 2)], 2000), ("a word held in a variable, that passes", [*held_lines(PASSING, 2)], 400),
+held, proven = {line: place for place, line in held_lines(HELD_COMMANDS, 2)}, set()
+for group, lines, least in (("a word held in a variable", [*held], 2000), ("a word held in a variable, that passes", [line for _, line in held_lines(PASSING, 2)], 400),
                             ("a command around a <( )", piped, 200)):
     with ThreadPoolExecutor(4) as pool:
         runs = [(line, commands) for part, told in zip(quarter(lines), pool.map(told_by_bash, quarter(lines))) for line, commands in zip(part, told) if commands]
@@ -1288,13 +1302,23 @@ for group, lines, least in (("a word held in a variable", [*held_lines(HELD_COMM
     # A line is never allowed when what it runs is refused; one that passes written out passes held too, when nothing in the line
     # as it is written stops it.
     missed = [line for line, stop in wanted if stop and not stopped(line)]
+    proven |= {held[line] for line, stop in wanted if stop and line in held and stopped(line)}
     extra = [line for line, stop in wanted if not stop and stopped(line) and not any(guard.refuses(check, line) for check, _ in guard.CHECKS)] if group.endswith("passes") else []
     passes += len(runs) - len(missed) - len(extra)
     if missed or extra or len(runs) < least:
         failures.append(f"{group}: bash runs a command in {len(runs)} lines ({least} at least); {len(missed)} are allowed, such as {sorted(missed, key=len)[:4]}, and"
                         f" {len(extra)} stopped without need, such as {sorted(extra, key=len)[:4]}")
+# The page promises these places and no other, and each has a line that bash ran and the guard refused.
+promised = re.search(r"in one of these places:\n((?:  - .+\n)+)", (ROOT / "knowledge/policies/security.md").read_text())
+promised = {place.removeprefix("  - ") for place in promised[1].splitlines()} if promised else set()
+for problem, wrong in (("on the page and not in HOLDS", promised - HOLDS.keys()), ("in HOLDS and not on the page", HOLDS.keys() - promised),
+                       ("without a line that bash ran and the guard refused", HOLDS.keys() - proven)):
+    passes += not wrong
+    if wrong:
+        failures.append(f"places of a value, {problem}: {sorted(wrong)}")
 # The real hook, once for each of its checks.
-HELD_REFUSED = ["F=-f; git push $F origin x", "N=-n; git commit $N -m x", "K=core.hooksPath; git -c $K=x commit -m x", f"T={TOOL}; $T accounts github.com/x", "S=.aeion/settings.json; echo {} > $S",
+HELD_REFUSED = ["F=-f; git push $F origin x", "N=-n; git commit $N -m x", "K=core.hooksPath; git -c $K=x commit -m x", f"T={TOOL}; $T accounts github.com/x",
+                f"T={TOOL}; script -qc \"$T accounts github.com/x\" /dev/null", "S=.aeion/settings.json; echo {} > $S",
                 "S=.git/config; echo x >> $S", "P=printenv; $P", "A=token; gh auth $A", "I=inspect; docker $I c", "C=config; docker compose $C", "O='-n -m x'; git commit $O", 'eval "$(echo env)"',
                 'bash -c "$(echo env)"', "grep -f <(echo A) .env"]
 MANY = " ".join(f"src/part{number % 9}/file{number}.ts" for number in range(600))
