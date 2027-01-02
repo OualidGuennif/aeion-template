@@ -5,7 +5,7 @@ description: "Secrets, untrusted input, SQL and commands, access boundaries, lea
 status: stable
 generated:
   by: claude-code/opus-5.6
-  at: 2026-12-31
+  at: 2027-01-02
 sources:
   - id: owasp
     resource: https://cheatsheetseries.owasp.org/cheatsheets/Secrets_Management_Cheat_Sheet.html
@@ -16,6 +16,8 @@ sources:
     title: "guard-bash.py, which names this doc as its spec"
   - resource: ../../.claude/hooks/command_effects.py
     title: "command_effects.py, which names this doc as its spec"
+  - resource: ../../.claude/hooks/line_values.py
+    title: "line_values.py, which names this doc as its spec"
   - resource: ../../.claude/hooks/shell_commands.py
     title: "shell_commands.py, which names this doc as its spec"
   - resource: ../../.claude/hooks/substitutions.py
@@ -130,8 +132,11 @@ Requirements for a change, not claims about what production already satisfies.
   `aeion.mode`: guard-path refuses an agent's Edit or Write of that file, and guard-bash refuses a
   redirection, copy or interpreter writing it and `tools/aeion-settings doc-gate|framework|profile|--profile|accounts`, through
   the same protected-write check as `.git/config`. Showing the settings and active skills stays allowed. The tool itself saves a
-  change only when its standard input is a terminal, which an agent's command has not: the owner runs it in their own
-  terminal (over ssh, `ssh -t`), and no option or variable turns that off.
+  change only when its standard input is a terminal, whoever opened it: the owner runs it in their own (over ssh,
+  `ssh -t`), and no option or variable turns that off. The guard and this check stop a mistake and an ordinary command.
+  They do not stop an agent that looks for a way around: it runs as the same user as the owner, and can write the file
+  that holds the settings and the programs that read it. Only a barrier of the system does, as for secrets
+  ([the limit](#what-a-command-does-to-a-secret-file)).
 - A command is judged the same in every compound form of bash, and in every substitution bash runs. `test_hooks.py` takes the
   places where a command may stand from bash itself, and runs each form in it. One reader, `.claude/hooks/substitutions.py`,
   finds the substitutions, the comments and the heredocs of a line for every check; where it finds no end, the rest of the line
@@ -139,10 +144,16 @@ Requirements for a change, not claims about what production already satisfies.
 - For the settings tool and for the Git rules below, the guard finds the program at any place of a command: behind the launchers
   and options it knows (`LAUNCHERS` and `VALUE_FLAGS` in `shell_commands.py`, `sudo`, `watch`, `flock`, `docker run`, ...), behind
   those it does not, and in a text the line itself hands to a shell (`-c`, `eval`, `trap`, `<<<`, an `echo` piped to `sh`). A
-  program that takes its words as text (`grep`, `echo`, `gh`, a linter) runs none of them, so it passes. A word that decides,
-  such as the key of `git config` or the first word of the settings tool, is refused while the shell still has to
-  expand it. `test_hooks.py` writes each launcher, each of its options and each way to change a setting against each other:
+  program that takes its words as text (`grep`, `echo`, `gh`, a linter) runs none of them, so it passes. The key of a
+  `git config` that writes and the first word of the settings tool are refused while the shell still has to expand them.
+  `test_hooks.py` writes each launcher, each of its options and each way to change a setting against each other:
   a launcher added to the module without its line there turns the suite red.
+- The checks for environment dumps, stored credentials, Git and the settings read a line as it is written, then each of its
+  commands with the values the line gives. A value assigned in clear in the same line is read where a command uses it as it
+  is or as a default, through the branches, loops, functions and nested scripts of the line, and so is what an `echo` prints
+  in a `$( )`; where several values are possible, each one counts. One that a program computes, that the shell rewrites, or
+  that comes from outside the line is not known: that word is judged as it is written. `.claude/hooks/line_values.py` is the one follower of these values, and in `test_hooks.py` bash itself says which
+  words a program gets.
 - The Bash guard refuses skipping Git hooks or force-pushing in its common spellings: `-n` in a
   commit cluster, any unambiguous prefix of `--no-verify`, a `core.hooksPath` override (`-c`,
   `--config-env`, `GIT_CONFIG_*`, or `git config` set to anything but `tools/git-hooks`; reading it
@@ -171,7 +182,7 @@ Requirements for a change, not claims about what production already satisfies.
   Reading it stays allowed. The path guard also judges a symlink by its target, so a link with an
   ordinary name to `.env` or `.git/config` is refused like the file itself. A text guard reads one call at a time: what a
   program does later with a text or a file it was given is out of its sight. For the settings, the tool's own refusal without a
-  terminal is the second line. CI repeats the checks, so it stays the gate a
+  terminal catches the same mistakes once more, and is no more of a barrier. CI repeats the checks, so it stays the gate a
   deliberate local bypass cannot pass.
 
 The same PreToolUse hooks also apply [bounded intake](bounded-intake.md) to recognized large

@@ -71,7 +71,7 @@ The same per-clone settings carry the doc gate's mode. Agents read the settings 
 
 - `tools/aeion-settings` with no argument shows the settings and where each comes from.
 - Every change below (`doc-gate`, `accounts`, `profile`, `--profile`, `framework`) needs a terminal on standard input (over ssh,
-  `ssh -t`): without one it is refused, exit 1, and nothing is saved. Showing, `skills` and `sign-off` need none. A worker
+  `ssh -t`): without one it is refused, exit 1 (2 for `framework` without an address), and nothing is saved. Showing, `skills` and `sign-off` need none. A worker
   without a terminal gets its own values from `AEION_PROFILE` and `AEION_FRAMEWORK_URL`.
 - `tools/aeion-settings doc-gate enforce|warn|off`.
 - `tools/aeion-settings accounts github.com/NAME ...`: the owner's other accounts, whose code runs without a question
@@ -162,8 +162,9 @@ The same per-clone settings carry the doc gate's mode. Agents read the settings 
    never through a proxy from the environment, which would read the token and could answer for the
    service. A port that answers something other than HTTP is unreachable, and an error status with a
    broken body keeps its status: neither ends a hook.
-4. Only the owner changes a setting; the agent's guards refuse every write path they recognize, and `save()`, the only writer,
-   refuses without a terminal.
+4. A setting is the owner's to change: the agent's guards refuse every write path they recognize, and `save()`, the only
+   writer of the tool, refuses without a terminal, whoever opened it. This stops a mistake and an ordinary command, not an
+   agent that looks for a way around ([security](../policies/security.md#secrets)).
 5. CI never depends on framework mode.
 6. Without an address, `axiom-api` sends nothing and nothing is fetched. Without an address and without a lock, no brief loads.
 7. An answer bigger than the asked budget is never cut by the client; the service names what did not
@@ -182,7 +183,7 @@ The same per-clone settings carry the doc gate's mode. Agents read the settings 
 | 1 | `tools/framework/tests/test_settings.py` (`test_an_unreadable_file_fails_closed`, `test_the_gate_takes_only_its_three_modes`); session-start cases in `.claude/hooks/test_hooks.py` |
 | 2 | `test_settings.py` (`test_connect_refuses_and_saves_nothing`, `test_a_service_that_is_not_ready_or_too_old_or_absent`, `test_a_malformed_address_is_refused_without_a_traceback`) |
 | 3 | `test_settings.py` (`test_the_token_travels_only_in_the_header`, `test_a_redirect_is_never_followed`, `test_the_token_goes_only_over_https_or_to_this_machine`, `test_this_machine_is_never_reached_through_a_proxy`, `test_an_address_that_http_cannot_use_is_unreachable_never_a_crash`) |
-| 4 | `.claude/hooks/test_hooks.py` (`bash deny settings write`, `launcher …, settings`, `the tool without a terminal …`, `path deny: … on .aeion/settings.json`); `test_settings.py` (`test_a_ready_service_is_not_saved_without_a_terminal`) |
+| 4 | `.claude/hooks/test_hooks.py` (`bash deny settings write`, `launcher …, settings`, `the tool without a terminal …`, `path deny: … on .aeion/settings.json`); `test_settings.py` (`test_a_ready_service_is_not_saved_without_a_terminal`, `test_save_asks_for_a_terminal_and_for_nothing_else`) |
 | 5, 6 | `tools/framework/tests/test_axiom_api.py` (`test_framework_off_sends_nothing`); every test uses a local stand-in |
 | 9 | `tools/framework/tests/test_serve.py` |
 | 10 | `test_axiom_api.py` (`test_the_file_of_the_project_answers_without_a_service`, `test_a_connected_service_answers_before_the_file`, `test_a_file_its_lock_does_not_vouch_for_keeps_the_code_closed`, `test_the_client_reads_a_node_from_the_file`) |

@@ -3,6 +3,8 @@
 
 Run with: python3 .claude/hooks/test_hooks.py
 """
+import contextlib
+import functools
 import importlib.util
 import io
 import itertools
@@ -120,7 +122,7 @@ for label, command in (("harmless", "echo " + "QUJD" * 32_000 + " | base64 -d > 
         failures.append(f"guard-bash took {time.monotonic() - start:.1f} s for a {len(command):,} character {label} command")
 
 # guard-bash: refused, asked, allowed.
-for command in ["cat .env", "cat env.local", "printenv", "cat /proc/1/environ", "python3 -c 'import os; print(os.environ)'", "node -e 'console.log(process.env)'",
+REFUSED_COMMANDS = ["cat .env", "cat env.local", "printenv", "cat /proc/1/environ", "python3 -c 'import os; print(os.environ)'", "node -e 'console.log(process.env)'",
                 "python3 <<'EOF'\nimport os\nprint(os.environ)\nEOF", "echo 'print(dict(os.environ))' | python3",
                 "python3 -c 'from os import environ; print(environ)'", "cd /proc/self && cat environ",
                 "npx tsx -e 'console.log(process.env)'", "ruby -e 'p ENV.to_h'", "docker exec cyclone-brain-1 env",
@@ -168,7 +170,8 @@ for command in ["cat .env", "cat env.local", "printenv", "cat /proc/1/environ", 
                 "env FOO=1 sh -c 'echo x > .git/config'", "env -iS 'git config aeion.mode local'",
                 "env -S ''", "env -S 'FOO=1'", "env -S '-i'", "env -i -S 'FOO=1 BAR=2'",
                 "env -iu HOME git config aeion.mode local", "env -P /usr/bin git config aeion.mode local",
-                "env -L root git config aeion.mode local", "env -U root git config aeion.mode local"]:
+                "env -L root git config aeion.mode local", "env -U root git config aeion.mode local"]
+for command in REFUSED_COMMANDS:
     expect(f"bash deny: {command}", run_hook("guard-bash.py", {"command": command}), 2)
 for command in ["env FOO=1 npm test", "env -u DEBUG python3 -m pytest -q", "env PATH=/usr/bin git status"]:
     expect(f"bash allow: {command}", run_hook("guard-bash.py", {"command": command}), 0)
@@ -1062,7 +1065,7 @@ def ran(form):
 
 def judged(command):
     """What each check of the guard says of a command."""
-    refused, asked = guard.verdict(command, forms_dir)
+    refused, asked, _ = guard.verdict(command, forms_dir)
     checks = (guard.env_dump, guard.credential_print, guard.git_bypass, guard.config_write, guard.settings_write)
     return [bool(said) for said in (refused, asked, *(guard.refuses(check, command) for check in checks),
                                     guard.intake_dump(command, [Path(forms_dir)]))]
@@ -1160,6 +1163,105 @@ misread = [lines[number] for number in sorted(witnessed) if ["witness"] not in [
 passes += len(witnessed) - len(misread)
 if misread or newest and len(witnessed) < 1000:
     failures.append(f"random lines: the reader misses the command in {len(misread)} of {len(witnessed)} (1000 at least), such as {sorted(misread, key=len)[:3]}")
+# A word held in a variable of the same line. bash runs each line on stubs and says which words the program gets: the guard says of
+# the line what it says of those words written out. {v} is the value, {a}{b} its halves, {c} the command that uses it, {e} the
+# same as one text. No function here reaches itself, and every process of a run ends with it.
+HOLDS = ["V={v}; {c}", "V={v} && {c}", "V={v}\n{c}", "export V={v}; {c}", "declare V={v}; {c}", "readonly V={v}; {c}", "W=1 V={v}; {c}", "V={a}; V+={b}; {c}", "V+={v}; {c}",
+         "V=z; V={v}; {c}", "W={v}; V=$W; {c}", 'W={v}; V="$W"; {c}', "A={a} B={b}; V=$A$B; {c}", "V=${{X:-{v}}}; {c}", ": ${{V:={v}}}; {c}", "V=$(echo {v}); {c}", "V=`printf %s {v}`; {c}",
+         "for V in {v}; do {c}; done", "for V in z {v}; do {c}; done", "if V={v}; then {c}; fi", "V={v}; ({c})", "{{ V={v}; {c}; }}", 'V={v}; : "$({c})"', "V={v}; {c} | :",
+         "V={v}; false || {c}", "V=z; if true; then V={v}; fi; {c}", "case x in x) V={v};; esac; {c}", "V={v}; f() {{ {c}; }}; f", "f() {{ {c}; }}; V={v}; f", "f() {{ V={v}; }}; f; {c}",
+         "for i in 1 2; do {c}; V={v}; done", "V={v}; eval {e}", 'V={v}; eval "{c}"', "export V={v}; bash -c {e}", "V={v} bash -c {e}", "V={v}; bash <<E\n{c}\nE", "V={v}; trap {e} EXIT"]
+USES = ["$V", "${V}", '"$V"', '"${V}"', "${V:-z}", "${V:+$V}", '"${Y:-$V}"']
+# These pass, held or not.
+PASSING = ["git push origin topic", "git push -u origin HEAD:topic", "git commit -m x", "git commit -m -n", "git commit -am -f", "git log -n 5", "git status --short", "git fetch -f origin"]
+HELD_COMMANDS = [command for command in REFUSED_COMMANDS if re.fullmatch(r"git [\w +:=./-]+", command)] + SETTINGS_CHANGES + [
+    command for command in HOOK_CHANGES if re.fullmatch(r"git [\w :=./-]+", command)]
+STUBS = r"""git() { printf '%s\0' "#$number" git "$@" >&9; }; export -f git; export number=0
+while IFS= read -r -d '' line; do ( eval "$line" ) </dev/null >/dev/null 2>&1; number=$((number + 1)); done"""
+
+
+def held_lines(commands, times):
+    """Each command in every way, several times: a word of it, a pair or all of them held, and each use, in turn."""
+    uses = itertools.cycle(USES)
+    for command in dict.fromkeys(commands):
+        words = command.split()
+        spans = itertools.cycle(sorted({(at, at + size) for size in (1, 2, len(words)) for at in range(len(words) - size + 1)}))
+        for way, (start, end) in zip(HOLDS * times, spans):
+            value = " ".join(words[start:end])
+            line = " ".join([*words[:start], next(uses) if end - start == 1 else "$V", *words[end:]])
+            yield way.format(v=shlex.quote(value), a=shlex.quote(value[:len(value) // 2]), b=shlex.quote(value[len(value) // 2:]), c=line, e=shlex.quote(line))
+
+
+def told_by_bash(lines):
+    """The commands that each line really runs, each as its words."""
+    with tempfile.TemporaryDirectory() as box, open(Path(box) / "told", "w+") as told:
+        (stub := Path(box) / TOOL).parent.mkdir()
+        stub.write_text(f"#!/bin/sh\nprintf '%s\\0' \"#$number\" {TOOL} \"$@\" >&9\n")
+        stub.chmod(0o755)
+        (Path(box) / "bin").mkdir()
+        (Path(box) / "bin/bash").symlink_to(shutil.which("bash"))
+        process = subprocess.Popen([shutil.which("bash"), "-c", f"exec 9>&{told.fileno()}\n{STUBS}"], stdin=subprocess.PIPE, text=True, cwd=box, stdout=subprocess.DEVNULL,
+                                   stderr=subprocess.DEVNULL, env={"PATH": f"{box}/bin"}, pass_fds=[told.fileno()], start_new_session=True)
+        try:
+            process.communicate("\0".join(lines) + "\0", timeout=60)
+        finally:
+            with contextlib.suppress(ProcessLookupError):
+                os.killpg(process.pid, signal.SIGKILL)
+            process.wait()
+        told.seek(0)
+        found = [[] for _ in lines]
+        for word in told.read().split("\0")[:-1]:
+            if re.fullmatch(r"#\d+", word):
+                found[int(word[1:])].append([])
+                current = found[int(word[1:])][-1]
+            else:
+                current.append(word)
+    return found
+
+
+@functools.lru_cache(maxsize=None)
+def stopped(line):
+    """What guard-bash.py decides with its loop over the line and the commands it hands on."""
+    refused, asked, handed = guard.verdict(line, tempfile.gettempdir(), 20)
+    return bool(refused or asked) or any(guard.refuses(check, text) for text in (line, *handed) for check, _ in guard.CHECKS)
+
+
+def quarter(lines):
+    return [lines[at::4] for at in range(4)]
+
+
+# A word <( ) between two others keeps the rest with its command; here the program gets the name of a pipe.
+piped = [" ".join([*words[:at], pipe, *words[at:]]) for command in HELD_COMMANDS for words in [command.split()] for at in range(1, len(words) + 1) for pipe in ("<(:)", ">(:)")]
+for group, lines, least in (("a word held in a variable", [*held_lines(HELD_COMMANDS, 2)], 2000), ("a word held in a variable, that passes", [*held_lines(PASSING, 2)], 400),
+                            ("a command around a <( )", piped, 200)):
+    with ThreadPoolExecutor(4) as pool:
+        runs = [(line, commands) for part, told in zip(quarter(lines), pool.map(told_by_bash, quarter(lines))) for line, commands in zip(part, told) if commands]
+    wanted = [(line, any(stopped(shlex.join(words)) for words in commands)) for line, commands in runs]
+    # A line is never allowed when what it runs is refused; one that passes written out passes held too, when nothing in the line
+    # as it is written stops it.
+    missed = [line for line, stop in wanted if stop and not stopped(line)]
+    extra = [line for line, stop in wanted if not stop and stopped(line) and not any(guard.refuses(check, line) for check, _ in guard.CHECKS)] if group.endswith("passes") else []
+    passes += len(runs) - len(missed) - len(extra)
+    if missed or extra or len(runs) < least:
+        failures.append(f"{group}: bash runs a command in {len(runs)} lines ({least} at least); {len(missed)} are allowed, such as {sorted(missed, key=len)[:4]}, and"
+                        f" {len(extra)} stopped without need, such as {sorted(extra, key=len)[:4]}")
+# The real hook, once for each of its checks.
+HELD_REFUSED = ["F=-f; git push $F origin x", "N=-n; git commit $N -m x", "K=core.hooksPath; git -c $K=x commit -m x", f"T={TOOL}; $T accounts github.com/x", "S=.aeion/settings.json; echo {} > $S",
+                "S=.git/config; echo x >> $S", "P=printenv; $P", "A=token; gh auth $A", "I=inspect; docker $I c", "C=config; docker compose $C", "O='-n -m x'; git commit $O", 'eval "$(echo env)"',
+                'bash -c "$(echo env)"', "grep -f <(echo A) .env"]
+MANY = " ".join(f"src/part{number % 9}/file{number}.ts" for number in range(600))
+HELD_ALLOWED = ["B=topic; git push origin $B", 'git push origin "HEAD:$B"', 'B=$(git branch --show-current); git push -u origin "$B"', "MSG='head -n 80 is right'; git commit -m \"$MSG\"",
+                'MSG=-n; git commit -m "$MSG"', "F=-f; git commit -m '$F'", "git commit -m \"$(cat <<'EOF'\nuse head -n 5\n\n-n is an option\nEOF\n)\"", "F=-f; rm $F x; git push origin topic",
+                "for f in a b c; do git add $f; done", f"T={TOOL}; $T skills", "diff <(a) <(b)", "git push origin ${B:-main}",
+                # Several hundred files, and each with each: the answer comes before the alarm of the guard.
+                f"for f in {MANY}; do git add \"$f\"; git commit -m \"$f\" -- $f; done", f"for f in {MANY}; do for g in {MANY}; do cmp \"$f\" \"$g\"; done; done"]
+with ThreadPoolExecutor(4) as pool:
+    answers = pool.map(lambda command: run_hook("guard-bash.py", {"command": command}), HELD_REFUSED + HELD_ALLOWED)
+    for command, result in zip(HELD_REFUSED + HELD_ALLOWED, answers):
+        expect(f"a value of the line: {command[:80]}", result, 2 if command in HELD_REFUSED else 0)
+        if '"ask"' in result.stdout:
+            failures.append(f"a value of the line, a person is asked: {command[:80]}")
+expect("a command around a <( )", run_hook("guard-bash.py", {"command": "rm -rf <(:) /usr"}), 0, '"ask"')
 # What the text of a substitution says counts too, whatever its value.
 check_rules("the text of a substitution", ["git commit `echo a -n b`", 'git config "$(echo core.hooksPath)" x'], True)
 for command in SETTINGS_CHANGES + HOOK_CHANGES:

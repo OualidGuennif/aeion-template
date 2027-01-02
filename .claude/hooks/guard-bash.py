@@ -22,9 +22,9 @@ from foreign_repo import refusal as foreign_refusal
 from loop_rules import loop_refusal, read_only_refusal
 from secret_names import brace_variants, shell_pattern
 from shell_commands import (GIT_VALUE_FLAGS, HEREDOC, QUOTED_GLOB, REDIRECT_CHARS, SEPARATOR_CHARS, TEXT_PROGRAMS,
-                            VALUE_FLAGS, base_name, calls, directories, docker_subcommand, fed_commands, group_variants, program,
-                            shell_words, simple_commands, skip_options, takes_next, with_defaults, with_sources, without_marks,
-                            without_written_text, may_vanish, words_of)
+                            VALUE_FLAGS, base_name, calls, directories, docker_subcommand, fed_commands, group_variants,
+                            names_pipe, program, shell_words, simple_commands, skip_options, takes_next, with_defaults,
+                            with_sources, without_marks, without_written_text, may_vanish, words_of)
 from substitutions import INTERPRETER, scripts_of, without_inert_heredocs
 
 MAX_INTAKE_BYTES, MAX_INTAKE_LINES = 65536, 400
@@ -734,7 +734,9 @@ def intake_dump(command, folders, known=True):
             moved = [] if lost and not words[-1].startswith("/") else moved_to(words, folders)
             folders += [folder for folder in dict.fromkeys(moved) if folder not in folders]
             known = moved != [] and len(folders) <= MAX_FOLDERS
-        if within[index]:
+        pipes = [names_pipe(w, part.inner) for w in words[1:] if not w.startswith("-")]
+        # A limiter after it does not say how much a <( ) gives.
+        if within[index] and not any((*pipes, *(names_pipe(w, part.inner) for _, w in part.files))):
             continue
         if name == "<script>":
             reason = intake_dump(without_marks(words[1]), folders, known)
@@ -746,12 +748,13 @@ def intake_dump(command, folders, known=True):
         if name not in {"cat", "less", "more"}:
             continue
         paths = [with_sources(w, part.inner) for w in words[1:] if not w.startswith("-")]
+        paths = [path for path, pipe in zip(paths, pipes) if not pipe]
         # An absolute path names the same file whatever the directory, so only a relative one needs the cwd; a cat
         # of its standard input (a heredoc written to a file) names no path, so a cd changes nothing for it.
         relative = any(not PurePosixPath(p).is_absolute() for p in paths)
         if relative and not known:
             return f"cannot size {name} after a cd (the path depends on the new directory); use head -n 80 <path>"
-        if not paths:
+        if not paths or pipes[0]:
             # It prints what the command before the pipe prints, judged by itself. Not behind a wrapper: xargs reads names.
             if piped and index > last_input and words == given:
                 continue
@@ -811,7 +814,7 @@ tokens = [t for t in re.split(TOKEN_SPLIT, command) if t]
 workdir = event["tool_input"].get("workdir", event["tool_input"].get("cwd", event.get("cwd", ".")))
 workdir = workdir if isinstance(workdir, str) else "."
 try:
-    refused, asked = verdict(command, workdir)
+    refused, asked, handed = verdict(command, workdir)
     bases = directories(command, workdir)
 # Whatever went wrong, the command was not checked.
 except Exception:
@@ -832,36 +835,34 @@ if os.environ.get("AEION_LOOP"):
 if refused:
     deny(refused)
 
-# Environment dumps hold keys.
-if "printenv" in tokens or refuses(env_dump, command):
-    deny("it prints an environment, which holds keys (to search for such a word, put it in a pattern file "
-         "for grep -f; for code or prose that mentions it, write the file with the Write or Edit tool, not a "
-         "shell heredoc).")
-credential = refuses(credential_print, command)
-if credential:
-    deny(f"{credential if isinstance(credential, str) else 'the command'} prints a stored credential, and secrets "
-         "are never read or printed; gh, git, docker, gcloud and kubectl use their stored login themselves.")
-if refuses(docker_inspect_dump, command):
-    deny("docker inspect without a narrow --format shows the container's environment.")
-if refuses(compose_config, command):
-    deny("docker compose config prints the configuration with the secrets filled in.")
-
-# History and checks are not bypassed. The flag counts inside the push's own command: a later rm -f is not a force push.
+# Environment dumps hold keys; history and checks are not bypassed; the settings are the owner's. Each check, with the
+# reason when it gives none of its own.
+ENVIRONMENT = ("it prints an environment, which holds keys (to search for such a word, put it in a pattern file "
+               "for grep -f; for code or prose that mentions it, write the file with the Write or Edit tool, not a "
+               "shell heredoc).")
+CREDENTIAL = ("{} prints a stored credential, and secrets are never read or printed; gh, git, docker, gcloud and kubectl "
+              "use their stored login themselves.")
+NESTED = "the command is nested too deeply to verify."
+CHECKS = ((env_dump, ENVIRONMENT),
+          (lambda text: (found := credential_print(text)) and CREDENTIAL.format(found), CREDENTIAL.format("the command")),
+          (docker_inspect_dump, "docker inspect without a narrow --format shows the container's environment."),
+          (compose_config, "docker compose config prints the configuration with the secrets filled in."),
+          (git_bypass, NESTED), (config_write, NESTED), (settings_write, NESTED))
+if "printenv" in tokens:
+    deny(ENVIRONMENT)
+# The flag counts inside the push's own command: a later rm -f is not a force push.
 for part in re.split(r"(?<!>)[;&|]|(?<!\\)\n", command):
     push = re.search(r"\bgit\s+push\b", part)
     if push and re.search(r"\s(-f|--force|--force-with-lease)(\s|=|$)", part[push.end():]):
         deny("force-pushing rewrites shared history.")
 if re.search(r"\bgit\b", command) and "--no-verify" in tokens:
     deny("--no-verify skips the pre-commit checks.")
-bypass = refuses(git_bypass, command)
-if bypass:
-    deny(bypass if isinstance(bypass, str) else "the git command is nested too deeply to verify.")
-written = refuses(config_write, command)
-if written:
-    deny(written if isinstance(written, str) else "the command is nested too deeply to verify.")
-owned = refuses(settings_write, command)
-if owned:
-    deny(owned if isinstance(owned, str) else "the command is nested too deeply to verify.")
+# The line as it is written, then each of its commands that a value it gives changes.
+for text in (command, *handed):
+    for check, otherwise in CHECKS:
+        found = refuses(check, text)
+        if found:
+            deny(found if isinstance(found, str) else otherwise)
 try:
     reason = intake_dump(command, [Path(workdir)])
     if reason:

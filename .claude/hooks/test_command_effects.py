@@ -1631,7 +1631,7 @@ def agrees(wanted, answer):
 
 
 def weighed(command, project):
-    refused, asked = verdict(command, project, seconds=20)
+    refused, asked, _ = verdict(command, project, seconds=20)
     return "deny" if refused else "ask" if asked else "pass"
 
 

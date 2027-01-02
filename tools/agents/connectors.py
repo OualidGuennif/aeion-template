@@ -42,6 +42,7 @@ CONTRACT = (
     ".claude/hooks/guard-bash.py",
     ".claude/hooks/guard-path.py",
     ".claude/hooks/handovers.py",
+    ".claude/hooks/line_values.py",
     ".claude/hooks/loop_rules.py",
     ".claude/hooks/project_files.py",
     ".claude/hooks/prompt-defense.py",

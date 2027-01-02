@@ -9,7 +9,7 @@ import re
 import shlex
 from pathlib import PurePosixPath
 from typing import NamedTuple
-from substitutions import BODY, FIRST_MARK, HELD, Script, read
+from substitutions import BODY, FIRST_MARK, HELD, INERT, WHOLE, Script, read
 
 # A line that moves through more folders than this is refused: each word is looked up in each of them.
 MAX_FOLDERS = 50
@@ -240,6 +240,8 @@ class Command(NamedTuple):
     files: list = ()       # each redirection, as (operator, word)
     inner: list = ()       # an Inner for each substitution in its words, its redirections and its heredocs
     nested: bool = False   # it stands in a substitution
+    typed: list = ()       # its words, with the marks of substitutions.py before a $ that stands in quotes
+    targets: list = ()     # the same for the word of each redirection
 
 
 MARK = re.compile(rf"\$\(([{FIRST_MARK}-\U0010ffff])\)")
@@ -253,6 +255,12 @@ GLUED = re.compile(rf"\$\([{FIRST_MARK}-\U0010ffff]\)(?=.)", re.S)
 def place_of(mark):
     """The place in `inner` that a mark found by MARK stands for."""
     return ord(mark[1]) - ord(FIRST_MARK)
+
+
+def names_pipe(word, inner):
+    """Whether a word is one <( ) or >( ), whose value is the name of a pipe."""
+    mark = MARK.fullmatch(word) if "$(" in word else None
+    return bool(mark) and inner[place_of(mark)].source[0] in "<>"
 
 
 def without_marks(word):
@@ -298,7 +306,7 @@ def as_written(part):
 
 
 def opened(**links):
-    return Command([], files=[], inner=[], **links)
+    return Command([], files=[], inner=[], typed=[], targets=[], **links)
 
 
 @functools.lru_cache(maxsize=None)
@@ -386,12 +394,13 @@ def gather(script, found, nested=False, in_shell=False, before=""):
     """Adds the commands of a script to `found`. `in_shell` when a shell runs what the script prints."""
     held, bodies = iter(script.held), iter(script.bodies)
     now, operator = opened(before=before, nested=nested), ""
+    quotes = WHOLE in script.text or INERT in script.text
     # The substitutions of the current command, by their text: one that stands there twice holds no other command.
     known, holder = {}, None
 
     def marked(word):
         """The word with a mark for each substitution it holds, whose commands are added first."""
-        nonlocal known, holder
+        nonlocal known, holder, now
         if holder is not now.words:
             known, holder = {}, now.words
         pieces = word.split(HELD)
@@ -402,6 +411,8 @@ def gather(script, found, nested=False, in_shell=False, before=""):
                 runs = in_shell or one.script.unsure and program([*now.words, "x"])[0] == "<script>"
                 gather(one.script, found, True, runs)
                 now.inner.append(Inner(start, len(found), one.source, one.text, one.quoted, one.plain))
+                if one.source.startswith("<("):
+                    now = now._replace(reads=True)
                 known[one.key, one.quoted] = place
             pieces[at] = f"$({chr(ord(FIRST_MARK) + place)}){pieces[at]}"
         return "".join(pieces)
@@ -412,6 +423,7 @@ def gather(script, found, nested=False, in_shell=False, before=""):
     for w in words_of(script.text):
         if w in FIND_MARK:
             now.words.append(FIND_MARK[w])
+            now.typed.append(FIND_MARK[w])
             continue
         if w == BODY:
             body = next(bodies)
@@ -420,10 +432,18 @@ def gather(script, found, nested=False, in_shell=False, before=""):
             continue
         if HELD in w:
             w = marked(w)
+        typed = w
+        if quotes:
+            w = w.replace(WHOLE, "").replace(INERT, "")
+        if not operator and names_pipe(w, now.inner) and program([*now.words, w]) == [w]:
+            # Nothing runs the name of a pipe: the words after it are judged as a command of their own.
+            found.append(now)
+            now = opened(before=";", nested=nested)
+            continue
         chars = set(w)
-        # <( ... ) holds commands, not a file name.
         if operator and w != "(":
             now.files.append((operator, w))
+            now.targets.append(typed)
             operator = ""
         elif w and chars <= SEPARATOR_CHARS | REDIRECT_CHARS and chars & SEPARATOR_CHARS - {"&"}:
             found.append(now._replace(reads=now.reads or "<" in w))
@@ -449,6 +469,7 @@ def gather(script, found, nested=False, in_shell=False, before=""):
                 found.append(now)
                 now = opened(before=";", nested=nested)
             now.words.append(w)
+            now.typed.append(typed)
     found.append(now)
 
 
