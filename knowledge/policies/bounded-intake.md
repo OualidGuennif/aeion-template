@@ -5,7 +5,7 @@ description: "Refuse obvious large dumps before execution; use targeted reads an
 status: stable
 generated:
   by: claude-code/opus-5.6
-  at: 2026-12-28
+  at: 2027-01-02
 sources:
   - resource: ../../.claude/hooks/guard-path.py
   - resource: ../../.claude/hooks/guard-bash.py
@@ -67,7 +67,8 @@ large. An absolute path is sized whatever
 the directory; a `cat` of a small literal heredoc names no path, so `cd <dir> && cat > file <<'EOF'` is allowed
 as it is without the `cd`. A `cat`, `less` or `more` that a pipe feeds, with no path and no redirected input,
 prints what the command before it prints, and that command is judged by itself (`git diff --stat | cat`);
-behind `xargs`, or alone, it is refused.
+behind `xargs`, or alone, it is refused. One whose first input is a `<( )` cannot be sized and is refused too, also
+before a limiter: give the limiter the command itself.
 Tests remain runnable; quiet/fail-fast flags and error summaries are guidance in this version.
 The fifth image Read in one Droid epoch is refused with the reason: the budget is spent, each image
 is resent with every call, so check pages with a script that prints the numbers and leave the visual

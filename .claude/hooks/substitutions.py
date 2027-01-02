@@ -2,8 +2,8 @@
 """The one reader of what bash runs inside a text: its substitutions, its comments and the bodies of its heredocs.
 
 read(text) gives a Script: the text with each outermost substitution held by one private character, and those substitutions
-in the same order, each a Script of its own. shell_commands.py splits the result into commands. Where an end is not found,
-the rest of the text counts as run."""
+in the same order, each a Script of its own; a $ that stands in quotes has a mark before it. shell_commands.py splits the
+result into commands. Where an end is not found, the rest of the text counts as run."""
 import functools
 import re
 from typing import NamedTuple
@@ -11,7 +11,9 @@ from typing import NamedTuple
 # What stands in a text for a substitution, and for the body of a heredoc that a shell reads; then the first of the marks that
 # shell_commands.py puts in the words of a command. A command that holds one of these is read with another character there.
 HELD, BODY, FIRST_MARK = "\U000e0001", "\U000e0002", "\U000f0000"
-PRIVATE = re.compile(f"[{HELD}{BODY}{FIRST_MARK}-\U0010ffff]")
+# What stands before a $ between double quotes, whose value stays one word, and before a $ that is text.
+WHOLE, INERT = "\U000e0003", "\U000e0004"
+PRIVATE = re.compile(f"[{HELD}{BODY}{WHOLE}{INERT}{FIRST_MARK}-\U0010ffff]")
 INTERPRETER = re.compile(r"\b(python3?|node|deno|bun|tsx|ts-node|npx|ruby|perl)\b")
 SHELL_CONSUMER = re.compile(r"\b(sh|bash|zsh|dash|ksh|fish|ssh|exec)\b")
 
@@ -50,6 +52,7 @@ class Script(NamedTuple):
 
 
 class Substitution(NamedTuple):
+    """A $( ), a pair of backticks, a ${ ;}, or a <( ) or >( ), whose value is the name of a pipe."""
     script: Script
     source: str          # as it is written, less the inert heredocs
     text: str            # the same as a text of its own: `C` is $(C), without the escapes that backticks need
@@ -181,7 +184,7 @@ class Reader:
                 at += 2
                 continue
             if char in "<>" and PROCESS.match(text, at):
-                at, fresh, first = self.commands(at + 2, ")", draft) + 1, False, False
+                at, fresh, first = self.substitution(at, at + 2, ")", draft, False), False, False
                 continue
             if char in "<>" or char == "&" and text[at + 1:at + 2] == ">":
                 operator = REDIRECT.match(text, at)
@@ -262,10 +265,14 @@ class Reader:
                     continue
             if char == "'":
                 stop = text.find("'", at + 1)
+                if stop >= 0 and "$" in text[at:stop]:
+                    draft.put(text, at, text[at:stop].replace("$", INERT + "$"), stop)
                 at = stop + 1 if stop >= 0 else self.double(at + 1, "", draft)
             elif char == '"':
                 at = self.double(at + 1, '"', draft)
             elif char == "\\":
+                if text[at + 1:at + 2] == "$":
+                    draft.put(text, at, INERT, at)
                 at += 2
             elif char == "$":
                 at = self.dollar(at, draft, False)
@@ -313,7 +320,7 @@ class Reader:
         """A backslash between double quotes."""
         after = self.text[at + 1:at + 2]
         if after and after in "$`\n":
-            draft.put(self.text, at, " " if after == "\n" else after, at + 2)
+            draft.put(self.text, at, {"\n": " ", "$": INERT + "$"}.get(after, after), at + 2)
         return at + 2
 
     def dollar(self, at, draft, quoted):
@@ -326,7 +333,12 @@ class Reader:
             kind = text[at + 2:at + 3]
             if kind and kind in " \t\n|":
                 return self.substitution(at, at + 2 + (kind == "|"), "}", draft, quoted)
+            if quoted:
+                draft.put(text, at, WHOLE, at)
             return self.parameter(at + 2, draft, quoted)
+        if quoted or after and after in "'\"":
+            # $'a' and $"a" are quotes of their own: no variable stands there.
+            draft.put(text, at, INERT if after and after in "'\"" else WHOLE, at)
         if after == "$":
             return at + 2
         if after == "'" and not quoted and (ansi := ANSI.match(text, at)):
@@ -349,14 +361,15 @@ class Reader:
     def hold(self, at, draft):
         """Puts a substitution in the draft; the place after it."""
         substitution, after = self.known[at]
-        draft.put(self.text, at, HELD, after)
+        draft.put(self.text, at, WHOLE + HELD if substitution.quoted else HELD, after)
         draft.held.append(substitution)
         # What stands in backticks is a text of its own, with other places.
-        draft.inert += substitution.script.inert if self.text[at] == "$" else ()
+        draft.inert += substitution.script.inert if self.text[at] != "`" else ()
         return after
 
     def substitution(self, at, start, close, draft, quoted):
-        """A $( ), a $(( )), a ${ ;} or a ${| ;}, from its $. Read once, whatever reads around it a second time."""
+        """A $( ), a $(( )), a ${ ;}, a ${| ;}, a <( ) or a >( ), from its first character. Read once, whatever reads
+        around it a second time."""
         if at not in self.known:
             text, quotes = self.text, self.quotes
             self.quotes = at if quoted else quotes
@@ -370,7 +383,8 @@ class Reader:
                 after = min(stop + 1, self.end)
             script = inner.script(text, stop)
             source = without(text, at, after, script.inert)
-            self.known[at] = Substitution(script, source, source, text[at:after], quoted, close == ")" and not quoted), after
+            plain = text[at] == "$" and close == ")" and not quoted
+            self.known[at] = Substitution(script, source, source, text[at:after], quoted, plain), after
             self.quotes = quotes
         return self.hold(at, draft)
 
@@ -419,7 +433,7 @@ class Reader:
             elif char == "`":
                 at = self.backticks(at, draft, quoted)
             elif not quoted and PROCESS.match(text, at):
-                at = self.commands(at + 2, ")", draft) + 1
+                at = self.substitution(at, at + 2, ")", draft, False)
             else:
                 plain = IN_BRACES.match(text, at)
                 at = plain.end() if plain else at + 1

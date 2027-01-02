@@ -4,6 +4,7 @@ session-start line, against a local stand-in for the aeion-framework readiness p
 import json
 import os
 from pathlib import Path
+import pty
 import shutil
 import socket
 import stat
@@ -368,6 +369,29 @@ class SettingsTests(unittest.TestCase):
         self.assertEqual(result.returncode, 1)
         self.assertIn("terminal", result.stderr)
         self.assertFalse((self.root / settings.SETTINGS).exists())
+
+    def test_save_asks_for_a_terminal_and_for_nothing_else(self):
+        # What it guarantees is a terminal on standard input, whoever opened it: here, this test.
+        code = "import sys; sys.path.insert(0, sys.argv[1]); import aeion_settings; aeion_settings.save(sys.argv[2], {'doc_gate': 'warn'})"
+        command = [sys.executable, "-c", code, str(ROOT / ".claude/hooks"), str(self.root)]
+        saved = self.root / settings.SETTINGS
+        (self.root / "answers").write_text("yes\n")
+        with open(self.root / "answers") as answers:
+            for name, given in (("nothing", {"stdin": subprocess.DEVNULL}), ("a pipe", {"input": "yes\n"}), ("a file", {"stdin": answers}),
+                                ("a closed input", {"preexec_fn": lambda: os.close(0)})):
+                with self.subTest(given=name):
+                    result = subprocess.run(command, capture_output=True, text=True, timeout=30, **given)
+                    self.assertEqual(result.returncode, 1, result.stderr)
+                    self.assertIn("from their own terminal", result.stderr)
+                    self.assertFalse(saved.exists())
+        ours, theirs = pty.openpty()
+        try:
+            result = subprocess.run(command, capture_output=True, text=True, timeout=30, stdin=theirs)
+        finally:
+            os.close(ours)
+            os.close(theirs)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(json.loads(saved.read_text()), {"doc_gate": "warn"})
 
     def test_session_start_names_a_ready_service(self):
         repo = self.root / "repo"

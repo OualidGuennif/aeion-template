@@ -32,6 +32,7 @@ import time
 from pathlib import Path
 from typing import NamedTuple
 from foreign_repo import toplevel
+from line_values import ASSIGNED, NAMED, Values, as_got, as_line, for_script, said
 from project_files import SKIPPED, TOP_SKIPPED
 from secret_names import (EXAMPLES, HOME_FOLDERS, INSTALLED, WALK_LIMIT, account_file, brace_variants, glob_secret,
                           is_secret, joined_stores, named_secrets, named_stores, real_folder, real_path, secret_name, secret_store, secret_under,
@@ -39,7 +40,7 @@ from secret_names import (EXAMPLES, HOME_FOLDERS, INSTALLED, WALK_LIMIT, account
 from shell_commands import (GIT_VALUE_FLAGS, GLUED, MARK, QUOTED_GLOB, SHELLS, base_name, directories, fed_commands, group_variants, place_of,
                             program, shell_words, simple_commands, split_once, unmarked, with_text_marked, without_code_accessors,
                             without_words, without_written_text)
-from substitutions import without_inert_heredocs
+from substitutions import FIRST_MARK, without_inert_heredocs
 
 TABLE = r"""
 cat,tac,rev,less,more,most,zcat,bzcat,xzcat,zless,md5,md5sum,sha1sum,sha256sum,sha512sum,shasum,b2sum,cksum,sum | read* | value: -a |
@@ -169,11 +170,12 @@ REBUILT = (SKIPPED | TOP_SKIPPED | {".turbo", ".nuxt", ".svelte-kit", ".parcel-c
 TEMPORARY = ("/tmp", "/var/tmp", "/private/tmp", "/private/var/tmp")
 # What stands for a part of a path that only running the line could tell, and for a list too long to check.
 UNKNOWN, LARGE = "\0", "\0large"
+# The name that bash gives to a <( ).
+PIPE = "/dev/fd/63"
 MAX_PATH, MAX_VALUES = 4096, 256
 # Programs that turn the text they are fed into names or commands.
 FED_NAMES = {"xargs", "parallel", "read", "mapfile", "readarray", "eval", "source", "."} | SHELLS
 REMOTE = {"ssh", "docker", "podman", "docker-compose", "kubectl", "chroot"}
-ASSIGNED = re.compile(r"([A-Za-z_]\w*)\+?=(.*)", re.S)
 VARIABLE = re.compile("(" + MARK.pattern.replace("([", "(?:[") + r"|\$\{[^{}]*\}|\$\w+|\$[@*]|\{\})")
 PARAMETER = re.compile(r"\$\{?(\w+|[@*])(?:\[[@*]\])?(?:(:?[-=+?]|%/)([^{}]*))?\}?")
 # A jq filter that only walks to a value opens and prints nothing else.
@@ -455,6 +457,12 @@ class Line:
         self.changed = []
         # Whether each command is in the table, runs no code, and reads only files whose names are known.
         self.followed = True
+        # The exact text of each variable; then the commands that it changes, as their programs get them, and those of the last one.
+        self.exact, self.handed, self.ahead = Values({}), [], []
+        # Whether the line names a variable anywhere, once it is read.
+        self.names = None
+        # What the last eval assigned, which stays.
+        self.evaluated = []
 
     # --- what a word stands for
 
@@ -618,10 +626,11 @@ class Line:
 
     def nested(self, script, values=None, remote=False):
         """What a script of its own lists; its folders and variables end with it."""
-        kept = self.folders, self.values, self.unsure, self.held
-        self.values = {**self.values, **(values or {})}
+        kept = self.folders, self.values, self.unsure, self.held, self.exact
+        self.values, self.exact = {**self.values, **(values or {})}, Values(self.exact.texts)
         listed = self.run(unmarked(script), remote)
-        self.folders, self.values, self.unsure, self.held = kept
+        self.evaluated = self.exact.assigned
+        self.folders, self.values, self.unsure, self.held, self.exact = kept
         return listed
 
     def run(self, command, remote=False):
@@ -629,6 +638,11 @@ class Line:
         marked = with_text_marked(command)
         self.quoted, parts = marked == command and bool(re.search("['\"]", command)), fed_commands(marked)
         listings, states, saved, listing = [], [], [], None
+        # Each command as its program gets it; the variables and the count of uses before each. A line that names no variable
+        # needs the second no more than what it assigns.
+        prints, places = [], []
+        if self.names is None:
+            self.names = bool(NAMED.search(unmarked(marked)))
         # What < <(...) feeds: each script inside, run where a command reads it.
         scripts = re.findall(r"<\(([^()]*)\)", command)
         # Where the substitutions of a command start, but for those that are all a $( ) outside quotes: by then the shell has
@@ -643,17 +657,37 @@ class Line:
             if self.unsure and {part.before, starts.get(index, part).before} - {"", "&&", "|", "|&"}:
                 self.folders, self.unsure = list(dict.fromkeys(self.folders + self.unsure)), []
             states.append((self.folders, self.values))
+            first = part.inner[0].start if part.inner else index
             if part.inner:
-                self.folders, self.values = states[part.inner[0].start]
+                self.folders, self.values = states[first]
+            if self.names:
+                places.append((self.exact.texts, len(self.exact.uses)))
+                self.exact.texts = places[first][0]
+                own, again = self.exact.enter(part, parts[first - 1] if first else None, places[first][1])
+                for use in again:
+                    self.hand(use.part, use.given, use.texts, True)
             following = parts[index + 1] if index + 1 < len(parts) else None
             after = following.before or starts.get(index + 1, following).before.replace("&&", "") if following else ""
             if after == "||" and following.words[:1] in (["exit"], ["return"]):
                 after = "exit"
-            if part.words and not part.piped:
+            if part.piped and part.inner:
+                # What the command before the pipe lists, not what a substitution of this one does.
+                listing = listings[first - 1]
+            elif part.words and not part.piped:
                 reading = scripts and (part.reads or {*map(base_name, program(part.words)[:1])} & FED_NAMES)
                 listing = [text for script in scripts for text in self.nested(f"({script})") or []] if reading else None
             self.held = [(self.told(one, parts[one.end - 1], listings[one.end - 1]), one.text, one.quoted,
                           one.quoted and self.says_blanks(parts[one.end - 1].words)) for one in part.inner]
+            given = {chr(ord(FIRST_MARK) + place): texts for place, one in enumerate(part.inner)
+                     if (texts := said(prints[one.end - 1]) if one.source[0] in "$`" else [PIPE])} if part.inner else {}
+            outside, got = self.exact.texts, [part.words]
+            if given or self.ahead and part.piped or self.names and NAMED.search(unmarked("\n".join((*part.typed, *part.targets)))):
+                self.exact.use(part, given)
+                self.exact.texts, got = self.hand(part, given, outside)
+            else:
+                self.ahead = []
+            prints.append(got)
+            self.evaluated = []
             before, listing = listing, self.perform(part, listing, after, remote)
             if any(map(GLUED.search, part.words)) or any(one.source.startswith("${") and not one.quoted for one in part.inner):
                 # What a substitution gives may be several words: the text behind it then belongs to the last one.
@@ -662,11 +696,45 @@ class Line:
                 listing = listing if more is None else [*(listing or []), *more]
                 self.folders, self.values = list(dict.fromkeys(folders + self.folders)), values
             listings.append(listing)
+            self.exact.texts = outside
+            for name, texts, _ in self.evaluated if "eval" in part.words else ():
+                self.exact.assign(name, texts)
+            if self.names:
+                self.exact.follow(part, own, given)
+        for use in self.exact.finish():
+            self.hand(use.part, use.given, use.texts, True)
         return listing
+
+    def hand(self, part, given, texts, again=False):
+        """Keeps a command as its program gets it, when a value that the line gives changes it. Returns the variables that a script
+        in it starts with, and the words its program may get."""
+        written = tuple(part.words), tuple(part.files)
+        got = as_got(part, {**texts, **given})
+        changed = [one for one in got if one != written]
+        lines = [as_line(*one) for one in changed]
+        commands = [list(words) for words, _ in got] or [part.words]
+        if part.piped and self.ahead and base_name((program(part.words) or [""])[0]) in SHELLS:
+            # A shell runs what the command before it prints.
+            lines += [f"{ahead} | {line}" for ahead in self.ahead for line in lines or [as_line(*written)]]
+        self.ahead = lines
+        if lines:
+            self.handed.append("\n".join(lines))
+        scripts = [words for words in commands if program(words)[:1] == ["<script>"]]
+        inside = {**texts, **for_script(scripts)} if scripts else texts
+        for script in dict.fromkeys(unmarked(program(words)[1]) for words in scripts):
+            # The others hold nothing more to expand, or perform() follows them as they stand.
+            if re.search(r"[$`]", script) and (again or changed or self.spliced([script]) != [script]):
+                kept, self.exact = self.exact, Values(inside)
+                self.nested(script, remote=True)
+                self.exact = kept
+        return inside, commands
 
     @staticmethod
     def told(one, last, listing):
-        """What a substitution lists. The names that find prints are one word between quotes, and a ${ ;} runs in this shell."""
+        """What a substitution lists. The names that find prints are one word between quotes, and a ${ ;} runs in this shell. A
+        <( ) is the name of a pipe."""
+        if one.source[0] in "<>":
+            return [PIPE]
         sure = not one.source.startswith("${") and not (one.quoted and program(last.words)[:1] == ["find"])
         return listing if listing is None or sure else [*listing, UNKNOWN]
 
@@ -795,7 +863,8 @@ class Line:
             reached = self.rg(uses, options, folders, configured)
             if "--files" in options:
                 return reached
-        if listing and not {"xargs", "parallel"} & set(map(base_name, given)) and any(effect == "fed" and word in ("", "-") for effect, word, _ in uses):
+        if listing and not {"xargs", "parallel"} & set(map(base_name, given)) and any(
+                effect == "fed" and (word in ("", "-") or self.expand(word, True) == [PIPE]) for effect, word, _ in uses):
             kept, self.values = self.values, {**self.values, "{}": listing}
             self.use("read", "{}", name)
             self.values = kept
@@ -1202,8 +1271,8 @@ def walked(starts, limits, until, pruned, visit):
 
 
 def verdict(command, folder, seconds=1.2):
-    """(why the command is refused, why a person must agree), each "" when there is no reason. ValueError or RecursionError
-    when it cannot be read."""
+    """(why the command is refused, why a person must agree, its commands as their programs get them), a reason "" when there is
+    none, and the third for those that a value of the line changes. ValueError or RecursionError when it cannot be read."""
     line = Line(folder, time.monotonic() + seconds)
     line.run(command)
     for script, remote in line.traps:
@@ -1233,7 +1302,7 @@ def verdict(command, folder, seconds=1.2):
         line.refused.append(f"it reads a secret file: {', '.join(f'`{word}`' for word in culprits)} can name {', '.join(secrets)}. {ADVICE}")
     elif secrets and not line.asked:
         line.asked.append(f"The command mentions a secret file ({', '.join(secrets)}).")
-    return next(iter(line.refused), ""), "; ".join(dict.fromkeys(line.asked))
+    return next(iter(line.refused), ""), "; ".join(dict.fromkeys(line.asked)), list(dict.fromkeys(line.handed))
 
 
 # The programs of the table that read their operands: one of them beside a secret's name is taken for a read of it. A dot is
