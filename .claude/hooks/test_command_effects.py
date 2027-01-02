@@ -762,6 +762,14 @@ sh -c 'rm -rf "$1"' _ .
 rm -rf `pwd`
 rm -rf $(pwd)
 rm -rf "$(git rev-parse --show-toplevel)"
+rm -rf $(echo dist) $(pwd)
+rm -rf "$(echo dist)" "$(pwd)"
+rm -rf `echo dist` "$(echo build)" $(pwd)
+X=$(echo dist)$(echo /..); rm -rf $X
+cd none && x=1; echo "$(date)"; rm -rf .
+X="$(echo '/usr b')/x"; rm -rf $X
+echo "a$(echo ' /usr')" | xargs rm -rf
+rm ${ echo "-rf /usr"; }
 git clean -fx
 git -C . clean -fdx
 git clean -dfX .
@@ -995,6 +1003,8 @@ rg "a\" .env \"b" docs
 rg 'a'\'' .env '\''b' docs
 rm -rf node_modules dist
 t=$(mktemp -d); rm -rf "$t"
+rm -rf $(echo dist) $(echo node_modules)
+rm -rf "$(echo dist)" "$(echo node_modules)"
 rm -rf /tmp/x
 git clean -fdx -e .env
 find . -type d -name __pycache__ -exec rm -rf {} +

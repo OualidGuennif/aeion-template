@@ -9,6 +9,7 @@ import re
 import shlex
 from pathlib import PurePosixPath
 from typing import NamedTuple
+from substitutions import BODY, FIRST_MARK, HELD, Script, read
 
 # A line that moves through more folders than this is refused: each word is looked up in each of them.
 MAX_FOLDERS = 50
@@ -68,7 +69,6 @@ def shell_words(text):
     return [t for t in re.split(SHELL_SPLIT, text) if t] + grouped
 
 
-INTERPRETER = re.compile(r"\b(python3?|node|deno|bun|tsx|ts-node|npx|ruby|perl)\b")
 SEPARATOR_CHARS, REDIRECT_CHARS = set(";&|()\n"), set("<>&")
 SHELLS = {"sh", "bash", "zsh", "dash", "ksh", "fish"}
 # These run the command that stands after their options.
@@ -129,27 +129,6 @@ DOCKER_GLOBAL_VALUE_FLAGS = {"-f", "--file", "-p", "--project-name", "--project-
                              "-c", "-H", "--host", "--env-file", "--profile", "--log-level", "--config",
                              "--ansi", "--progress", "--parallel"}
 HEREDOC = re.compile(r"<<-?\s*(['\"]?)(\w+)\1")
-SHELL_CONSUMER = re.compile(r"\b(sh|bash|zsh|dash|ksh|fish|ssh|exec)\b")
-
-
-def without_inert_heredocs(command):
-    """Drops heredoc bodies fed to anything but a shell: a script's text is not a command line."""
-    out, end, keep = [], None, True
-    for line in command.split("\n"):
-        if end is not None:
-            if keep:
-                out.append(line)
-            if line.strip() == end:
-                end = None
-            continue
-        out.append(line)
-        m = HEREDOC.search(line)
-        if m:
-            before, after = line[:m.start()], line[m.end():]
-            consumer = before + (after if after.lstrip().startswith("|") else "")
-            end = m.group(2)
-            keep = bool(SHELL_CONSUMER.search(consumer)) and not INTERPRETER.search(consumer)
-    return "\n".join(out)
 
 
 # In code, `entry.key)` reads a property, not a file: a name directly followed by ) ] } ; or , and not
@@ -242,15 +221,80 @@ def may_vanish(word):
     return word[:1] in ("$", "`") or re.fullmatch(r"\{\w+(\[\w*\])?\}", word) is not None
 
 
+class Inner(NamedTuple):
+    """A substitution in the words of a command: where its commands start and end in the line, and what it is there."""
+    start: int
+    end: int
+    source: str            # as it is written
+    text: str              # the same as a text of its own
+    quoted: bool
+    plain: bool            # a $( ) outside quotes
+
+
 class Command(NamedTuple):
     """One simple command of a line, and what links it to the others."""
-    words: list
+    words: list            # a substitution stands in them as $( ), with its mark between: its place in `inner`
     piped: bool = False    # a pipe feeds it
     reads: bool = False    # it redirects its input
     before: str = ""       # the separator before it: "&&", "|", "(", ")"
     files: list = ()       # each redirection, as (operator, word)
-    inner: list = ()       # for each $( ) in its words, where its commands start and end in the line
-    nested: bool = False   # it stands in a $( )
+    inner: list = ()       # an Inner for each substitution in its words, its redirections and its heredocs
+    nested: bool = False   # it stands in a substitution
+
+
+MARK = re.compile(rf"\$\(([{FIRST_MARK}-\U0010ffff])\)")
+MARKED = re.compile(rf"(\$\([{FIRST_MARK}-\U0010ffff]\))")
+# In the text of a substitution, what may split or join its words besides a blank.
+OWN_SPLIT = re.compile(r"""['"\\;&|<>\n]""")
+# A word that goes on after a substitution.
+GLUED = re.compile(rf"\$\([{FIRST_MARK}-\U0010ffff]\)(?=.)", re.S)
+
+
+def place_of(mark):
+    """The place in `inner` that a mark found by MARK stands for."""
+    return ord(mark[1]) - ord(FIRST_MARK)
+
+
+def without_marks(word):
+    return MARK.sub("$(...)", word) if "$(" in word else word
+
+
+def with_sources(word, inner):
+    """A word with each substitution as it is written, but for a $( ) outside quotes."""
+    def source(mark):
+        one = inner[place_of(mark)]
+        return "$(...)" if one.plain else one.source
+    return MARK.sub(source, word)
+
+
+def as_written(part):
+    """A command with the text of its substitutions in its words, split as any text: what a word says counts too, whatever its
+    value. Nothing when they are all a $( ) outside quotes that ends its word."""
+    if all(one.plain for one in part.inner) and not any(map(GLUED.search, part.words)):
+        return []
+    quoted = all(one.quoted for one in part.inner)
+    alike = quoted or not any(one.quoted or one.plain for one in part.inner) and not re.search(r"\s", "".join(part.words))
+    if alike and not part.files and not any(OWN_SPLIT.search(one.source) for one in part.inner):
+        # Only blanks split these, and only outside quotes: a long line of them stays cheap.
+        words = [with_sources(word, part.inner) for word in part.words]
+        return [part._replace(words=words if quoted else " ".join(words).split())]
+
+    @functools.lru_cache(maxsize=None)
+    def text(word):
+        """A word as one may write it: its substitutions as they are, all the rest in quotes."""
+        out = []
+        for piece in MARKED.split(word):
+            mark = MARK.match(piece)
+            one = mark and part.inner[place_of(mark)]
+            if one:
+                out.append("'$(...)' " if one.plain else f'"{one.source}"' if one.quoted else one.source)
+            elif piece:
+                out.append(shlex.quote(piece))
+        return "".join(out) or "''"
+    found = []
+    words = [*map(text, part.words), *(f"{operator} {text(word)}" for operator, word in part.files if operator != "<<")]
+    gather(Script(" ".join(words)), found)
+    return [other._replace(words=list(map(without_marks, other.words)), piped=part.piped) for other in found if other.words]
 
 
 def opened(**links):
@@ -261,17 +305,26 @@ def opened(**links):
 def simple_commands(command):
     """The words of each simple command of a line, and of each text the line itself hands to a shell: echo '...' | sh,
     sh <<< '...', trap '...' EXIT."""
-    found, before, handed = [], [], set()
+    # `before` holds the program ahead of a pipe, in each reading of its command.
+    found, before, handed, said = [], [[]], set(), set()
     for part in fed_commands(command):
-        found.append(part.words)
-        words = program(part.words)
-        # The same text again holds no other command: a line may repeat it thousands of times.
-        for text in texts_for_shell(words, part, before):
-            if text not in handed:
-                handed.add(text)
-                found += simple_commands(text)
+        programs = []
+        for reading in (part._replace(words=list(map(without_marks, part.words))), *as_written(part)):
+            if programs:
+                # Another reading of the same words: once is enough.
+                if reading.words == found[-1] or (key := (*reading.words, reading.piped, *reading.files)) in said:
+                    continue
+                said.add(key)
+            found.append(reading.words)
+            words = program(reading.words)
+            programs.append(words)
+            # The same text again holds no other command: a line may repeat it thousands of times.
+            for text in (text for ahead in before for text in texts_for_shell(words, reading, ahead)):
+                if text not in handed:
+                    handed.add(text)
+                    found += simple_commands(text)
         # A closing brace or parenthesis runs nothing: what the group before it printed goes on to the pipe.
-        before = words or before
+        before = list(filter(None, programs)) or before
     return tuple(found)
 
 
@@ -316,55 +369,70 @@ REDIRECT_FROM = re.compile(r"""('[^']*'|"(?:\\.|[^"\\])*"|\\.[0-9]*)|(?<![^\s;&|
 
 @functools.lru_cache(maxsize=None)
 def fed_commands(command):
-    """Each simple command of a line; those of a $( ) stand before the command that uses their value."""
-    text = FIND_WORD.sub(lambda found: chr(0xE080 + ord(found[1])), command.replace("\\\n", " "))
-    found, now, operator, outer, groups = [], opened(), "", [], []
+    """Each simple command of a line; those of a substitution stand before the command that uses their value."""
+    found = []
+    gather(read(command), found)
+    return tuple(found)
+
+
+@functools.lru_cache(maxsize=None)
+def words_of(text):
+    """The words of a text whose substitutions are held."""
+    text = FIND_WORD.sub(lambda found: chr(0xE080 + ord(found[1])), text)
+    return tuple(tokens_of(REDIRECT_FROM.sub(lambda found: found[1] or "", text)))
+
+
+def gather(script, found, nested=False, in_shell=False, before=""):
+    """Adds the commands of a script to `found`. `in_shell` when a shell runs what the script prints."""
+    held, bodies = iter(script.held), iter(script.bodies)
+    now, operator = opened(before=before, nested=nested), ""
+    # The substitutions of the current command, by their text: one that stands there twice holds no other command.
+    known, holder = {}, None
+
+    def marked(word):
+        """The word with a mark for each substitution it holds, whose commands are added first."""
+        nonlocal known, holder
+        if holder is not now.words:
+            known, holder = {}, now.words
+        pieces = word.split(HELD)
+        for at, one in zip(range(1, len(pieces)), held):
+            place = known.get((one.key, one.quoted))
+            if place is None:
+                start, place = len(found), len(now.inner)
+                runs = in_shell or one.script.unsure and program([*now.words, "x"])[0] == "<script>"
+                gather(one.script, found, True, runs)
+                now.inner.append(Inner(start, len(found), one.source, one.text, one.quoted, one.plain))
+                known[one.key, one.quoted] = place
+            pieces[at] = f"$({chr(ord(FIRST_MARK) + place)}){pieces[at]}"
+        return "".join(pieces)
+
     # Whether a [[ is open, the words where its ]] stands, and those that have a program already: looked at once, so that a
     # long line stays cheap.
     testing, tested, plain = False, None, None
-    for w in tokens_of(REDIRECT_FROM.sub(lambda found: found[1] or "", without_inert_heredocs(text))):
+    for w in words_of(script.text):
         if w in FIND_MARK:
             now.words.append(FIND_MARK[w])
             continue
+        if w == BODY:
+            body = next(bodies)
+            if body.sure or in_shell:
+                gather(body.script, found, nested, in_shell, "\n")
+            continue
+        if HELD in w:
+            w = marked(w)
         chars = set(w)
-        # $( ... ) is a command of its own; its value stands in the outer command.
-        if w[:1] == "(" and now.words and now.words[-1].endswith("$") and not operator:
-            now.words[-1] += "(...)"
-            outer.append((now, len(found)))
-            groups.append(0)
-            now, w = opened(nested=True), w[1:]
-            if not w:
-                continue
-            chars = set(w)
-        if outer and w[:1] == ")" and chars <= SEPARATOR_CHARS | REDIRECT_CHARS:
-            while w[:1] == ")" and outer:
-                found.append(now)
-                w = w[1:]
-                # It closes a ( ) that stands inside, as in $((1)), or the $( ) itself.
-                if groups[-1]:
-                    groups[-1] -= 1
-                    now = opened(before=")", nested=now.nested)
-                    continue
-                groups.pop()
-                now, start = outer.pop()
-                now.inner.append((start, len(found)))
-            if not w:
-                continue
-            chars = set(w)
         # <( ... ) holds commands, not a file name.
         if operator and w != "(":
             now.files.append((operator, w))
             operator = ""
         elif w and chars <= SEPARATOR_CHARS | REDIRECT_CHARS and chars & SEPARATOR_CHARS - {"&"}:
-            if outer:
-                groups[-1] += w.count("(")
             found.append(now._replace(reads=now.reads or "<" in w))
-            now, operator = opened(piped=w.rstrip("\n") in ("|", "|&"), before=w, nested=now.nested), ""
+            now, operator = opened(piped=w.rstrip("\n") in ("|", "|&"), before=w, nested=nested), ""
         elif w and chars <= REDIRECT_CHARS and chars & {"<", ">"}:
             now, operator = now._replace(reads=now.reads or "<" in w), w
         elif w and chars <= {"&"}:
             found.append(now)
-            now = opened(before=w, nested=now.nested)
+            now = opened(before=w, nested=nested)
         else:
             ends = tested is now.words
             if w == "[[" and not testing and plain is not now.words:
@@ -379,9 +447,9 @@ def fed_commands(command):
             if ends and w in SHELL_KEYWORDS:
                 # After a test or the one word of a coproc, a reserved word needs no separator: it starts the next command.
                 found.append(now)
-                now = opened(before=";", nested=now.nested)
+                now = opened(before=";", nested=nested)
             now.words.append(w)
-    return (*found, now, *(part for part, _ in reversed(outer)))
+    found.append(now)
 
 
 def skip_options(words, tool):
@@ -574,23 +642,10 @@ SPECIAL = re.compile(r"[#*?\[{~`\\;&|()<>\n$]")
 SPECIAL_IN_DOUBLE = re.compile(r"[#*?\[{~`\\;&|()<>\n]|\$(?![\w@*#?$!\[-])")
 
 
-# What a backtick may stand in or beside: an escape, a quoted span, or its own pair.
-BACKTICKS = re.compile(r"\\.|'[^']*'|\"(?:[^\"\\]|\\.)*\"|`[^`]*`", re.S)
-
-
-def with_dollar_substitutions(command):
-    """The command with each `...` the shell runs written as $(...)."""
-    def swapped(span):
-        if span[0][0] == '"':
-            return re.sub(r"(?<!\\)`([^`]*)`", r"$(\1)", span[0])
-        return f"$({span[0][1:-1]})" if span[0][0] == "`" else span[0]
-    return BACKTICKS.sub(swapped, command) if "`" in command else command
-
-
 def with_text_marked(command):
     """The command with each special character that quotes hold as text moved to a private code point, so that what
     is still special is what the shell acts on; unchanged when a quote may be reopened."""
-    if not re.search(r"['\"]", command) or re.search(r"\$[({]|[\ue000-\ue0ff]", command) or re.search(
+    if not re.search(r"['\"]", command) or re.search(r"\$[({]|`|[\ue000-\ue0ff]", command) or re.search(
             r"['\"\\#]|\$\0|[<>]\(", SPAN.sub("\0", FIND_WORD.sub("", command))):
         return command
     return SPAN.sub(lambda span: (SPECIAL if span[0][0] == "'" else SPECIAL_IN_DOUBLE).sub(
@@ -598,7 +653,7 @@ def with_text_marked(command):
 
 
 def unmarked(word):
-    return re.sub("[\ue000-\ue07f]", lambda char: chr(ord(char[0]) - 0xE000), word)
+    return re.sub("[\ue000-\ue07f]", lambda char: chr(ord(char[0]) - 0xE000), without_marks(word))
 
 
 def without_words(tokens, words, split, aligned=None):

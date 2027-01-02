@@ -106,11 +106,16 @@ if timed != set(WAYS_OUT):
 # A long command is answered within the three seconds .claude/settings.json gives the guard; past them it is refused.
 for label, command in (("harmless", "echo " + "QUJD" * 32_000 + " | base64 -d > x.bin"), ("push", "git push " * 14_000),
                        ("quoted", "rg 'x' " + "'\\.a' " * 20_000), ("cd", "cd /usr && " * 6_000 + "ls"), ("piped", "echo x | cat;" * 5_000),
-                       ("reserved", "fi " * 40_000), ("tested", "[[ a ]] } " * 5_000), ("coproc", "coproc N { " * 10_000)):
+                       ("reserved", "fi " * 40_000), ("tested", "[[ a ]] } " * 5_000), ("coproc", "coproc N { " * 10_000),
+                       ("substituted", "echo " + '"$(:)" ' * 14_000), ("backticked", "echo " + "`:` " * 25_000),
+                       ("heredoc", "cat >/dev/null <<E\n" + "$(:)" * 15_000 + "\nE"),
+                       ("unclosed", "echo " + '"$(' * 45_000)):
     start = time.monotonic()
     result = subprocess.run([sys.executable, str(HOOKS / "guard-bash.py")], capture_output=True, text=True, cwd=ROOT,
                             input=json.dumps({"tool_input": {"command": command}}))
-    expect(f"guard-bash allows a long {label} command", result, 0)
+    # Nested too deep to be read: refused.
+    deep = label == "unclosed"
+    expect(f"guard-bash {'refuses' if deep else 'allows'} a long {label} command", result, 2 if deep else 0)
     if time.monotonic() - start > 3:
         failures.append(f"guard-bash took {time.monotonic() - start:.1f} s for a {len(command):,} character {label} command")
 
@@ -1081,6 +1086,82 @@ with tempfile.TemporaryDirectory() as forms_dir:
         if other or any(alone) != stopped:
             failures.append(f"compound forms: {command!r} is {'stopped' if any(alone) else 'allowed'} alone and judged otherwise in {len(other)}"
                             f" of {len(FORMS)}, such as {other[:5]}")
+
+# A substitution (@) in each place where bash runs one, written in each way (C is its command).
+SUBSTITUTIONS = ("$(C)", "`C`", "${ C; }", "${| C; }")
+PLACES = ["@", "a@b", '"@"', '"a @ b"', "\"it's @\"", "'it' \"@\"", "\\' \"@\"", '\\"@\\"', "a 'b' @ # it's", '"\\\\@"', "$'it\\'s' \"@\"", '$"@"', "x#' \"' \"@\"", "$((1 + @ 0))",
+          '"$((1 + @ 0))"', "${x:-@}", '"${x:-@}"', '"${x:-"@"}"', "\"${x:-'@'}\"", '"${HOME#"@"}"', "\"${z#'\"'}\" \"@\"", "$((1<<2)) \"@\"", "<(: @)", '<(: "@")', '"$(: "@")"', '$(: "@")', '"$(: @)"',
+          '"$(: \')\'; : @)"', '"$(: \\); : @)"', '"$(case a in a) : @;; esac)"', "$(case a in (a) : @;; esac)", '"$(: # it\'s )\n: @)"', '"$(cat <<E\n@\nE\n)"', "\"$(cat <<'E'\nit's \"\nE\n)\" \"@\"", ">/dev/null @",
+          '>"/dev/null@"', "<<< @", '<<< "@"']
+PLACES = [f": {place}" for place in PLACES] + [
+    "@", '"@"', "X=@", 'X="@"', 'X="@" :', 'X=("@")', "X=(a # it's\n)\n: \"@\"", "[[ @ ]]", '[[ -n "@" ]]', '[ "@" ]', 'for x in "@"; do :; done', 'case "@" in *) :;; esac', 'case x in "@") :;; esac',
+    "cat <<E\n@\nE", "cat <<E\na 'b @ c' it's\nE", 'cat <<E\n"@"\nE', "cat <<-E\n\t@\n\tE", "cat >/dev/null <<E\n@\nE", "cat <<E | wc -l\n@\nE", "cat <<E; : b\n@\nE", "cat <<A <<B\nx\nA\n@\nB",
+    "cat <<A <<'B'\n@\nA\nx\nB", "cat <<'A' <<B\nit's\nA\n@\nB", "cat <<'E'\nit's\nE\n: \"@\"", "cat <<\"E F\"\nit's\nE F\n: \"@\"", "cat <<\\E\nit's\nE\n: \"@\"", "cat <<E-F\n@\nE-F", "cat <<E\n${x:-@}\nE",
+    "cat <<E\n$((@ 1))\nE", "cat <<E\nx\\\nE\n@\nE", ': "$(cat <<E\nx\nE)" "@"', "bash -c ': \"@\"'", "bash <<E\n: \"@\"\nE", "bash <<'E'\n: \"@\"\nE", "eval ': \"@\"'", "f() { : \"@\"; }; f", '(: "@")',
+    ': && : "@" | :', ": # it's\n: \"@\"", 'x[1]="@"', "((1 << 2)); : @", 'coproc : "@"']
+IN_PLACES = [place.replace("@", way) for place in PLACES for way in SUBSTITUTIONS] + [f": {way}" for way in (
+    "`: \\`C\\``", '"`: \\`C\\``"', '"`: \\"$(C)\\"`"', '"$(if :; then C; fi)"', '"$( (C) )"', "$((C) | (:))", '"$(: $(: `C`))"')]
+# The same where the shell takes it as text.
+AS_TEXT = [place.replace("@", way) for way in ("$(C)", "`C`") for place in (
+    "echo x # @", "cat >/dev/null <<'E'\nit's \"@\nE", 'cat >/dev/null <<"E"\n@\nE', "cat >/dev/null <<\\E\n@\nE", "echo \"$(cat <<'E'\n@\nE\n)\"", "echo \"$(cat <<'E'\nit's \"@ (a\nE\n)\"")] + ["echo '$(C)'", "echo '\"$(C)\"'", 'echo "\\$(C)"', "echo '`C`'", 'echo "\\`C\\`"']
+with tempfile.TemporaryDirectory() as forms_dir:
+    (Path(forms_dir) / "big").write_text("x\n" * (guard.MAX_INTAKE_LINES + 1))
+    with ThreadPoolExecutor(8) as pool:
+        runs = dict(zip(IN_PLACES + AS_TEXT, pool.map(ran, IN_PLACES + AS_TEXT)))
+    # bash 3.2, the one of macOS, knows two of the four ways, and reads some of the nested ones in another way.
+    newest = runs[": ${ C; }"]
+    strange = [form for form, hit in runs.items() if hit != (form in IN_PLACES)] if newest else [form for form in AS_TEXT if runs[form]]
+    if strange or sum(runs.values()) < (300 if newest else 100):
+        failures.append(f"places of a substitution: bash runs {sum(runs.values())} of {len(runs)}, and is not as expected for {strange[:5]}")
+    for command, stopped in (("rm -rf /", True), ("env", True), ("cat big", True), ("git push --force", True), ("git config core.hooksPath /dev/null", True),
+                             ("echo y >> .git/config", True), ("git status", False)):
+        alone = judged(command)
+        other = [form for form in IN_PLACES if judged(form.replace("C", command)) != alone]
+        passes += len(IN_PLACES) - len(other)
+        if other or any(alone) != stopped:
+            failures.append(f"places of a substitution: {command!r} is {'stopped' if any(alone) else 'allowed'} alone and judged otherwise in {len(other)}"
+                            f" of {len(IN_PLACES)}, such as {other[:5]}")
+    other = [form for form in AS_TEXT for command in ("env", "cat big", "git push --force") if any(judged(form.replace("C", command)))]
+    passes += 3 * len(AS_TEXT) - len(other)
+    if other:
+        failures.append(f"text that looks like a substitution: {len(other)} of {3 * len(AS_TEXT)} are stopped, such as {other[:5]}")
+
+
+def random_line(pick, depth):
+    """Commands with quotes, substitutions, comments and heredocs in each other; @ where a command may stand."""
+    if depth <= 0 or pick.random() < .15:
+        return "@"
+    inside, kind = random_line(pick, depth - 1), pick.randrange(8)
+    way = pick.choice(("$(%s)", "$( (%s) )", "$(: ')'; %s)", "$(%s # )'\"\n)", "$(case a in a) %s;; esac)", "$(case a in b) :;; (a) %s;; esac)", "${ %s; }", "`%s`"))
+    held = way.replace("%s", inside if way != "`%s`" else re.sub(r"([\\`])", r"\\\1", inside))
+    if kind < 4:
+        return ": " + pick.choice(("", "'\"' ", '"\'" ', "a#b ", "\\' ", "$'\\'' ", "$((1<<2)) ")) + pick.choice(
+            ('"%s"', '"it\'s %s # ("', "%s", 'a%s"b"', '"${x:-%s}"', "${x:-%s}", "\"${y#'\"'}%s\"", "$((1 + 0%s))", "<(: %s)")).replace("%s", held)
+    if kind == 4:
+        name, mark = pick.choice((("E", "E"), ("E-1", "-E-1"), ("E", "'E'"), ("E", "\\E")))
+        return f"cat <<{mark}{pick.choice(('', ' | :', '; :'))}\n{pick.choice(('it', 'a', '(a'))}{chr(39)}s {held if mark[-1] == name[-1] and mark[0] != chr(92) else 'x'}\n{name}\n: {held}"
+    if kind == 5:
+        return f": # it's (\"\n{inside}"
+    return pick.choice(("X=%s", "%s; :", ": | %s", "{ %s; }", "( %s )", "if :; then %s; fi", "case a in a) %s;; esac")).replace("%s", held if kind == 6 else inside)
+
+
+# bash says which of these lines run the witness, here with no program in reach; the reader finds it in each.
+WITNESS = r"""PATH=/nonexistent; y=1; cat() { :; }; witness() { echo "$number" >&9; }
+number=0; while IFS= read -r -d '' line; do ( eval "$line" ) 9>&9 </dev/null >/dev/null 2>&1; number=$((number + 1)); done"""
+pick = random.Random(295)
+lines = [re.sub("@", lambda _: next(spots), line) for line in (random_line(pick, pick.choice((2, 3, 3, 4))) for _ in range(1500))
+         for spots in [iter(pick.sample(["witness"] + [":"] * (line.count("@") - 1), line.count("@")))]]
+with tempfile.TemporaryDirectory() as empty, open(Path(empty) / "ran", "w+") as told:
+    subprocess.run([shutil.which("bash"), "-c", f"exec 9>&{told.fileno()}\n{WITNESS}"], input="\0".join(lines) + "\0", text=True, cwd=empty, timeout=120,
+                   pass_fds=[told.fileno()], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    told.seek(0)
+    witnessed = {int(number) for number in told.read().split()} if newest else set()
+misread = [lines[number] for number in sorted(witnessed) if ["witness"] not in [words[:1] for words in programs(lines[number])]]
+passes += len(witnessed) - len(misread)
+if misread or newest and len(witnessed) < 1000:
+    failures.append(f"random lines: the reader misses the command in {len(misread)} of {len(witnessed)} (1000 at least), such as {sorted(misread, key=len)[:3]}")
+# What the text of a substitution says counts too, whatever its value.
+check_rules("the text of a substitution", ["git commit `echo a -n b`", 'git config "$(echo core.hooksPath)" x'], True)
 for command in SETTINGS_CHANGES + HOOK_CHANGES:
     expect("a change, the real hook", run_hook("guard-bash.py", {"command": command}), 2)
 # The program is found at any place, behind a launcher or an option the reader does not know.
@@ -1494,6 +1575,7 @@ with tempfile.TemporaryDirectory() as intake_dir:
                             ("cd /usr /bin && cat small.txt", "after a cd"), (f"cd '{intake}/none' && cat small.txt", "after a cd"),
                             (f"cd '{small}' && cat small.txt", "after a cd"), (f"cd '{intake}/su'* && cat small.txt", "after a cd"),
                             ("for i in 1 2; do cd sub; cat small.txt; done", "after a cd"), ("f() (cd sub; cat small.txt); f", "after a cd"),
+                            ('X="$(for i in 1 2; do cd sub; cat small.txt; done)"', "after a cd"),
                             ("CDPATH=/usr; cd sub && cat small.txt", "after a cd"), ("cd sub && cat `ls`", 'cannot size "`ls`"'),
                             (" && ".join(f"cd /usr/share/../../{name}" for name in os.listdir("/") if os.access(f"/{name}", os.X_OK))
                              + " && cd - && cat small.txt", "after a cd")):
