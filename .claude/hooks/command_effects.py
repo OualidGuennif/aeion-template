@@ -34,7 +34,7 @@ from typing import NamedTuple
 from foreign_repo import toplevel
 from line_values import ASSIGNED, NAMED, Values, as_got, as_line, for_script, said
 from project_files import SKIPPED, TOP_SKIPPED
-from secret_names import (EXAMPLES, HOME_FOLDERS, INSTALLED, WALK_LIMIT, account_file, brace_variants, glob_secret,
+from secret_names import (EXAMPLES, HOME_FOLDERS, INSTALLED, WALK_LIMIT, Limit, account_file, brace_variants, glob_secret,
                           is_secret, joined_stores, named_secrets, named_stores, real_folder, real_path, secret_name, secret_store, secret_under,
                           shell_pattern)
 from shell_commands import (GIT_VALUE_FLAGS, GLUED, MARK, QUOTED_GLOB, SHELLS, base_name, directories, fed_commands, group_variants, place_of,
@@ -168,7 +168,7 @@ FLAGS = {"follow"}
 REBUILT = (SKIPPED | TOP_SKIPPED | {".turbo", ".nuxt", ".svelte-kit", ".parcel-cache", ".ruff_cache"}) - {
     ".git", ".aeion", ".terraform", "vendor", "env"}
 TEMPORARY = ("/tmp", "/var/tmp", "/private/tmp", "/private/var/tmp")
-# What stands for a part of a path that only running the line could tell, and for a list too long to check.
+# What stands for a part of a path that only running the line could tell, and for a list that is too long to check or cannot be read.
 UNKNOWN, LARGE = "\0", "\0large"
 # The name that bash gives to a <( ).
 PIPE = "/dev/fd/63"
@@ -899,7 +899,7 @@ class Line:
         sure = self.made or after == "exit" or moved and all(os.path.isdir(p) or UNKNOWN in p for p in moved)
         kept, self.folders = self.folders, list(dict.fromkeys(moved)) or self.folders
         if len(self.folders) > MAX_VALUES:
-            raise ValueError("the command moves through too many folders")
+            raise Limit("the command moves through too many folders")
         if after == "||" or not sure and after != "&&":
             self.folders = list(dict.fromkeys(self.folders + kept))
         elif not sure:
@@ -1025,7 +1025,10 @@ class Line:
             found = []
             for text in texts or ["."]:
                 for path in self.places(text, folders) if UNKNOWN not in text else ():
-                    names = os.listdir(path) if os.path.isdir(path) and "-d" not in options else [path]
+                    try:
+                        names = os.listdir(path) if os.path.isdir(path) and "-d" not in options else [path]
+                    except OSError:
+                        names = [LARGE]
                     found += [n for n in names if not n.startswith(".") or {"-a", "-A", "--all", "--almost-all"} & options]
             return found
         if name == "git":

@@ -121,6 +121,54 @@ for label, command in (("harmless", "echo " + "QUJD" * 32_000 + " | base64 -d > 
     if time.monotonic() - start > 3:
         failures.append(f"guard-bash took {time.monotonic() - start:.1f} s for a {len(command):,} character {label} command")
 
+# A command that could not be checked is refused with the kind of the failure, and without a word of the command: a line for
+# each limit, then one for each other kind.
+SPLIT, FAULT = "split it into shorter commands", "a fault of the guard, not of the command"
+FAILURES = (("brace variants", "cat zqword" + "{a,b}" * 9, "zqword", ("too many brace variants", SPLIT)),
+            ("folders it may be in", "; ".join(f"cd zqword{n} || true" for n in range(12)), "zqword", ("too many folders", SPLIT)),
+            ("folders it names", " && ".join(f"cd zqword{n}" for n in range(60)), "zqword", ("too many folders", SPLIT)),
+            ("values", f"V={'zqword' * 1500}; for n in {' '.join(map(str, range(200)))}; do W=$V$n; done; ls $W", "zqword", ("too many values", SPLIT)),
+            ("nesting", "$(" * 400 + "ls zqword" + ")" * 400, "zqword", ("nested too deeply",)),
+            ("a lone surrogate", "cat zqword\ud800", "zqword", (FAULT, "(UnicodeEncodeError)")),
+            ("a number Python does not read", "find . -maxdepth \u00b2 -delete", "\u00b2", (FAULT, "(ValueError)")))
+# What no line is known to give: the check itself is made to fail, with an error that quotes the command.
+FAILING_CHECK = """import runpy, sys
+sys.path.insert(0, sys.argv[1].rsplit("/", 1)[0])
+import command_effects
+def fail(*args):
+    raise eval(sys.argv[2])
+command_effects.verdict = fail
+runpy.run_path(sys.argv[1], run_name="__main__")
+"""
+RAISED = (("PermissionError(13, 'zqword', '/zqword')", ("could not be read (PermissionError)",)),
+          ("FileNotFoundError(2, 'zqword', '/zqword')", ("could not be read (FileNotFoundError)",)),
+          ("ValueError('zqword')", (FAULT, "(ValueError)")), ("KeyError('zqword')", (FAULT, "(KeyError)")))
+answered = [(label, run_hook("guard-bash.py", {"command": command}), word, reasons) for label, command, word, reasons in FAILURES]
+answered += [(error, subprocess.run([sys.executable, "-c", FAILING_CHECK, str(HOOKS / "guard-bash.py"), error], capture_output=True, text=True,
+                                    cwd=ROOT, input=json.dumps({"tool_input": {"command": "ls zqword"}})), "zqword", reasons) for error, reasons in RAISED]
+for label, result, word, reasons in answered:
+    for reason in reasons:
+        expect(f"guard-bash says which failure stopped a command: {label}", result, 2, stderr_has=reason)
+    if word in result.stderr + result.stdout or "Traceback" in result.stderr:
+        failures.append(f"guard-bash quotes the command in a failure: {label}: {result.stderr!r}")
+
+# A real folder the user may not read: its listing passes, and what uses the names in it is stopped.
+closed = Path(tempfile.mkdtemp())
+closed.chmod(0)
+try:
+    if os.access(closed, os.R_OK):
+        print("skip: guard-bash on a folder that cannot be listed (this user reads any folder)")
+    else:
+        for command, code, out, err in ((f"ls {closed}", 0, "", ""), (f"ls {closed} | head -5", 0, "", ""), (f"ls {closed} | xargs rm", 0, '"ask"', ""),
+                                        (f"ls {closed} | xargs grep KEY", 2, "", "name the files it needs")):
+            result = run_hook("guard-bash.py", {"command": command})
+            expect(f"guard-bash, a folder that cannot be listed: {command}", result, code, stdout_has=out, stderr_has=err)
+            if not out and result.stdout:
+                failures.append(f"guard-bash asks about a listing alone: {command}: {result.stdout!r}")
+finally:
+    closed.chmod(0o700)
+    closed.rmdir()
+
 # guard-bash: refused, asked, allowed.
 REFUSED_COMMANDS = ["cat .env", "cat env.local", "printenv", "cat /proc/1/environ", "python3 -c 'import os; print(os.environ)'", "node -e 'console.log(process.env)'",
                 "python3 <<'EOF'\nimport os\nprint(os.environ)\nEOF", "echo 'print(dict(os.environ))' | python3",

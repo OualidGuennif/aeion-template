@@ -57,6 +57,9 @@ Requirements for a change, not claims about what production already satisfies.
   adapter answers a refusal when its own check fails, a damaged transcript or saved state included.
   Both guards answer within two seconds, so a refusal says why, and an answer at the last moment keeps
   its exit code. They are a seatbelt, not a barrier ([the limit](#what-a-command-does-to-a-secret-file)).
+  When the check of a command fails, the refusal says which kind of failure it was (a limit of the guard, too deep a nesting,
+  a file or folder that cannot be read, a fault of the guard), with the class of the error for the last two, and never quotes
+  the command, a path or the error's own text.
 - One list names secret files for the guards, doc-links, the context fingerprint and the
   architecture scope: `.claude/hooks/secret_names.py` (dotenv files `.env`, `.env.*`, `.env-*` and
   `*.env`, `env.local`, `.dev.vars`, credential and `auth.json` files, `.git-credentials`,
@@ -203,7 +206,7 @@ one table of the programs of Linux and macOS, one line each, and `verdict()`, th
 | It is only named (`ls .env`), or a program loads it itself (`docker compose --env-file .env`) | as any mention: a person is asked, or it is refused when a program that reads files stands in the line |
 | Its name is only text (a message, a search pattern) | passes |
 | The program is not in the table and a secret is named | as any mention |
-| It cannot be told in time, or the folder holds more than 10,000 files | refused for a read, asked for a change or a deletion |
+| It cannot be told in time, the folder holds more than 10,000 files, or its names come from an `ls` of a folder that cannot be listed (that `ls` alone passes) | refused for a read, asked for a change or a deletion |
 
 The commands of a line are linked: a pipe, `xargs`, `find -exec`, `$(…)`, `<(…)`, a redirection, a loop, `cd` and a
 variable set in the same line all carry a file from one command to the next. An option that leaves the

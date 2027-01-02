@@ -20,7 +20,7 @@ from pathlib import Path, PurePosixPath
 from command_effects import TOKEN_SPLIT, verdict
 from foreign_repo import refusal as foreign_refusal
 from loop_rules import loop_refusal, read_only_refusal
-from secret_names import brace_variants, shell_pattern
+from secret_names import Limit, brace_variants, shell_pattern
 from shell_commands import (GIT_VALUE_FLAGS, HEREDOC, QUOTED_GLOB, REDIRECT_CHARS, SEPARATOR_CHARS, TEXT_PROGRAMS,
                             VALUE_FLAGS, base_name, calls, directories, docker_subcommand, fed_commands, group_variants,
                             names_pipe, program, shell_words, simple_commands, skip_options, takes_next, with_defaults,
@@ -810,15 +810,24 @@ except Exception:
     deny("the hook input could not be read; refusing rather than guessing.")
 if len(command) > MAX_COMMAND:
     deny(f"a command over {MAX_COMMAND:,} characters cannot be checked in time; put its text in a file with the Write tool.")
+NESTED = "the command is nested too deeply to verify."
 tokens = [t for t in re.split(TOKEN_SPLIT, command) if t]
 workdir = event["tool_input"].get("workdir", event["tool_input"].get("cwd", event.get("cwd", ".")))
 workdir = workdir if isinstance(workdir, str) else "."
 try:
     refused, asked, handed = verdict(command, workdir)
     bases = directories(command, workdir)
-# Whatever went wrong, the command was not checked.
-except Exception:
-    deny("the files it reaches could not be verified; name the files explicitly, in a shorter command.")
+# Whatever went wrong, the command was not checked. The reason gives the kind of failure, never the text of an error that is
+# not the guard's own: it may quote the command.
+except Limit as limit:
+    deny(f"{limit}; split it into shorter commands.")
+except RecursionError:
+    deny(NESTED)
+except OSError as error:
+    deny(f"a file or a folder it names could not be read ({type(error).__name__}).")
+except Exception as error:
+    deny(f"the guard failed on it ({type(error).__name__}): a fault of the guard, not of the command. The same line gets the same "
+         "answer, so write it another way, and report the fault.")
 
 # Loops read text they did not write; loop_rules.py bounds what that text could make them run.
 loop_dir = Path(workdir)
@@ -842,7 +851,6 @@ ENVIRONMENT = ("it prints an environment, which holds keys (to search for such a
                "shell heredoc).")
 CREDENTIAL = ("{} prints a stored credential, and secrets are never read or printed; gh, git, docker, gcloud and kubectl "
               "use their stored login themselves.")
-NESTED = "the command is nested too deeply to verify."
 CHECKS = ((env_dump, ENVIRONMENT),
           (lambda text: (found := credential_print(text)) and CREDENTIAL.format(found), CREDENTIAL.format("the command")),
           (docker_inspect_dump, "docker inspect without a narrow --format shows the container's environment."),

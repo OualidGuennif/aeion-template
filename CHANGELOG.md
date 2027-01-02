@@ -6,6 +6,9 @@ dates them at release time. Spec: knowledge/policies/engineering.md
 
 ## [Unreleased]
 
+- Fixed: The command guard allows an `ls` of a folder it cannot read, and still stops what would use its names (#150)
+- Improved: The command guard says which kind of failure stopped a command, without quoting the command (#150)
+
 ## [6.5.2] - 2027-01-02
 
 - Fixed: The command guard judges a command with the values its own line gives to variables (#148)
